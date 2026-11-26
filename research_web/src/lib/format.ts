@@ -81,7 +81,26 @@ export const FACT_NAMES: Record<string, string> = {
 export function jobTitle(job: { kind: string; params: Record<string, unknown> }): string {
   if (job.kind === "research") return String(job.params.topic ?? "Research");
   if (job.kind === "index") return `Prepare topic #${job.params.topic_id} for questions`;
+  if (job.kind === "upload") return `Read uploaded PDF${job.params.filename ? ` “${job.params.filename}”` : ""}`;
   return `Analyse topic #${job.params.topic_id}`;
+}
+
+/** 2048 -> "2 KB", 3_500_000 -> "3.3 MB" */
+export function formatBytes(bytes: number): string {
+  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+/** UPLOAD_MAX_MB on the server: checked here too, so a too-big file is refused BEFORE it is sent. */
+export const UPLOAD_MAX_MB = 25;
+
+/** Why this file can't be uploaded, or null if it can. The server checks again (the bytes, not the name). */
+export function pdfProblem(file: { name: string; size: number; type: string }, maxMb = UPLOAD_MAX_MB): string | null {
+  const looksPdf = file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf");
+  if (!looksPdf) return `${file.name}: only PDF files can be uploaded`;
+  if (file.size === 0) return `${file.name}: the file is empty`;
+  if (file.size > maxMb * 1024 * 1024) return `${file.name}: larger than ${maxMb} MB`;
+  return null;
 }
 
 /** "Today", "Yesterday", "Mar 4", or "Mar 4, 2025" for another year (like a file list). */

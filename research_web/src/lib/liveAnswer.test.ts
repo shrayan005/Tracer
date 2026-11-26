@@ -5,11 +5,20 @@ import { applyEvent, reveal, typedLength, type Live } from "./liveAnswer";
 const start: Live = { question: "Did creatine help?", stage: null, sentences: [] };
 const checked = (text: string, flags: string[] = []): AnswerPart => ({
   text, flags,
-  citation: { paper_id: 10, rank: 4, label: "(Brose et al., 2003)", section: "results", quote: "greater", chunk_id: 1,
+  citation: { paper_id: 10, rank: 4, uploaded: false, label: "(Brose et al., 2003)", section: "results", quote: "greater", chunk_id: 1,
               passage: "CrM resulted in significantly greater increases" },
 });
 
 describe("applyEvent", () => {
+  it("collects the research agent's steps as they arrive", () => {
+    const step = (n: number, action: "search" | "check") =>
+      ({ n, thought: "t", action, input: null, result: "r" });
+    let live = applyEvent(start, "agent", step(1, "search"));
+    live = applyEvent(live, "agent", step(2, "check"));
+    expect(live.agentSteps?.map((s) => s.action)).toEqual(["search", "check"]);
+    expect(live.sentences).toEqual([]);                                   // steps never touch the answer text
+  });
+
   it("grows a sentence's text, then replaces it with the checked part", () => {
     let live = applyEvent(start, "stage", { step: "writing" });
     live = applyEvent(live, "text", { index: 0, text: "Brose" });

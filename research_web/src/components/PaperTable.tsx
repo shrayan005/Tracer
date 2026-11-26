@@ -1,10 +1,14 @@
 import { ChevronDown, ChevronUp, File, FileText } from "lucide-react";
 import { useMemo, useState } from "react";
-import type { ReportPaper } from "../api/types";
+import type { ReportPaper, UploadInfo } from "../api/types";
 import { authorsShort, type Sort, type SortKey, sortPapers } from "../lib/format";
 import { TrustDots } from "./TrustDots";
 
-type Props = { papers: ReportPaper[]; selected: number | null; onSelect: (rank: number) => void };
+type Props = {
+  papers: ReportPaper[]; selected: number | null; onSelect: (rank: number) => void;
+  // your own ready PDFs: always listed AFTER the ranked papers (they have no rank, score or trust to sort by)
+  uploads?: UploadInfo[]; selectedUpload?: number | null; onSelectUpload?: (paperId: number) => void;
+};
 
 const COLUMNS: { key: SortKey; label: string; className?: string }[] = [
   { key: "rank", label: "#", className: "col-rank" },
@@ -15,8 +19,9 @@ const COLUMNS: { key: SortKey; label: string; className?: string }[] = [
   { key: "trust", label: "Trust" },
 ];
 
-/** The paper list: click a header to sort, click a row (or ↑/↓ + Enter) to open the paper. */
-export function PaperTable({ papers, selected, onSelect }: Props) {
+/** The paper list: click a header to sort, click a row (or ↑/↓ + Enter) to open the paper.
+ *  Your uploaded PDFs follow the ranked papers, marked "PDF" instead of a rank. */
+export function PaperTable({ papers, selected, onSelect, uploads = [], selectedUpload = null, onSelectUpload }: Props) {
   const [sort, setSort] = useState<Sort>({ key: "rank", dir: "asc" });
   const rows = useMemo(() => sortPapers(papers, sort), [papers, sort]);
 
@@ -58,7 +63,9 @@ export function PaperTable({ papers, selected, onSelect }: Props) {
         {rows.map((p, index) => (
           <tr key={p.rank} tabIndex={0} className={p.rank === selected ? "selected" : undefined}
               onClick={() => onSelect(p.rank)} onKeyDown={(e) => onKey(e, index)}>
-            <td className="col-rank muted">{p.rank}</td>
+            <td className="col-rank muted">
+              {p.rank}{p.uploaded && <span className="pdf-mark pdf-mark-small" title={`Your PDF${p.filename ? `: ${p.filename}` : ""}`}>PDF</span>}
+            </td>
             <td>
               <div className="name" title={p.paper.title}>
                 {p.summary?.based_on === "full text"
@@ -70,6 +77,23 @@ export function PaperTable({ papers, selected, onSelect }: Props) {
             <td className="hide-medium cell-clip muted">{p.paper.venue ?? "—"}</td>
             <td className="hide-small col-year muted">{p.paper.year ?? "—"}</td>
             <td className="nowrap"><TrustDots paper={p} showLabel={false} /></td>
+          </tr>
+        ))}
+        {uploads.map((u) => (
+          <tr key={`upload-${u.paper_id}`} tabIndex={0} className={u.paper_id === selectedUpload ? "upload-tr selected" : "upload-tr"}
+              onClick={() => onSelectUpload?.(u.paper_id!)}
+              onKeyDown={(e) => { if (e.key === "Enter") onSelectUpload?.(u.paper_id!); }}>
+            <td className="col-rank"><span className="pdf-mark" title="Your uploaded PDF">PDF</span></td>
+            <td>
+              <div className="name" title={u.title ?? u.filename ?? ""}>
+                <FileText size={16} aria-label="full text" />
+                <span>{u.title ?? u.filename}</span>
+              </div>
+            </td>
+            <td className="hide-small nowrap">{authorsShort(u.authors ?? [])}</td>
+            <td className="hide-medium cell-clip muted">{u.venue ?? "—"}</td>
+            <td className="hide-small col-year muted">{u.year ?? "—"}</td>
+            <td className="nowrap"><span className="pill pill-brand">Your PDF</span></td>
           </tr>
         ))}
       </tbody>

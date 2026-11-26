@@ -1075,10 +1075,218 @@
      }
     }
    }
+  },
+  "/api/topics/{topic_id}/uploads": {
+   "post": {
+    "tags": [
+     "uploads"
+    ],
+    "summary": "Upload Pdf",
+    "description": "Store a PDF for this topic and queue the job that reads it. 413 too large, 400 not a PDF,\n404 not your topic, 409 upload limit reached, 429 daily LLM budget used up.",
+    "operationId": "upload_pdf_api_topics__topic_id__uploads_post",
+    "parameters": [
+     {
+      "name": "topic_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "title": "Topic Id"
+      }
+     },
+     {
+      "name": "filename",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string",
+         "maxLength": 255
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Filename"
+      }
+     }
+    ],
+    "responses": {
+     "202": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/JobInfo"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    },
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/pdf": {
+       "schema": {
+        "type": "string",
+        "format": "binary"
+       }
+      }
+     }
+    }
+   },
+   "get": {
+    "tags": [
+     "uploads"
+    ],
+    "summary": "List Uploads",
+    "description": "The topic's uploaded PDFs, newest first: queued / running / failed (with why) / ready.",
+    "operationId": "list_uploads_api_topics__topic_id__uploads_get",
+    "parameters": [
+     {
+      "name": "topic_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "title": "Topic Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "array",
+         "items": {
+          "$ref": "#/components/schemas/UploadInfo"
+         },
+         "title": "Response List Uploads Api Topics  Topic Id  Uploads Get"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/topics/{topic_id}/uploads/{document_id}": {
+   "delete": {
+    "tags": [
+     "uploads"
+    ],
+    "summary": "Remove Upload",
+    "description": "Take an uploaded PDF out of the topic (409 while it is still being read).",
+    "operationId": "remove_upload_api_topics__topic_id__uploads__document_id__delete",
+    "parameters": [
+     {
+      "name": "topic_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "title": "Topic Id"
+      }
+     },
+     {
+      "name": "document_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "title": "Document Id"
+      }
+     }
+    ],
+    "responses": {
+     "204": {
+      "description": "Successful Response"
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
   }
  },
  "components": {
   "schemas": {
+   "AgentStepInfo": {
+    "properties": {
+     "n": {
+      "type": "integer",
+      "title": "N"
+     },
+     "thought": {
+      "type": "string",
+      "title": "Thought"
+     },
+     "action": {
+      "type": "string",
+      "enum": [
+       "search",
+       "read_section",
+       "list_papers",
+       "answer",
+       "check"
+      ],
+      "title": "Action"
+     },
+     "input": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Input"
+     },
+     "result": {
+      "type": "string",
+      "title": "Result"
+     }
+    },
+    "type": "object",
+    "required": [
+     "n",
+     "thought",
+     "action",
+     "result"
+    ],
+    "title": "AgentStepInfo",
+    "description": "One step of the research agent, as shown live and saved with the answer."
+   },
    "AnalyzeRequest": {
     "properties": {
      "refresh": {
@@ -1154,6 +1362,23 @@
       },
       "type": "array",
       "title": "Flags"
+     },
+     "detail": {
+      "type": "string",
+      "enum": [
+       "short",
+       "detailed",
+       "agent"
+      ],
+      "title": "Detail",
+      "default": "short"
+     },
+     "steps": {
+      "items": {
+       "$ref": "#/components/schemas/AgentStepInfo"
+      },
+      "type": "array",
+      "title": "Steps"
      }
     },
     "type": "object",
@@ -1306,6 +1531,16 @@
        }
       ],
       "title": "Chat Id"
+     },
+     "detail": {
+      "type": "string",
+      "enum": [
+       "short",
+       "detailed",
+       "agent"
+      ],
+      "title": "Detail",
+      "default": "short"
      }
     },
     "type": "object",
@@ -1436,6 +1671,22 @@
        }
       ],
       "title": "Rank"
+     },
+     "uploaded": {
+      "type": "boolean",
+      "title": "Uploaded",
+      "default": false
+     },
+     "filename": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Filename"
      },
      "label": {
       "type": "string",
@@ -1944,7 +2195,8 @@
       "enum": [
        "research",
        "analyze",
-       "index"
+       "index",
+       "upload"
       ],
       "title": "Kind"
      },
@@ -2779,6 +3031,22 @@
         "type": "null"
        }
       ]
+     },
+     "uploaded": {
+      "type": "boolean",
+      "title": "Uploaded",
+      "default": false
+     },
+     "filename": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Filename"
      }
     },
     "type": "object",
@@ -3040,8 +3308,20 @@
       "title": "Topic Id"
      },
      "rank": {
-      "type": "integer",
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
       "title": "Rank"
+     },
+     "uploaded": {
+      "type": "boolean",
+      "title": "Uploaded",
+      "default": false
      },
      "label": {
       "type": "string",
@@ -3064,7 +3344,6 @@
     "required": [
      "paper_id",
      "topic_id",
-     "rank",
      "label",
      "title",
      "section",
@@ -3245,6 +3524,169 @@
     ],
     "title": "TrustAssessment",
     "description": "How much to trust a paper as evidence: a level, a label, and the reasons (never a mystery number)."
+   },
+   "UploadInfo": {
+    "properties": {
+     "document_id": {
+      "type": "integer",
+      "title": "Document Id"
+     },
+     "filename": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Filename"
+     },
+     "status": {
+      "type": "string",
+      "enum": [
+       "queued",
+       "running",
+       "ready",
+       "failed"
+      ],
+      "title": "Status"
+     },
+     "job_id": {
+      "type": "integer",
+      "title": "Job Id"
+     },
+     "error": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Error"
+     },
+     "paper_id": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Paper Id"
+     },
+     "rank": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Rank"
+     },
+     "title": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Title"
+     },
+     "authors": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Authors"
+     },
+     "year": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Year"
+     },
+     "venue": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Venue"
+     },
+     "label": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Label"
+     },
+     "abstract": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Abstract"
+     },
+     "pages": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Pages"
+     },
+     "ocr": {
+      "type": "boolean",
+      "title": "Ocr",
+      "default": false
+     },
+     "size_bytes": {
+      "type": "integer",
+      "title": "Size Bytes"
+     },
+     "created_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Created At"
+     }
+    },
+    "type": "object",
+    "required": [
+     "document_id",
+     "status",
+     "job_id",
+     "size_bytes",
+     "created_at"
+    ],
+    "title": "UploadInfo",
+    "description": "One PDF the user uploaded to a topic, and how far reading it got (the topic's Uploads tab)."
    },
    "UsageInfo": {
     "properties": {

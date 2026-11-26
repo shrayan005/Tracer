@@ -1,13 +1,15 @@
 // The answer while it streams (SSE step 5): pure functions, so they are tested without a browser.
-import type { AnswerPart, AskResult, AskStage } from "../api/types";
+import type { AgentStepInfo, AnswerPart, AskResult, AskStage } from "../api/types";
 
 /** One sentence as the server sends it: its text so far, then (once finished and checked) its part. */
 export type LiveSentence = { text: string; part?: AnswerPart; dropped?: boolean };
-export type Live = { question: string; stage: AskStage | null; sentences: LiveSentence[]; result?: AskResult };
+export type Live = { question: string; stage: AskStage | null; sentences: LiveSentence[]; result?: AskResult;
+                     agentSteps?: AgentStepInfo[] };        // Agent answers: each step as it happens
 
 /** Fold one server event into the live answer. Sentences keep the server's index (a dropped one stays as a gap). */
 export function applyEvent(live: Live, event: string, data: any): Live {
   if (event === "stage") return { ...live, stage: data as AskStage };
+  if (event === "agent") return { ...live, agentSteps: [...(live.agentSteps ?? []), data as AgentStepInfo] };
   if (event === "reset") return { ...live, sentences: [] };              // invalid JSON: the server asks again
   if (event !== "text" && event !== "sentence") return live;            // unknown events: ignore (forward-compatible)
   const sentences = [...live.sentences];

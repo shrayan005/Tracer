@@ -15,11 +15,13 @@ export type PaperDetail = S["PaperDetail"];
 export type Answer = S["Answer"];
 export type AnswerPart = S["AnswerPart"];
 export type Citation = S["Citation"];
+export type AgentStepInfo = S["AgentStepInfo"];
 export type AskResult = S["AskResult"];
 export type ChatInfo = S["ChatInfo"];
 export type ChatMessageInfo = S["ChatMessageInfo"];
 export type Readiness = S["Readiness"];
 export type SearchHit = S["SearchHit"];
+export type UploadInfo = S["UploadInfo"];
 export type Connection = S["Connection"];
 export type Claim = S["Claim"];
 

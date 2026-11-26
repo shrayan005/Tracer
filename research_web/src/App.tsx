@@ -19,6 +19,7 @@ export function App() {
         <Route path="search" element={<SearchPage />} />
         <Route path="topics/:topicId" element={<TopicPage />} />
         <Route path="topics/:topicId/papers/:rank" element={<TopicPage />} />
+        <Route path="topics/:topicId/uploads/:paperId" element={<TopicPage />} />
         <Route path="*" element={<NotFoundPage />} />
       </Route>
       {/* links from before the landing page (7.8): /topics/12 -> /app/topics/12 */}

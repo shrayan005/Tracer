@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ReportPaper } from "../api/types";
 import {
-  authorsShort, bareCitation, compactTokens, providerState, describeNotes, formatSeconds, groupWarnings, highlightParts, jobTitle, orderTimings,
+  authorsShort, bareCitation, compactTokens, formatBytes, pdfProblem, providerState, describeNotes, formatSeconds, groupWarnings, highlightParts, jobTitle, orderTimings,
   paperLink, parseQuality, relativeDate, sortPapers, surname, trustText,
 } from "./format";
 
@@ -10,7 +10,7 @@ const paper = (rank: number, title: string, extra: Partial<ReportPaper["paper"]>
   rank, paper_id: rank, relevance: 8, relevance_reason: "", study_type: "lab_experiment",
   trust: { level, label: ["", "very low", "low", "moderate", "high", "very high"][level], reasons: [] },
   base_trust: base === undefined ? null : { level: base, label: ["", "very low", "low", "moderate", "high"][base], reasons: [] },
-  score: 0.5, score_parts: {}, summary: null, apa: "", in_text: "", bibtex_key: "", bibtex: "", analysis: null,
+  score: 0.5, score_parts: {}, summary: null, apa: "", in_text: "", bibtex_key: "", bibtex: "", analysis: null, uploaded: false,
   paper: { source: "db", title, authors: [], pub_types: [], is_retracted: false, ...extra },
 }) as ReportPaper;
 
@@ -101,6 +101,19 @@ describe("small helpers (7.8)", () => {
     expect(jobTitle({ kind: "research", params: { topic: "creatine" } })).toBe("creatine");
     expect(jobTitle({ kind: "index", params: { topic_id: 7 } })).toBe("Prepare topic #7 for questions");
     expect(jobTitle({ kind: "analyze", params: { topic_id: 7 } })).toBe("Analyse topic #7");
+    expect(jobTitle({ kind: "upload", params: { topic_id: 7, filename: "study.pdf" } })).toBe("Read uploaded PDF “study.pdf”");
+    expect(jobTitle({ kind: "upload", params: { topic_id: 7 } })).toBe("Read uploaded PDF");
+  });
+
+  it("checks a file before uploading it", () => {
+    const pdf = { name: "Study.PDF", size: 2048, type: "" };
+    expect(pdfProblem(pdf)).toBeNull();                                         // the name is enough
+    expect(pdfProblem({ name: "x", size: 10, type: "application/pdf" })).toBeNull();
+    expect(pdfProblem({ name: "notes.docx", size: 10, type: "application/msword" })).toMatch(/only PDF/);
+    expect(pdfProblem({ ...pdf, size: 0 })).toMatch(/empty/);
+    expect(pdfProblem({ ...pdf, size: 26 * 1024 * 1024 })).toMatch(/larger than 25 MB/);
+    expect(formatBytes(2048)).toBe("2 KB");
+    expect(formatBytes(3_500_000)).toBe("3.3 MB");
   });
 });
 

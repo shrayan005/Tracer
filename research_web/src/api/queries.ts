@@ -3,8 +3,8 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { api, post, postStream } from "./client";
-import type { AskResult, ChatInfo, JobDetails, JobInfo, Readiness, ResearchReport, SearchHit, TopicSummary, UsageInfo,
-  UserInfo } from "./types";
+import type { AskResult, ChatInfo, JobDetails, JobInfo, Readiness, ResearchReport, SearchHit, TopicSummary, UploadInfo,
+  UsageInfo, UserInfo } from "./types";
 
 export const keys = {
   me: ["me"] as const,
@@ -47,6 +47,7 @@ export function useRefreshWhenJobsFinish() {
       client.invalidateQueries({ queryKey: ["usage"] });
       client.invalidateQueries({ queryKey: ["job", id] });
       client.invalidateQueries({ queryKey: ["readiness"] });         // an "index" job prepares a topic
+      client.invalidateQueries({ queryKey: ["uploads"] });           // an "upload" job read a PDF
       if (job?.topic_id) client.invalidateQueries({ queryKey: keys.topic(job.topic_id) });
     }
     active.current = now;
@@ -114,6 +115,7 @@ export function useRetryJob() {
     onSuccess: (job) => {
       client.setQueryData(["job", job.id], job);
       client.invalidateQueries({ queryKey: keys.jobs });
+      if (job.kind === "upload") client.invalidateQueries({ queryKey: ["uploads"] });
     },
   });
 }
@@ -200,11 +202,15 @@ export function useChat(chatId: number | null) {
   });
 }
 
+/** Short: 1-6 sentences from 8 passages. Detailed: 4-10 sentences from 15, ordered like a short review.
+ *  Agent: the research agent decides its own searches and section reads until code's checks pass. */
+export type AnswerDetail = "short" | "detailed" | "agent";
+
 export function useAsk(topicId: number) {
   const client = useQueryClient();
   return useMutation({
     // streamed: onEvent hears each event as it arrives (stage, text, sentence, reset); resolves with `done`
-    mutationFn: ({ onEvent, ...body }: { question: string; chat_id?: number | null;
+    mutationFn: ({ onEvent, ...body }: { question: string; chat_id?: number | null; detail?: AnswerDetail;
                                          onEvent?: (event: string, data: unknown) => void }) =>
       postStream<AskResult>(`/api/topics/${topicId}/ask/stream`, body, onEvent),
     onSuccess: (result) => {
@@ -243,5 +249,45 @@ export function useJobDetails(id: number, enabled: boolean, running: boolean) {
     queryFn: () => api<JobDetails>(`/api/jobs/${id}/details`),
     enabled,
     refetchInterval: running ? 4000 : false,
+  });
+}
+
+// ---------- your own PDFs (uploads) ----------
+
+const reading = (u: UploadInfo) => u.status === "queued" || u.status === "running";
+
+/** A topic's uploaded PDFs; asked again every 2 s while one is still being read. */
+export function useUploads(topicId: number) {
+  return useQuery({
+    queryKey: ["uploads", topicId],
+    queryFn: () => api<UploadInfo[]>(`/api/topics/${topicId}/uploads`),
+    enabled: Number.isFinite(topicId),
+    refetchInterval: (q) => (q.state.data?.some(reading) ? 2000 : false),
+  });
+}
+
+/** Send ONE PDF: the request body IS the file (not a form), the server stops reading past its size limit. */
+export function useUploadPdf(topicId: number) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (file: File) =>
+      api<JobInfo>(`/api/topics/${topicId}/uploads?filename=${encodeURIComponent(file.name)}`,
+                   { method: "POST", body: file, headers: { "content-type": "application/pdf" } }),
+    onSuccess: (job) => {
+      client.setQueryData(["job", job.id], job);
+      client.invalidateQueries({ queryKey: ["uploads", topicId] });
+      client.invalidateQueries({ queryKey: keys.jobs });
+    },
+  });
+}
+
+export function useRemoveUpload(topicId: number) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (documentId: number) => api<void>(`/api/topics/${topicId}/uploads/${documentId}`, { method: "DELETE" }),
+    onSuccess: () => {
+      client.invalidateQueries({ queryKey: ["uploads", topicId] });
+      client.invalidateQueries({ queryKey: ["readiness", topicId] });
+    },
   });
 }

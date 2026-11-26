@@ -1,13 +1,16 @@
-import { AlertTriangle, ArrowUp, Check, Copy, Loader2, Plus, Sparkle, Trash2 } from "lucide-react";
+import { AlertTriangle, Check, ChevronDown, Copy, FilePlus2, Loader2, MessageSquare, MoreHorizontal, Plus, Sparkle, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { ApiError } from "../api/client";
-import { isActive, useAsk, useChat, useChats, useDeleteChat, useJobs, usePrepare, useReadiness, useTopic } from "../api/queries";
-import type { Answer, AnswerPart, AskStage, ChatMessageInfo, Citation } from "../api/types";
+import { type AnswerDetail, isActive, useAsk, useChat, useChats, useDeleteChat, useJobs, usePrepare, useReadiness, useTopic } from "../api/queries";
+import type { AgentStepInfo, Answer, AnswerPart, AskStage, ChatMessageInfo, Citation } from "../api/types";
 import { applyEvent, reveal, typedLength, type Live, type Typing } from "../lib/liveAnswer";
+import { Composer } from "./Composer";
+import { Menu } from "./Menu";
+import { OptionCard } from "./OptionCard";
 import { useToast } from "./Toast";
 
-export type OpenPaper = (rank: number, citation?: Citation) => void;
+export type OpenPaper = (rank: number | null, citation?: Citation) => void;   // rank null: your uploaded PDF
 type Props = { topicId: number; onOpen: OpenPaper };
 
 /** Ask this topic's papers. Answers come only from them; every sentence cites a passage whose quote was checked. */
@@ -80,6 +83,7 @@ function Conversation({ topicId, onOpen, prepared, papers }: Props & { prepared:
   const remove = useDeleteChat();
   const toast = useToast();
   const [question, setQuestion] = useState("");
+  const [detail, setDetail] = useAnswerDetail();               // Short / Detailed, remembered in this browser
   const [live, setLive] = useState<Live | null>(null);        // the answer being streamed, until it is typed out
   const bottom = useRef<HTMLDivElement>(null);
 
@@ -99,7 +103,7 @@ function Conversation({ topicId, onOpen, prepared, papers }: Props & { prepared:
     if (text.length < 3 || ask.isPending) return;
     setLive({ question: text, stage: null, sentences: [] });
     setQuestion("");
-    ask.mutate({ question: text, chat_id: chatId, onEvent: (event, data) => setLive((l) => l && applyEvent(l, event, data)) }, {
+    ask.mutate({ question: text, chat_id: chatId, detail, onEvent: (event, data) => setLive((l) => l && applyEvent(l, event, data)) }, {
       onSuccess: (result) => {
         if (result.chat_id !== chatId) openChat(result.chat_id);
         const parts = result.answer.answer?.parts ?? [];
@@ -109,32 +113,52 @@ function Conversation({ topicId, onOpen, prepared, papers }: Props & { prepared:
       onError: () => { setLive(null); setQuestion(text); },   // give the question back to edit and retry
     });
   };
-  const submit = (event: React.FormEvent) => { event.preventDefault(); send(question.trim()); };
+
+  const current = chatId ? (chats.data ?? []).find((c) => c.id === chatId)?.title ?? "Chat" : "New chat";
+  const addPdf = () => {                                         // "+" in the box: add your own PDF (Uploads view)
+    const next = new URLSearchParams(search);
+    next.set("view", "uploads");
+    next.delete("chat");
+    setSearch(next);
+  };
+  const empty = !messages.length && !live;
 
   return (
     <div className="ask">
-      <div className="ask-bar">
-        <select className="input chat-select" value={chatId ?? ""} onChange={(e) => openChat(e.target.value ? Number(e.target.value) : null)}>
-          <option value="">New chat</option>
-          {(chats.data ?? []).map((c) => <option key={c.id} value={c.id}>{c.title}</option>)}
-        </select>
-        {chatId && (
-          <>
-            <button className="icon-button" title="New chat" onClick={() => openChat(null)}><Plus size={16} /></button>
-            <button className="icon-button" title="Delete this chat"
-                    onClick={() => remove.mutate(chatId, { onSuccess: () => { openChat(null); toast("Chat deleted"); } })}>
-              <Trash2 size={16} />
-            </button>
-          </>
-        )}
-        <span className="muted ask-note">
+      {/* like the screenshot's "New chat ⌄  … + ⋯": pick a chat, start one, or delete this one */}
+      <div className="sub-head">
+        <Menu className="page-title-button sub-title" items={[
+          { label: "New chat", icon: Plus, active: !chatId, onSelect: () => openChat(null) },
+          ...((chats.data ?? []).length ? ["divider" as const, { heading: "Chats in this topic" }] : []),
+          ...(chats.data ?? []).map((c) => ({ label: c.title, icon: MessageSquare, active: c.id === chatId, onSelect: () => openChat(c.id) })),
+        ]}>
+          <span className="page-title-text">{current}</span><ChevronDown size={15} />
+        </Menu>
+        <span className="muted ask-note hide-small">
           Answers use only these papers{prepared < papers ? ` · ${prepared} of ${papers} have text` : ""}
         </span>
+        <span className="spacer" />
+        <button className="icon-button" title="New chat" aria-label="New chat" onClick={() => openChat(null)}><Plus size={17} /></button>
+        {chatId && (
+          <Menu align="right" className="icon-button" title="More" items={[
+            { label: "Delete this chat", icon: Trash2, danger: true,
+              onSelect: () => remove.mutate(chatId, { onSuccess: () => { openChat(null); toast("Chat deleted"); } }) },
+          ]}>
+            <MoreHorizontal size={17} />
+          </Menu>
+        )}
       </div>
 
       <div className="thread">
         <div className="thread-inner">
-          {!messages.length && !live && <Suggestions topicId={topicId} onPick={send} />}
+          {empty && (
+            <div className="intro">
+              <h2 className="intro-title">Ask these papers anything</h2>
+              <p>Answers come only from this topic's papers. Every sentence cites the exact passage it came from, and
+                Tracer checks each quote against the paper before showing it.</p>
+              <p>Choose a question below, or ask your own.</p>
+            </div>
+          )}
           {messages.map((m) => m.role === "user"
             ? <div key={m.id} className="question">{m.content}</div>
             : <AnswerBlock key={m.id} message={m} onOpen={onOpen} />)}
@@ -143,7 +167,9 @@ function Conversation({ topicId, onOpen, prepared, papers }: Props & { prepared:
               <div className="question">{live.question}</div>
               {live.sentences.some((s) => !s.dropped && s.text)
                 ? <LiveAnswer live={live} onOpen={onOpen} onTyped={() => setLive(null)} onGrow={scrollDown} />
-                : <ThinkingSteps stage={live.stage} />}
+                : live.agentSteps?.length || detail === "agent"
+                  ? <AgentTrace steps={live.agentSteps ?? []} working />
+                  : <ThinkingSteps stage={live.stage} />}
             </>
           )}
           {ask.error && <AskError error={ask.error} />}
@@ -151,40 +177,44 @@ function Conversation({ topicId, onOpen, prepared, papers }: Props & { prepared:
         </div>
       </div>
 
-      <form className="ask-form" onSubmit={submit}>
-        <div className="composer">
-          <textarea rows={1} maxLength={500} value={question} placeholder="Ask about these papers…"
-                    onChange={(e) => setQuestion(e.target.value)}
-                    onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) submit(e); }} />
-          <button className="send-button" disabled={question.trim().length < 3 || ask.isPending} aria-label="Ask">
-            <ArrowUp size={16} />
-          </button>
-        </div>
+      <div className="dock">
+        {empty && !question && <Suggestions topicId={topicId} onPick={send} />}
+        <Composer value={question} onChange={setQuestion} onSubmit={() => send(question.trim())}
+                  canSubmit={question.trim().length >= 3 && !ask.isPending} busy={ask.isPending}
+                  submitLabel="Ask" maxLength={500} placeholder="Ask about these papers…"
+                  leading={<button type="button" className="composer-add" title="Add your own PDF" aria-label="Add your own PDF"
+                                   onClick={addPdf}><FilePlus2 size={17} /></button>}
+                  tools={
+                    <Menu up stacked align="right" className="composer-tool" title="Answer mode" items={[
+                      { heading: "Answer mode" },
+                      { label: "Short", hint: "1–6 sentences · fastest", active: detail === "short",
+                        onSelect: () => setDetail("short") },
+                      { label: "Detailed", hint: "4–10 sentences, like a short review · ~2× tokens",
+                        active: detail === "detailed", onSelect: () => setDetail("detailed") },
+                      { label: "Agent", hint: "Plans its own searches, reads sections and re-checks · slower, ~3–6× tokens",
+                        active: detail === "agent", onSelect: () => setDetail("agent") },
+                    ]}>
+                      {{ short: "Short", detailed: "Detailed", agent: "Agent" }[detail]} <ChevronDown size={14} />
+                    </Menu>
+                  } />
         <p className="composer-hint">Every sentence cites a passage, and Tracer checks each quote against the paper.</p>
-      </form>
+      </div>
     </div>
   );
 }
 
-/** First questions to try, from what this topic holds. */
+/** First questions to try, from what this topic holds: the numbered card above the box. */
 function Suggestions({ topicId, onPick }: { topicId: number; onPick: (q: string) => void }) {
   const topic = useTopic(topicId).data;
   const first = topic?.papers?.[0];
   const ideas = [
-    "What are the main findings across these papers?",
-    (topic?.connections ?? []).some((c) => c.relation !== "agree") ? "Where do these papers disagree, and why?" : null,
-    first ? `What did ${first.in_text.replace(/[()]/g, "")} find?` : null,
-    "What limitations do the authors mention?",
-  ].filter(Boolean) as string[];
-  return (
-    <div className="suggestions">
-      <h2>Ask these papers anything</h2>
-      <p className="muted">Answers come only from this topic's papers, with the exact passage for every claim.</p>
-      <div className="suggestion-list">
-        {ideas.map((q) => <button key={q} className="suggestion" onClick={() => onPick(q)}>{q}</button>)}
-      </div>
-    </div>
-  );
+    { title: "What are the main findings across these papers?", hint: "one answer, every claim cited" },
+    (topic?.connections ?? []).some((c) => c.relation !== "agree")
+      ? { title: "Where do these papers disagree, and why?", hint: "the conflicts, side by side" } : null,
+    first ? { title: `What did ${first.in_text.replace(/[()]/g, "")} find?`, hint: "the top-ranked paper" } : null,
+    { title: "What limitations do the authors mention?", hint: "straight from the papers" },
+  ].filter(Boolean) as { title: string; hint: string }[];
+  return <OptionCard title="How do you want to start?" options={ideas} onPick={(i) => onPick(ideas[i].title)} />;
 }
 
 const STEPS = ["searching", "reading", "writing", "checking"] as const;
@@ -239,7 +269,7 @@ function LiveAnswer({ live, onOpen, onTyped, onGrow }: { live: Live; onOpen: Ope
   const typed = shown >= total;
   useEffect(() => { if (typed && live.result) onTyped(); }, [typed, live.result]);   // eslint-disable-line
   useEffect(() => { onGrow(); }, [Math.floor(shown / 120)]);                       // eslint-disable-line
-  const answer = { parts, answered: true, passages_searched: 0 } as Answer;
+  const answer = { parts, answered: true, passages_searched: 0, steps: live.agentSteps ?? [] } as Answer;
   return <AnswerView answer={answer} onOpen={onOpen} live={{ shown, checked: visible.map((s) => !!s.part) }} />;
 }
 
@@ -298,12 +328,14 @@ function AnswerView({ answer, onOpen, live }: { answer: Answer; onOpen: OpenPape
   const { sources, numberOf } = numberSources(parts);
   const copy = async () => {
     const text = parts.map((p) => `${p.text}${numberOf(p) ? ` [${numberOf(p)}]` : ""}`).join(" ")
-      + (sources.length ? "\n\n" + sources.map((s) => `[${s.n}] ${s.citation.label}: “${s.quotes[0]}”`).join("\n") : "");
+      + (sources.length ? "\n\n" + sources.map((s) => `[${s.n}] ${s.citation.label}`
+          + `${s.citation.uploaded ? ` (your PDF${s.citation.filename ? ` ${s.citation.filename}` : ""})` : ""}: “${s.quotes[0]}”`).join("\n") : "");
     try { await navigator.clipboard.writeText(text); toast("Answer copied with its sources"); } catch { /* blocked */ }
   };
 
   return (
     <div className="answer" aria-busy={!!live}>
+      {!!answer.steps?.length && <AgentTrace steps={answer.steps} />}
       {!answer.answered && !parts.length && (
         <p className="declined">These papers don't answer this{answer.missing ? `: ${answer.missing}` : "."}</p>
       )}
@@ -315,12 +347,17 @@ function AnswerView({ answer, onOpen, live }: { answer: Answer; onOpen: OpenPape
               {shownParts[i].text}
               {n && p.citation && (
                 <span className="cite-wrap">
-                  <button className="cite-num" onClick={() => p.citation?.rank && onOpen(p.citation.rank, p.citation)}
-                          aria-label={`Source ${n}: ${p.citation.label}`}>{n}</button>
+                  <button className={p.citation.uploaded ? "cite-num cite-num-pdf" : "cite-num"}
+                          onClick={() => p.citation && onOpen(p.citation.rank ?? null, p.citation)}
+                          aria-label={`Source ${n}: ${p.citation.label}${p.citation.uploaded ? " (your PDF)" : ""}`}>
+                    {n}{p.citation.uploaded && <span className="cite-pdf">PDF</span>}
+                  </button>
                   <span className="cite-pop" role="tooltip">
-                    <span className="cite-pop-head">{p.citation.label} · {p.citation.section}</span>
+                    <span className="cite-pop-head">{p.citation.label} · {p.citation.section}
+                      {p.citation.uploaded && <> · your PDF{p.citation.filename ? ` ${p.citation.filename}` : ""}</>}</span>
                     <span className="cite-pop-quote">“{p.citation.quote}”</span>
-                    <span className="cite-pop-foot">Click to open the paper with this passage highlighted</span>
+                    <span className="cite-pop-foot">{p.citation.uploaded ? "Click to open your PDF with this passage highlighted"
+                                                     : "Click to open the paper with this passage highlighted"}</span>
                   </span>
                 </span>
               )}
@@ -335,10 +372,17 @@ function AnswerView({ answer, onOpen, live }: { answer: Answer; onOpen: OpenPape
         <div className="sources">
           {sources.map((s) => (
             <button key={s.n} className={s.flagged ? "source flagged-source" : "source"}
-                    onClick={() => s.citation.rank && onOpen(s.citation.rank, s.citation)}>
+                    onClick={() => onOpen(s.citation.rank ?? null, s.citation)}>
               <span className="source-n">{s.n}</span>
               <span className="source-body">
-                <span className="source-head">{s.citation.label} <span className="muted">· {s.citation.section}</span></span>
+                <span className="source-head">
+                  {s.citation.label} <span className="muted">· {s.citation.section}</span>
+                  {s.citation.uploaded && (
+                    <span className="pill pill-brand pill-inline" title={s.citation.filename ?? "your uploaded PDF"}>
+                      your PDF{s.citation.filename ? ` · ${s.citation.filename}` : ""}
+                    </span>
+                  )}
+                </span>
                 <span className="source-quote">“{s.quotes[0]}”</span>
                 {s.flagged && <span className="flag-text"><AlertTriangle size={12} /> a check failed: see the ⚠ in the answer</span>}
               </span>
@@ -365,5 +409,60 @@ function AskError({ error }: { error: Error }) {
       <AlertTriangle size={16} />
       <span>{text.charAt(0).toUpperCase() + text.slice(1)}{quota && <span className="muted"> Your question is still in the box below.</span>}</span>
     </div>
+  );
+}
+
+const DETAIL_KEY = "tracer.answerDetail";
+
+/** The Short / Detailed choice, remembered in this browser only (storage may be blocked: then it's Short). */
+function useAnswerDetail(): [AnswerDetail, (d: AnswerDetail) => void] {
+  const [detail, setDetail] = useState<AnswerDetail>(() => {
+    try { return localStorage.getItem(DETAIL_KEY) === "detailed" ? "detailed" : "short"; } catch { return "short"; }
+  });
+  const choose = (d: AnswerDetail) => {
+    setDetail(d);
+    try { localStorage.setItem(DETAIL_KEY, d); } catch { /* private window: just not remembered */ }
+  };
+  return [detail, choose];
+}
+
+const AGENT_ICONS: Record<AgentStepInfo["action"], string> = {
+  search: "🔍", read_section: "📖", list_papers: "📋", answer: "✍️", check: "✓",
+};
+
+/** What the research agent did, step by step: open while it works, folded under a finished answer. */
+function AgentTrace({ steps, working }: { steps: AgentStepInfo[]; working?: boolean }) {
+  const list = (
+    <ol className="agent-steps">
+      {steps.map((s) => (
+        <li key={s.n} className={s.action === "check" ? (s.result.includes("✓") ? "agent-step ok" : "agent-step warn")
+                                                     : "agent-step"}>
+          <span className="agent-icon" aria-hidden>{AGENT_ICONS[s.action]}</span>
+          <span className="agent-body">
+            <span className="agent-thought">{s.thought}</span>
+            <span className="agent-meta">
+              {s.input && <code>{s.input}</code>}
+              <span>{s.result}</span>
+            </span>
+          </span>
+        </li>
+      ))}
+      {working && (
+        <li className="agent-step now">
+          <Loader2 size={13} className="spin" />
+          <span className="agent-thought">{steps.length ? "Deciding the next step…" : "Reading the question and the papers…"}</span>
+        </li>
+      )}
+    </ol>
+  );
+  if (working) return <div className="agent-trace" aria-live="polite">{list}</div>;
+  const searches = steps.filter((s) => s.action === "search" || s.action === "read_section").length;
+  const answers = steps.filter((s) => s.action === "answer").length;
+  return (
+    <details className="agent-trace">
+      <summary>How the agent worked · {searches} search{searches === 1 ? "" : "es"} and reads
+        {answers > 1 ? ` · answered ${answers}× (the first failed a check)` : ""}</summary>
+      {list}
+    </details>
   );
 }

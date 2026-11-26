@@ -40,6 +40,7 @@ export function PaperPanel({ report, paper: p, onClose, onOpen, highlight }: Pro
       <div className="panel-head">
         <div className="pills">
           <span className="pill">#{p.rank}</span>
+          {p.uploaded && <span className="pill pill-brand" title={p.filename ?? undefined}>Your PDF</span>}
           <span className="pill pill-brand">{studyName(p.study_type)}</span>
           <span className="pill">{basedOn === "full text" ? <><FileText size={12} /> Full text</> : basedOn === "abstract" ? "Abstract only" : "Title only"}</span>
         </div>
@@ -56,6 +57,12 @@ export function PaperPanel({ report, paper: p, onClose, onOpen, highlight }: Pro
         <CopyButton text={p.apa} label="APA" />
         <CopyButton text={p.bibtex} label="BibTeX" />
       </div>
+      {p.uploaded && (
+        <p className="muted small">
+          Your uploaded PDF{p.filename ? ` (${p.filename})` : ""}: rated, summarised and analysed like the searched
+          papers. Only you can see it.
+        </p>
+      )}
 
       {highlight && <QuotedPassage citation={highlight} />}
 
@@ -204,7 +211,7 @@ function Meter({ value, max, wide = false }: { value: number; max: number; wide?
 
 /** The passage an answer cited, with the quoted words highlighted (or the quote alone if it isn't found word
  *  for word: then the answer carries a ⚠ too). */
-function QuotedPassage({ citation }: { citation: Citation }) {
+export function QuotedPassage({ citation }: { citation: Citation }) {
   const parts = citation.passage ? highlightParts(citation.passage, citation.quote) : null;
   return (
     <section className="quoted">

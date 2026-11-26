@@ -476,10 +476,74 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/topics/{topic_id}/uploads": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Uploads
+         * @description The topic's uploaded PDFs, newest first: queued / running / failed (with why) / ready.
+         */
+        get: operations["list_uploads_api_topics__topic_id__uploads_get"];
+        put?: never;
+        /**
+         * Upload Pdf
+         * @description Store a PDF for this topic and queue the job that reads it. 413 too large, 400 not a PDF,
+         *     404 not your topic, 409 upload limit reached, 429 daily LLM budget used up.
+         */
+        post: operations["upload_pdf_api_topics__topic_id__uploads_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/topics/{topic_id}/uploads/{document_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove Upload
+         * @description Take an uploaded PDF out of the topic (409 while it is still being read).
+         */
+        delete: operations["remove_upload_api_topics__topic_id__uploads__document_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /**
+         * AgentStepInfo
+         * @description One step of the research agent, as shown live and saved with the answer.
+         */
+        AgentStepInfo: {
+            /** N */
+            n: number;
+            /** Thought */
+            thought: string;
+            /**
+             * Action
+             * @enum {string}
+             */
+            action: "search" | "read_section" | "list_papers" | "answer" | "check";
+            /** Input */
+            input?: string | null;
+            /** Result */
+            result: string;
+        };
         /** AnalyzeRequest */
         AnalyzeRequest: {
             /**
@@ -520,6 +584,14 @@ export interface components {
             passages_searched: number;
             /** Flags */
             flags?: string[];
+            /**
+             * Detail
+             * @default short
+             * @enum {string}
+             */
+            detail: "short" | "detailed" | "agent";
+            /** Steps */
+            steps?: components["schemas"]["AgentStepInfo"][];
         };
         /** AnswerPart */
         AnswerPart: {
@@ -572,6 +644,12 @@ export interface components {
             question: string;
             /** Chat Id */
             chat_id?: number | null;
+            /**
+             * Detail
+             * @default short
+             * @enum {string}
+             */
+            detail: "short" | "detailed" | "agent";
         };
         /** AskResult */
         AskResult: {
@@ -625,6 +703,13 @@ export interface components {
             paper_id: number;
             /** Rank */
             rank?: number | null;
+            /**
+             * Uploaded
+             * @default false
+             */
+            uploaded: boolean;
+            /** Filename */
+            filename?: string | null;
             /** Label */
             label: string;
             /** Section */
@@ -852,7 +937,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "research" | "analyze" | "index";
+            kind: "research" | "analyze" | "index" | "upload";
             /** Params */
             params: {
                 [key: string]: unknown;
@@ -1152,6 +1237,13 @@ export interface components {
             bibtex: string;
             base_trust?: components["schemas"]["TrustAssessment"] | null;
             analysis?: components["schemas"]["AnalyzedPaper"] | null;
+            /**
+             * Uploaded
+             * @default false
+             */
+            uploaded: boolean;
+            /** Filename */
+            filename?: string | null;
         };
         /**
          * ResearchPlan
@@ -1266,7 +1358,12 @@ export interface components {
             /** Topic Id */
             topic_id: number;
             /** Rank */
-            rank: number;
+            rank?: number | null;
+            /**
+             * Uploaded
+             * @default false
+             */
+            uploaded: boolean;
             /** Label */
             label: string;
             /** Title */
@@ -1343,6 +1440,55 @@ export interface components {
             label: "high" | "moderate" | "low" | "very low" | "retracted";
             /** Reasons */
             reasons: string[];
+        };
+        /**
+         * UploadInfo
+         * @description One PDF the user uploaded to a topic, and how far reading it got (the topic's Uploads tab).
+         */
+        UploadInfo: {
+            /** Document Id */
+            document_id: number;
+            /** Filename */
+            filename?: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "queued" | "running" | "ready" | "failed";
+            /** Job Id */
+            job_id: number;
+            /** Error */
+            error?: string | null;
+            /** Paper Id */
+            paper_id?: number | null;
+            /** Rank */
+            rank?: number | null;
+            /** Title */
+            title?: string | null;
+            /** Authors */
+            authors?: string[];
+            /** Year */
+            year?: number | null;
+            /** Venue */
+            venue?: string | null;
+            /** Label */
+            label?: string | null;
+            /** Abstract */
+            abstract?: string | null;
+            /** Pages */
+            pages?: number | null;
+            /**
+             * Ocr
+             * @default false
+             */
+            ocr: boolean;
+            /** Size Bytes */
+            size_bytes: number;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
         };
         /**
          * UsageInfo
@@ -2148,6 +2294,104 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["SearchHit"][];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_uploads_api_topics__topic_id__uploads_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                topic_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UploadInfo"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    upload_pdf_api_topics__topic_id__uploads_post: {
+        parameters: {
+            query?: {
+                filename?: string | null;
+            };
+            header?: never;
+            path: {
+                topic_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/pdf": string;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobInfo"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_upload_api_topics__topic_id__uploads__document_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                topic_id: number;
+                document_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {
