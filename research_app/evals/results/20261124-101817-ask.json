@@ -1,0 +1,48 @@
+{
+ "suite": "ask",
+ "run_id": 1795515497,
+ "started_at": "2026-11-24T10:18:17.341162Z",
+ "seconds": 6.3,
+ "cases": [
+  "creatine",
+  "triceps"
+ ],
+ "settings": {
+  "analysis_version": "6.7",
+  "judge": "groq",
+  "provider_order": "groq,gemini,openrouter",
+  "routes": "analyze->gemini,chat->gemini,connect->groq,gaps->gemini,summarize->gemini",
+  "groq_model": "openai/gpt-oss-120b",
+  "gemini_model": "gemini-3.5-flash-lite",
+  "results_per_query": "15",
+  "prefilter_keep": "40"
+ },
+ "metrics": {
+  "questions": 13.0,
+  "retrieval_recall": 0.0,
+  "answered_correctly": 0.0,
+  "declined_correctly": 1.0,
+  "quotes_ok": 0.0,
+  "sentences_per_answer": 0.0
+ },
+ "details": [
+  "NOT RETRIEVED · creatine · Did any study find no effect of creatine on muscle mass?",
+  "NOT RETRIEVED · creatine · What daily dose of creatine did Brose et al. give?",
+  "NOT RETRIEVED · creatine · Did creatine combined with HMB improve strength in older adults?",
+  "NOT RETRIEVED · creatine · Is creatine safe for the kidneys of older adults?",
+  "NOT RETRIEVED · creatine · How much did lean tissue mass increase with creatine in the meta-analy",
+  "NOT RETRIEVED · creatine · Did resistance training with creatine change malondialdehyde or other ",
+  "NOT RETRIEVED · triceps · Which head of the triceps produces the most force at 0 degrees of shou",
+  "NOT RETRIEVED · triceps · How does exercise intensity affect the rate of fatigue of the triceps ",
+  "NOT RETRIEVED · triceps · Did a few days of training change triceps muscle thickness?",
+  "NOT RETRIEVED · triceps · Which machine learning model best predicted the elbow joint moment?",
+  "NOT RETRIEVED · triceps · Is voluntary activation higher after a biceps transfer or after a delt"
+ ],
+ "cost": {
+  "embed · gemini": {
+   "calls": 13,
+   "tokens": 215,
+   "seconds": 5.888
+  }
+ }
+}

@@ -1,0 +1,69 @@
+{
+ "suite": "ask-agent",
+ "run_id": 1795666282,
+ "started_at": "2026-11-26T04:11:22.163991Z",
+ "seconds": 487.6,
+ "cases": [
+  "creatine",
+  "triceps"
+ ],
+ "settings": {
+  "analysis_version": "6.7",
+  "judge": "groq",
+  "provider_order": "groq,gemini,openrouter",
+  "routes": "analyze->gemini,chat->gemini,connect->groq,gaps->gemini,summarize->gemini",
+  "groq_model": "openai/gpt-oss-120b",
+  "gemini_model": "gemini-3.5-flash-lite",
+  "results_per_query": "15",
+  "prefilter_keep": "40"
+ },
+ "metrics": {
+  "questions": 13.0,
+  "cited_expected": 1.0,
+  "answered_correctly": 1.0,
+  "declined_correctly": 1.0,
+  "quotes_ok": 1.0,
+  "sentences_per_answer": 1.3076923076923077,
+  "steps_per_question": 3.8461538461538463,
+  "searches_per_question": 1.5384615384615385,
+  "answers_per_question": 1.1538461538461537,
+  "passed_first_try": 0.8461538461538461
+ },
+ "details": [
+  "STEPS · creatine · Did any study find no effect of creatine on muscle mass? · search(no effect muscle mass creatine) → search(no effect on muscle mass) → answer → check",
+  "STEPS · creatine · What daily dose of creatine did Brose et al. give? · search(Brose 2003 creatine dose) → read_section(paper 4 · abstract) → answer → check",
+  "STEPS · creatine · Did creatine combined with HMB improve strength in older adults? · search(creatine HMB strength older adults) → read_section(paper 8 · results) → search(strength · paper 8) → answer → check",
+  "STEPS · creatine · Is creatine safe for the kidneys of older adults? · search(kidney safety older adults creatine) → answer → check",
+  "STEPS · creatine · How much did lean tissue mass increase with creatine in the meta-analy · search(lean tissue mass increase 22 studies creatine meta-analysis) → answer → check",
+  "STEPS · creatine · Did resistance training with creatine change malondialdehyde or other  · search(malondialdehyde oxidative stress creatine resistance training) → answer → check",
+  "STEPS · creatine · Does creatine supplementation cause hair loss? · search(hair loss) → answer → check → search(hair) → answer → check",
+  "STEPS · triceps · Which head of the triceps produces the most force at 0 degrees of shou · search(0 degrees shoulder elevation triceps head force) → answer → check",
+  "STEPS · triceps · How does exercise intensity affect the rate of fatigue of the triceps  · search(intensity fatigue triceps heads) → answer → check",
+  "STEPS · triceps · Did a few days of training change triceps muscle thickness? · search(few days training triceps thickness) → read_section(paper 2 · results) → search(muscle thickness · paper 2) → answer → check",
+  "STEPS · triceps · Which machine learning model best predicted the elbow joint moment? · search(machine learning model predicted elbow joint moment · paper 6) → answer → check",
+  "STEPS · triceps · Is voluntary activation higher after a biceps transfer or after a delt · search(voluntary activation biceps deltoid transfer · paper 5) → answer → check",
+  "STEPS · triceps · Which protein powder brand is best for building bigger triceps? · answer → check → search(protein) → answer → check"
+ ],
+ "cost": {
+  "agent · gemini": {
+   "calls": 4,
+   "tokens": 11511,
+   "seconds": 24.235
+  },
+  "agent · groq": {
+   "calls": 31,
+   "tokens": 53437,
+   "seconds": 18.02
+  },
+  "chat · gemini": {
+   "calls": 14,
+   "tokens": 37497,
+   "seconds": 197.242
+  },
+  "embed · gemini": {
+   "calls": 17,
+   "tokens": 123,
+   "seconds": 12.401
+  }
+ }
+}

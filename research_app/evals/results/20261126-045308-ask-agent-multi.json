@@ -1,0 +1,71 @@
+{
+ "suite": "ask-agent-multi",
+ "run_id": 1795668788,
+ "started_at": "2026-11-26T04:53:08.994741Z",
+ "seconds": 128.7,
+ "cases": [
+  "creatine",
+  "triceps"
+ ],
+ "settings": {
+  "analysis_version": "6.7",
+  "judge": "groq",
+  "provider_order": "groq,gemini,openrouter",
+  "routes": "analyze->gemini,chat->gemini,connect->groq,gaps->gemini,summarize->gemini",
+  "groq_model": "openai/gpt-oss-120b",
+  "gemini_model": "gemini-3.5-flash-lite",
+  "results_per_query": "15",
+  "prefilter_keep": "40"
+ },
+ "metrics": {
+  "questions": 7.0,
+  "all_parts_correct": 0.5714285714285714,
+  "parts_covered": 0.7692307692307693,
+  "quotes_ok": 0.8125,
+  "sentences_per_answer": 2.2857142857142856,
+  "steps_per_question": 4.857142857142857,
+  "searches_per_question": 2.5714285714285716,
+  "passed_first_try": 0.5714285714285714
+ },
+ "details": [
+  "MISSED · creatine · How much lean tissue mass did creatine add in the 2017 meta-analysis,  · 1/2 parts · part 2: cited, but none of ['not significant', 'uncertain', '0.35', 'no significant', 'not statistically'] in the answer · search(lean tissue mass increase grams · paper 1) → search(muscle mass benefit creatine · paper 2) → read_section(paper 2 · results) → search(muscle mass · paper 2) → answer → check",
+  "ANSWER · creatine · How much lean tissue mass did creatine add in the 2017 meta-analysis,  → In the 2017 meta-analysis, creatine supplementation resulted in a mean increase in lean tissue mass of 1.37 kg. Conversely, the 2026 meta-analysis observed no clear additional benefits for muscle mass.",
+  "FLAG · creatine · How much lean tissue mass did creatine add in the 2017 meta-analysis,  · number not in the passage: 2017",
+  "FLAG · creatine · How much lean tissue mass did creatine add in the 2017 meta-analysis,  · number not in the passage: 2026",
+  "OK · creatine · What daily creatine dose did Brose et al. give, and what doses were us · 2/2 parts · search(creatine dose Brose 2003) → search(creatine dose · paper 4) → search(creatine dose · paper 8) → read_section(paper 8 · methods) → search(g/day · paper 8) → answer → check",
+  "ANSWER · creatine · What daily creatine dose did Brose et al. give, and what doses were us → Brose et al. administered a daily dose of 5 g of creatine monohydrate to participants in the treatment group. In the trial conducted by Ramos-Hernández et al., participants received 3 g per day of creatine monohydrate combined with 3 g per day of HMB.",
+  "OK · creatine · Did resistance training with creatine lower oxidative stress markers,  · 2/2 parts · search(oxidative stress creatine older adults) → read_section(paper 3 · results) → answer → check",
+  "ANSWER · creatine · Did resistance training with creatine lower oxidative stress markers,  → Amiri and Sheikholeslami-Vatani found that 10 weeks of regular resistance training reduced oxidative damage indices in older adults. However, they also noted that creatine supplementation did not have an incremental effect on reducing oxidative damage. Regarding kidney safety, Michalak et al. stated",
+  "OK · triceps · Which triceps head produces the most force at 0 degrees of shoulder el · 2/2 parts · search(shoulder elevation 0 degrees triceps head force) → search(90 135 180 medial head · paper 4) → answer → check",
+  "ANSWER · triceps · Which triceps head produces the most force at 0 degrees of shoulder el → At 0 degrees of shoulder elevation, Kholinne et al. found that the long head of the triceps brachii generates a significantly higher muscle force than the lateral and medial heads. At 90 degrees and above, the medial head takes over and shows a significantly higher muscle force.",
+  "MISSED · triceps · Did four days of training change triceps muscle thickness, and how did · 1/2 parts · part 1: paper not cited · answer → check → search(muscle thickness short long fascicle length · paper 7) → answer → check",
+  "ANSWER · triceps · Did four days of training change triceps muscle thickness, and how did → Stasinaki et al. found that after six weeks of resistance training, muscle thickness at 50% length increased by 10.7% following short fascicle length training and by 13.7% following long fascicle length training. Additionally, muscle thickness at 60% length increased by 15.5% after short fascicle le (not covered: The excerpts do not mention the effects of four days of training.)",
+  "OK · triceps · How does exercise intensity affect fatigue in the three triceps heads, · 2/2 parts · search(intensity fatigue three heads triceps) → search(10 weeks frequency sets maximal elbow extensions · paper 9) → answer → check",
+  "ANSWER · triceps · How does exercise intensity affect fatigue in the three triceps heads, → Hussain et al. found that the rate of fatigue increased with increases in both the exercise intensity and speed during triceps push-down exercise. Popadić-Gaćeša et al. evaluated participants who performed resistance training of the triceps brachii on an isoacceleration dynamometer for 10 weeks. The",
+  "MISSED · creatine · What daily dose did Brose et al. give, and how much did the creatine s · 0/1 parts · part 1: paper not cited · search(Brose 2003 dose cost) → read_section(paper 4 · abstract) → answer → check",
+  "ANSWER · creatine · What daily dose did Brose et al. give, and how much did the creatine s → Brose et al. administered a daily dose of 5 g of creatine monohydrate along with 2 g of dextrose. (not covered: The cost per month of the creatine supplement is not covered in the excerpts.)",
+  "FLAG · creatine · What daily dose did Brose et al. give, and how much did the creatine s · quote not found in the passage"
+ ],
+ "cost": {
+  "agent · gemini": {
+   "calls": 17,
+   "tokens": 41490,
+   "seconds": 46.135
+  },
+  "agent · groq": {
+   "calls": 14,
+   "tokens": 26286,
+   "seconds": 9.081
+  },
+  "chat · gemini": {
+   "calls": 7,
+   "tokens": 24117,
+   "seconds": 18.563
+  },
+  "embed · gemini": {
+   "calls": 14,
+   "tokens": 90,
+   "seconds": 9.756
+  }
+ }
+}

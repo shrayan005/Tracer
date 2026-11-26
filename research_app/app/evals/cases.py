@@ -60,6 +60,20 @@ def case_path(name: str) -> Path:
     return CASES_DIR / f"{name}.json"
 
 
+def ids_path(name: str) -> Path:
+    """{frozen key: database id} written by `restore` (the database was rebuilt since the case was frozen)."""
+    return CASES_DIR / f"{name}.ids.json"
+
+
+def db_ids(case: EvalCase) -> dict[int, int]:
+    """Frozen paper key -> its id in TODAY's database (identity when the case was never restored).
+    Only suites that search the database need this; gold files keep the frozen keys."""
+    import json
+    path = ids_path(case.name)
+    restored = {int(k): v for k, v in json.loads(path.read_text(encoding="utf-8")).items()} if path.exists() else {}
+    return {p.key: restored.get(p.key, p.key) for p in case.papers}
+
+
 def save_case(case: EvalCase) -> Path:
     CASES_DIR.mkdir(parents=True, exist_ok=True)
     path = case_path(case.name)
@@ -75,7 +89,7 @@ def load_case(name: str) -> EvalCase:
 
 
 def list_cases() -> list[str]:
-    return sorted(p.stem for p in CASES_DIR.glob("*.json")) if CASES_DIR.exists() else []
+    return sorted(p.stem for p in CASES_DIR.glob("*.json") if not p.name.endswith(".ids.json"))         if CASES_DIR.exists() else []
 
 
 async def freeze(research: ResearchService, topic_id: int, name: str, user_id: int | None = None,

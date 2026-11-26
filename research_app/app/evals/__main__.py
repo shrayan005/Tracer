@@ -3,6 +3,7 @@ Eval command line (milestone 6).
 
     python -m app.evals freeze 119 triceps        save topic 119's papers (+ full text) as a fixed test case
     python -m app.evals cases                     list frozen cases
+    python -m app.evals restore                   put the cases' papers + passages back after a database rebuild
     python -m app.evals run smoke                 run a suite on all cases -> scorecard in evals/results/
     python -m app.evals run smoke --cases triceps
     python -m app.evals run stability [--runs 3]  same input N times: what changes? (no labels needed)
@@ -19,6 +20,9 @@ Eval command line (milestone 6).
     python -m app.evals prefill connections       make evals/gold/connections.yaml (frozen claims + AI's groups)
     python -m app.evals run connections --runs 3  connection step vs your groups: links, groups, stances
     python -m app.evals run ask                   questions over papers: retrieval, answers, declines, quotes (7.7)
+    python -m app.evals run ask-agent             the same questions, answered by the research agent (compare)
+    python -m app.evals run ask-multi             multi-part questions (gold/ask_multipart.yaml): every part covered?
+    python -m app.evals run ask-agent-multi       the same, answered by the research agent
     python -m app.evals compare A.json B.json     what changed between two runs
 
 Evals cost tokens and take minutes, so they are run on purpose (before and after a change),
@@ -57,6 +61,8 @@ def main() -> None:
     f.add_argument("name", help="short case name, e.g. triceps")
     f.add_argument("--force", action="store_true", help="replace an existing case (gold files refer to cases)")
     sub.add_parser("cases", help="list frozen cases")
+    rs = sub.add_parser("restore", help="put frozen cases' papers + passages back into the database (after a rebuild)")
+    rs.add_argument("--cases", nargs="+", default=None, help="case names (default: all)")
     r = sub.add_parser("run", help="run an eval suite and save a scorecard")
     r.add_argument("suite", help=f"one of: {', '.join(sorted(SUITES))}")
     r.add_argument("--cases", nargs="+", default=None, help="case names (default: all)")
@@ -88,6 +94,18 @@ async def run(args: argparse.Namespace) -> None:
             full = sum(bool(p.sections) for p in case.papers)
             print(f"froze '{case.name}': topic #{case.topic_id} \"{case.topic}\" · {len(case.papers)} papers "
                   f"({full} with full text) · {len(case.candidates)} screened candidates")
+        elif args.command == "restore":
+            from app.dependencies import get_embedder, get_index_service
+            from app.evals.restore import restore_case
+            from app.repositories.session import session_scope
+            version = get_index_service().version
+            for name in args.cases or list_cases():
+                case = load_case(name)
+                print(f"restoring '{name}' ({len(case.papers)} papers)...")
+                r = await restore_case(case, session_scope, get_embedder(), version)
+                print(f"restored '{name}': {r.papers} papers · {r.embedded} passages embedded · "
+                      f"{r.reused_passages} papers already had passages"
+                      + (f" · NO TEXT: {', '.join(r.empty)}" if r.empty else ""))
         elif args.command == "cases":
             for name in list_cases() or ["(none yet: python -m app.evals freeze <topic id> <name>)"]:
                 print(name)

@@ -1,0 +1,66 @@
+how_to: 'Multi-part questions for the ask / ask-agent evals (written by Claude 2026-11-26).
+  Each question has 2 parts; `parts` lists, per part, the case paper keys that answer it (ANY of them is enough
+  for that part); `mentions` lists, per part, words/numbers the answer must contain (ANY of them; case and
+  spaces ignored), so citing the right paper without answering that part does not count. A good answer covers EVERY part. `partly: true` = a part is NOT in the papers: the answer must
+  cover the rest AND say what is missing (no guessing). Check every `answer:` against the paper, fix or delete
+  a question, then set reviewed: true.'
+labeled_by: claude
+reviewed: true
+checked_by: 'claude, at the user''s request (2026-11-26): every answer checked against the paper text in the case'
+questions:
+- case: creatine
+  question: How much lean tissue mass did creatine add in the 2017 meta-analysis, and did the 2026 meta-analysis
+    also find a benefit for muscle mass?
+  parts: [[2738], [2742]]
+  mentions: [['1.37'], ['re:no (clear|significant|statistically significant)', 're:not (statistically )?significant', 'uncertain',
+    '0.35', 're:not clear']]
+  answer: 'Chilibeck 2017: +1.37 kg lean tissue mass (95% CI 0.97-1.76; 22 studies). Yao 2026: strength improved
+    (g = 0.31), muscle mass not significantly (g = 0.35, 95% CI -0.09 to 0.78): "remain uncertain".'
+
+- case: creatine
+  question: What daily creatine dose did Brose et al. give, and what doses were used in the creatine + HMB trial?
+  parts: [[2745], [2740]]
+  mentions: [['re:\b5 ?g'], ['re:\b3 ?g']]
+  answer: 'Brose 2003: 5 g/d creatine (+2 g dextrose) for 14 weeks. Ramos-Hernandez 2025: 3 g/d creatine + 3 g/d HMB
+    for 6 weeks.'
+
+- case: creatine
+  question: Did resistance training with creatine lower oxidative stress markers, and is creatine considered safe
+    for the kidneys of older adults?
+  parts: [[2739], [2741, 2785]]
+  mentions: [['re:MDA|malondialdehyde|8-OHdG|oxidative'], ['re:kidney|renal']]
+  answer: 'Amiri 2023: after 10 weeks MDA and 8-OHdG fell, GPX and TAC rose. Kidneys: no renal damage shown in
+    healthy people (Michalak 2026); "safe to use in older adults" (Stares & Bains 2019).'
+
+- case: triceps
+  question: Which triceps head produces the most force at 0 degrees of shoulder elevation, and which one at 90
+    degrees and above?
+  parts: [[16], [16]]
+  mentions: [['re:long head'], ['re:medial head']]
+  answer: 'Kholinne 2018: at 0 degrees the long head; at 90, 135 and 180 degrees the medial head.'
+
+- case: triceps
+  question: Did four days of training change triceps muscle thickness, and how did muscle thickness change after
+    six weeks of training at short or long fascicle length?
+  parts: [[1924], [1852]]
+  mentions: [['re:\bno\b[^.]{0,40}chang', 're:(did not|didn''t|not)\b[^.]{0,25}chang', 'unchanged'],
+    ['re:thickness[^.]{0,60}increas', 're:increas[^.]{0,60}thickness', '10.7', '13.7', '15.5', '19.4']]
+  answer: 'Roberts 2026: no change in muscle thickness after 4 days (early gains were neural). Stasinaki 2018:
+    muscle thickness increased after 6 weeks with both: +10.7% / +13.7% at 50% and +15.5% / +19.4% at 60% of
+    upper-arm length (short / long fascicle length).'
+
+- case: triceps
+  question: How does exercise intensity affect fatigue in the three triceps heads, and how often and for how long
+    did participants train in the 10-week elbow-extensor program?
+  parts: [[35], [67]]
+  mentions: [['re:intensit'], ['re:10.?week', 're:\b(5|five) times', 're:\b5 sets']]
+  answer: 'Hussain 2020: changing intensity (30/45/60% 1RM) affected all three heads more than changing speed.
+    Popadic-Gacesa 2013: 10 weeks, 5 times a week, 5 sets of 10 maximal elbow extensions.'
+
+- case: creatine
+  question: What daily dose did Brose et al. give, and how much did the creatine supplement cost per month?
+  parts: [[2745]]
+  mentions: [['re:\b5 ?g']]
+  partly: true
+  answer: '5 g/d for 14 weeks. No paper gives the cost: the answer must say so, not guess. (Not "did they measure
+    cognition": six other case papers mention cognition, so an answer citing them would be judged unfairly.)'

@@ -1,0 +1,49 @@
+{
+ "suite": "ask",
+ "run_id": 1795669606,
+ "started_at": "2026-11-26T05:06:46.730870Z",
+ "seconds": 70.6,
+ "cases": [
+  "creatine",
+  "triceps"
+ ],
+ "settings": {
+  "analysis_version": "6.7",
+  "judge": "groq",
+  "provider_order": "groq,gemini,openrouter",
+  "routes": "analyze->gemini,chat->gemini,connect->groq,gaps->gemini,summarize->gemini",
+  "groq_model": "openai/gpt-oss-120b",
+  "gemini_model": "gemini-3.5-flash-lite",
+  "results_per_query": "15",
+  "prefilter_keep": "40"
+ },
+ "metrics": {
+  "questions": 13.0,
+  "retrieval_recall": 1.0,
+  "answered_correctly": 1.0,
+  "declined_correctly": 1.0,
+  "quotes_ok": 0.875,
+  "sentences_per_answer": 1.2307692307692308
+ },
+ "details": [
+  "FLAG · creatine · Did resistance training with creatine change malondialdehyde or other  · quote not found in the passage",
+  "FLAG · creatine · Did resistance training with creatine change malondialdehyde or other  · quote not found in the passage"
+ ],
+ "cost": {
+  "chat · gemini": {
+   "calls": 11,
+   "tokens": 25562,
+   "seconds": 31.343
+  },
+  "chat · groq": {
+   "calls": 2,
+   "tokens": 5062,
+   "seconds": 1.956
+  },
+  "embed · gemini": {
+   "calls": 13,
+   "tokens": 215,
+   "seconds": 7.816
+  }
+ }
+}

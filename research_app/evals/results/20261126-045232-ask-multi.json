@@ -1,0 +1,57 @@
+{
+ "suite": "ask-multi",
+ "run_id": 1795668752,
+ "started_at": "2026-11-26T04:52:32.348744Z",
+ "seconds": 32.1,
+ "cases": [
+  "creatine",
+  "triceps"
+ ],
+ "settings": {
+  "analysis_version": "6.7",
+  "judge": "groq",
+  "provider_order": "groq,gemini,openrouter",
+  "routes": "analyze->gemini,chat->gemini,connect->groq,gaps->gemini,summarize->gemini",
+  "groq_model": "openai/gpt-oss-120b",
+  "gemini_model": "gemini-3.5-flash-lite",
+  "results_per_query": "15",
+  "prefilter_keep": "40"
+ },
+ "metrics": {
+  "questions": 7.0,
+  "all_parts_correct": 0.5714285714285714,
+  "parts_covered": 0.8461538461538461,
+  "quotes_ok": 0.875,
+  "sentences_per_answer": 2.2857142857142856
+ },
+ "details": [
+  "MISSED · creatine · How much lean tissue mass did creatine add in the 2017 meta-analysis,  · 1/2 parts · part 2: paper not cited",
+  "ANSWER · creatine · How much lean tissue mass did creatine add in the 2017 meta-analysis,  → Chilibeck et al. found in their 2017 meta-analysis that creatine supplementation resulted in a mean increase of 1.37 kg in lean tissue mass. As cited by Michalak et al., the 2017 meta-analysis confirmed greater gains in lean tissue mass when creatine was combined with resistance training.",
+  "FLAG · creatine · How much lean tissue mass did creatine add in the 2017 meta-analysis,  · number not in the passage: 2017",
+  "FLAG · creatine · How much lean tissue mass did creatine add in the 2017 meta-analysis,  · quote not found in the passage",
+  "MISSED · creatine · What daily creatine dose did Brose et al. give, and what doses were us · 1/2 parts · part 2: paper not cited",
+  "ANSWER · creatine · What daily creatine dose did Brose et al. give, and what doses were us → Brose et al. administered a daily creatine monohydrate dose of 5 g along with 2 g of dextrose. (not covered: The doses used in the creatine + HMB trial are not mentioned in the excerpts.)",
+  "OK · creatine · Did resistance training with creatine lower oxidative stress markers,  · 2/2 parts",
+  "ANSWER · creatine · Did resistance training with creatine lower oxidative stress markers,  → Michalak et al. note that creatine supplementation has not been shown to cause renal damage in generally healthy individuals. Furthermore, Stares and Bains state that creatine monohydrate is safe to use in older adults. Regarding antioxidant defenses, Amiri and Sheikholeslami-Vatani found that 10 we",
+  "OK · triceps · Which triceps head produces the most force at 0 degrees of shoulder el · 2/2 parts",
+  "ANSWER · triceps · Which triceps head produces the most force at 0 degrees of shoulder el → At 0 degrees of shoulder elevation, Kholinne et al. found that the long head of the triceps brachii produces the highest muscle force. At 90 degrees and above, the medial head demonstrates a significantly higher muscle force than the other heads.",
+  "OK · triceps · Did four days of training change triceps muscle thickness, and how did · 2/2 parts",
+  "ANSWER · triceps · Did four days of training change triceps muscle thickness, and how did → Roberts et al. found that four days of training did not change triceps brachii muscle thickness (TB MT). Stasinaki et al. observed no differences between groups in longitudinal muscle area after six weeks of resistance training at short or long fascicle length. However, 1-RM strength significantly i",
+  "OK · triceps · How does exercise intensity affect fatigue in the three triceps heads, · 2/2 parts",
+  "ANSWER · triceps · How does exercise intensity affect fatigue in the three triceps heads, → Hussain et al. observed that the rate of fatigue increases as exercise intensity increases. Changes in exercise intensity affect all three heads of the triceps brachii. During the 10-week elbow-extensor program, participants trained with a frequency of 5 times a week.",
+  "MISSED · creatine · What daily dose did Brose et al. give, and how much did the creatine s · 1/1 parts",
+  "ANSWER · creatine · What daily dose did Brose et al. give, and how much did the creatine s → Brose et al. administered a daily dose of 5 g of creatine monohydrate to the supplementation group. (not covered: The excerpts do not mention how much the creatine supplement cost per month.)"
+ ],
+ "cost": {
+  "chat · gemini": {
+   "calls": 7,
+   "tokens": 17515,
+   "seconds": 18.099
+  },
+  "embed · gemini": {
+   "calls": 7,
+   "tokens": 223,
+   "seconds": 4.225
+  }
+ }
+}

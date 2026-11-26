@@ -1,0 +1,57 @@
+{
+ "suite": "ask-multi",
+ "run_id": 1795669099,
+ "started_at": "2026-11-26T04:58:19.119361Z",
+ "seconds": 119.5,
+ "cases": [
+  "creatine",
+  "triceps"
+ ],
+ "settings": {
+  "analysis_version": "6.7",
+  "judge": "groq",
+  "provider_order": "groq,gemini,openrouter",
+  "routes": "analyze->gemini,chat->gemini,connect->groq,gaps->gemini,summarize->gemini",
+  "groq_model": "openai/gpt-oss-120b",
+  "gemini_model": "gemini-3.5-flash-lite",
+  "results_per_query": "15",
+  "prefilter_keep": "40"
+ },
+ "metrics": {
+  "questions": 7.0,
+  "all_parts_correct": 0.7142857142857143,
+  "parts_covered": 0.7692307692307693,
+  "quotes_ok": 0.875,
+  "sentences_per_answer": 2.2857142857142856
+ },
+ "details": [
+  "OK · creatine · How much lean tissue mass did creatine add in the 2017 meta-analysis,  · 2/2 parts",
+  "ANSWER · creatine · How much lean tissue mass did creatine add in the 2017 meta-analysis,  → In the 2017 meta-analysis by Chilibeck et al., creatine supplementation resulted in a mean increase in lean tissue mass of 1.37 kg. As cited in Michalak et al., a pooled analysis also showed statistically significant increases in fat-free mass for the creatine groups. Conversely, Yao et al. found no",
+  "FLAG · creatine · How much lean tissue mass did creatine add in the 2017 meta-analysis,  · number not in the passage: 2017",
+  "MISSED · creatine · What daily creatine dose did Brose et al. give, and what doses were us · 1/2 parts · part 2: paper not cited",
+  "ANSWER · creatine · What daily creatine dose did Brose et al. give, and what doses were us → Brose et al. administered a daily creatine monohydrate dose of 5 g along with 2 g of dextrose. (not covered: The excerpts do not mention any creatine + HMB trial or its doses.)",
+  "OK · creatine · Did resistance training with creatine lower oxidative stress markers,  · 2/2 parts",
+  "ANSWER · creatine · Did resistance training with creatine lower oxidative stress markers,  → Amiri and Sheikholeslami-Vatani found that 10 weeks of creatine supplementation doubled the activity of the GPX enzyme. As cited by Amiri and Sheikholeslami-Vatani, Rahimi stated that creatine consumption reduces MDA and 8-OHdG after resistance training. Michalak et al. report that creatine suppleme",
+  "OK · triceps · Which triceps head produces the most force at 0 degrees of shoulder el · 2/2 parts",
+  "ANSWER · triceps · Which triceps head produces the most force at 0 degrees of shoulder el → At 0 degrees of shoulder elevation, the long head of the triceps brachii generates the highest muscle force. At 90 degrees and above, the medial head shows a significantly higher muscle force than the other heads.",
+  "MISSED · triceps · Did four days of training change triceps muscle thickness, and how did · 0/2 parts · part 1: cited, but none of ['no change', 'did not change', 'unchanged', 'no changes', 'not change'] in the answer; part 2: cited, but none of ['10.7', '13.7', '15.5', '19.4', 'thickness increased', 'increased muscle thickness', 'increase in muscle thickness'] in the answer",
+  "ANSWER · triceps · Did four days of training change triceps muscle thickness, and how did → Roberts et al. reported that four days of training caused no mean changes in triceps brachii muscle thickness. In contrast, Stasinaki et al. observed significant increases in triceps muscle thickness after six weeks of training at both short and long fascicle lengths.",
+  "FLAG · triceps · Did four days of training change triceps muscle thickness, and how did · quote not found in the passage",
+  "OK · triceps · How does exercise intensity affect fatigue in the three triceps heads, · 2/2 parts",
+  "ANSWER · triceps · How does exercise intensity affect fatigue in the three triceps heads, → Hussain et al. observed that the rate of fatigue increases with higher exercise intensity. They also noted that changes in exercise intensity affect all three heads of the triceps brachii. Popadić-Gaćeša et al. reported that the resistance training program was conducted with a frequency of 5 times a",
+  "OK · creatine · What daily dose did Brose et al. give, and how much did the creatine s · 1/1 parts",
+  "ANSWER · creatine · What daily dose did Brose et al. give, and how much did the creatine s → Brose et al. administered a daily dose of 5 g of creatine monohydrate. (not covered: The excerpts do not mention the cost of the creatine supplement per month.)"
+ ],
+ "cost": {
+  "chat · gemini": {
+   "calls": 7,
+   "tokens": 17764,
+   "seconds": 19.944
+  },
+  "embed · gemini": {
+   "calls": 7,
+   "tokens": 223,
+   "seconds": 3.935
+  }
+ }
+}
