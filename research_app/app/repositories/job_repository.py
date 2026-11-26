@@ -34,6 +34,13 @@ class JobRepository:
         query = select(Job).where(Job.user_id == user_id, Job.kind == kind, Job.status.in_(("queued", "running")))
         return list(await self.session.scalars(query))
 
+    async def uploads(self, user_id: int, topic_id: int) -> list[Job]:
+        """The user's upload jobs for one topic, newest first (params: {"topic_id", "document_id", ...})."""
+        query = (select(Job).where(Job.user_id == user_id, Job.kind == "upload",
+                                   Job.params["topic_id"].as_integer() == topic_id)
+                 .order_by(Job.id.desc()))
+        return list(await self.session.scalars(query))
+
     async def mark_running(self, job_id: int) -> Job | None:
         job = await self.get(job_id)
         if job is not None:

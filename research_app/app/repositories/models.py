@@ -111,6 +111,8 @@ class Paper(TimestampMixin, Base):
     is_retracted: Mapped[bool] = mapped_column(default=False)
     fulltext_status: Mapped[str] = mapped_column(String(20), default="none")  # none / abstract / full
     source_urls: Mapped[dict] = mapped_column(JSONB, default=dict)          # {"pdf": ..., "landing": ...}
+    # None = shared open-access paper; a user id = that user's private upload (never shared, never deduped)
+    owner_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
 
     __table_args__ = (Index("ix_papers_year", "year"),)
 
@@ -230,6 +232,7 @@ class Document(TimestampMixin, Base):
     status: Mapped[str] = mapped_column(String(20), default="stored")  # stored / extracted / failed
     page_count: Mapped[int | None] = mapped_column(Integer)
     error: Mapped[str | None] = mapped_column(Text)                 # why extraction failed
+    ocr: Mapped[bool] = mapped_column(default=False, server_default="false")   # text came from OCR (scanned PDF)
 
 
 class UserDocument(Base):
@@ -239,6 +242,8 @@ class UserDocument(Base):
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
     document_id: Mapped[int] = mapped_column(ForeignKey("documents.id", ondelete="CASCADE"), primary_key=True)
     original_filename: Mapped[str | None] = mapped_column(String(255))   # shown to the user, never a path
+    # this user's OWN private paper for the file (one per user; the file and its text are shared)
+    paper_id: Mapped[int | None] = mapped_column(ForeignKey("papers.id", ondelete="SET NULL"), index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 

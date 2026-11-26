@@ -60,4 +60,11 @@ def chunk_paper(sections: list[tuple[str, str | None, str]], abstract: str | Non
             continue
         for part in split_text(text):
             passages.append(Passage(kind=kind, title=title, position=len(passages), text=part))
+    if not passages:
+        # No known heading anywhere (a report, an oddly formatted upload): ALL its text is "front". Better
+        # its front text than nothing. Only papers that got zero passages change, so no index is outdated.
+        for kind, title, text in sections:
+            if kind == "front" and len((text or "").strip()) >= MIN_TEXT:
+                for part in split_text(text):
+                    passages.append(Passage(kind="other", title=title, position=len(passages), text=part))
     return passages

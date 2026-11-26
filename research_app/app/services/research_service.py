@@ -28,20 +28,21 @@ from app.domain.schemas import (AnalyzedPaper, Connection, DocumentInfo, Evidenc
                                 SummarizedPaper, TopicSummary, TrustAssessment)
 from app.repositories.analysis_repository import AnalysisRepository
 from app.repositories.document_repository import DocumentRepository
+from app.repositories.models import Paper, TopicPaper
 from app.repositories.paper_repository import to_record
 from app.repositories.topic_repository import TopicRepository
 from app.services.citations import apa, bibtex, in_text, unique_bibtex_keys
 from app.services.discovery_service import DiscoveryService, UnitOfWork
-from app.services.fulltext_context import PaperText
+from app.services.fulltext_context import PaperText, paper_text
 from app.services.fulltext_service import FullTextService
 from app.services.index_service import IndexService
 from app.services.prefilter import prefilter
 from app.services.screening_service import ScreeningService
-from app.services.selection import MIN_RELEVANCE, prefer_full_text, select_best
+from app.services.selection import MIN_RELEVANCE, prefer_full_text, score_paper, select_best
 from app.services.study_type import reconcile
 from app.services.summary_service import SummaryService
 from app.services.synthesis_service import SynthesisInput, SynthesisService
-from app.services.trust import field_family
+from app.services.trust import assess_trust, field_family
 
 
 
@@ -193,7 +194,6 @@ class ResearchService:
             await self._index([p.paper_id for p in report.papers], progress or quiet)
         return await self.load(topic_id, user_id)
 
-    async def prepare(self, topic_id: int, user_id: int, progress: Progress | None = None,
     async def resummarize(self, topic_id: int, user_id: int, progress: Progress | None = None
                           ) -> tuple[ResearchReport, list[str]]:
         """Write the summaries of an EXISTING topic's selected papers again from their CURRENT stored text (e.g.
@@ -212,6 +212,7 @@ class ResearchService:
         await say(f"saved {len(summaries)} of {len(papers)} summaries")
         return await self.load(topic_id, user_id), warnings
 
+    async def prepare(self, topic_id: int, user_id: int, progress: Progress | None = None,
                       time_budget_s: float | None = None) -> "PrepareOutcome":
         """Prepare a topic's papers for questions as part of a run. Never raises: says whether it finished,
         and if not, why and how long the embedding API asked to wait (the job then continues it later).
@@ -244,6 +245,71 @@ class ResearchService:
             return []
         result = await self.indexer.index(paper_ids, progress=say)
         return [f"not ready for questions: {f}" for f in result.failed]
+
+    async def add_paper(self, topic_id: int, user_id: int, paper_id: int, progress: Progress | None = None
+                        ) -> list[str]:
+        """Give ONE more paper (the user's uploaded PDF) everything a searched paper gets, with the SAME steps:
+        screened against the topic's question (relevance, study type), trust + score, a summary and an
+        analysis (claims, study quality) from its full text, then ranked after the topic's papers. If the
+        topic was analysed, connections and gaps are redone WITH it (the other papers' analyses are reused).
+        Already ranked: nothing to do. Returns warnings; raises only if the paper can't be screened."""
+        say = progress or quiet
+        async with self.unit_of_work() as session:
+            topics = TopicRepository(session)
+            topic = await topics.get(topic_id)
+            if topic is None or topic.user_id != user_id:
+                raise NotFoundError(f"topic {topic_id} does not exist")
+            if topic.plan is None or topic.run_stats is None:
+                raise NotReadyError(f"topic {topic_id} has no research results yet")
+            link = await session.get(TopicPaper, (topic_id, paper_id))
+            if link is None:
+                raise NotFoundError(f"paper {paper_id} is not in topic {topic_id}")
+            if link.rank is not None:
+                return []
+            paper = await session.get(Paper, paper_id)
+            record = to_record(paper)
+            brief = ResearchPlan.model_validate(topic.plan).research_brief
+            field = topic.run_stats["field_family"]
+            next_rank = 1 + max([l.rank for l, _ in await topics.selected(topic_id)], default=0)
+            documents = DocumentRepository(session)
+            usable = [d for d in await documents.for_paper(paper_id) if d.status == "extracted"]
+            sections = [(x.kind, x.title, x.text) for x in await documents.sections(usable[0].id)] if usable else []
+        text = paper_text(sections) if sections else None
+        warnings: list[str] = []
+
+        await say("rating it like the other papers: relevance and study type...")
+        screened = await self.screener.screen(brief, [record])
+        if 0 not in screened:
+            raise RuntimeError("the LLM could not screen this paper (try again later)")
+        screening = with_official_type(screened[0], record)
+        trust = assess_trust(record, screening.study_type, field)
+        score, parts = score_paper(record, screening, trust)
+
+        await say("summarising it from its full text...")
+        summaries, summary_warnings = await self.summarizer.summarize(brief, {0: record}, {0: text} if text else {})
+        warnings += summary_warnings
+        summary = summaries.get(0)
+
+        async with self.unit_of_work() as session:             # saved BEFORE the analysis: it's usable now
+            topics = TopicRepository(session)
+            await topics.save_screening(topic_id, paper_id, relevance=screening.relevance, reason=screening.reason,
+                                        study_type=screening.study_type)
+            await topics.save_selection(topic_id, paper_id, rank=next_rank, score=score, score_parts=parts,
+                                        trust=trust.model_dump(),
+                                        summary=summary.model_dump(mode="json") if summary else None)
+        await say(f"added as paper #{next_rank} (relevance {screening.relevance}/10)")
+
+        if self.synthesis is not None:
+            await say("analysing its claims and study quality...")
+            one = SynthesisInput(paper_id=paper_id, label=in_text(record), study_type=screening.study_type,
+                                 paper=record, base_trust=trust, text=text, limitations=_limitations(summary))
+            _, analysis_warnings = await self.synthesis.analyse(topic_id, field, [one])
+            warnings += analysis_warnings
+            async with self.unit_of_work() as session:
+                analysed_before = await TopicRepository(session).get_synthesis(topic_id) is not None
+            if analysed_before:                                 # keep connections + gaps complete
+                await self.analyze_topic(topic_id, user_id, progress=say, index=False)
+        return warnings
 
     async def topics(self, user_id: int, limit: int = 50) -> list[TopicSummary]:
         """The user's topics for a list page (no LLM calls)."""
@@ -302,6 +368,8 @@ class ResearchService:
                 raise NotReadyError(f"topic {topic_id} has no research results yet (still running, or it failed)")
             rows = await topics.selected(topic_id)
             analyses = await AnalysisRepository(session).get_many([paper.id for _, paper in rows])
+            files = await DocumentRepository(session).upload_names(
+                topic.user_id, [paper.id for _, paper in rows if paper.owner_user_id is not None])
             synthesis = await topics.get_synthesis(topic_id)
 
             records = [to_record(paper) for _, paper in rows]
@@ -319,6 +387,7 @@ class ResearchService:
                     summary=SummarizedPaper.model_validate(link.summary) if link.summary else None,
                     apa=apa(record), in_text=in_text(record), bibtex_key=key, bibtex=bibtex(record, key),
                     analysis=AnalyzedPaper.model_validate(stored.analysis) if stored else None,
+                    uploaded=paper.id in files, filename=files.get(paper.id),
                 ))
             stats = topic.run_stats
             return ResearchReport(

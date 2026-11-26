@@ -42,7 +42,7 @@ log = get_logger(__name__)
 Enqueue = Callable[..., Awaitable[None]]            # put a job id on the queue (optionally: defer_s=seconds)
 MAX_PREPARE_TRIES = 6        # preparing for questions continues by itself at most this many times
 PREPARE_MARGIN_S = 60        # stop preparing this long before the job's time limit (save + queue the rest)
-KINDS = ("research", "analyze", "index")
+KINDS = ("research", "analyze", "index", "upload")
 ACTIVE = ("queued", "running")
 
 
@@ -163,8 +163,9 @@ class JobService:
 
     # ---------- what the worker does ----------
 
-    async def run(self, job_id: int, research) -> None:
-        """Run one queued job to the end. Never raises for a failed run: the failure is saved on the job."""
+    async def run(self, job_id: int, research, uploads=None) -> None:
+        """Run one queued job to the end. Never raises for a failed run: the failure is saved on the job.
+        `uploads` (an UploadProcessor) runs 'upload' jobs."""
         async with self.unit_of_work() as session:
             job = await JobRepository(session).mark_running(job_id)
             if job is None:
@@ -183,11 +184,16 @@ class JobService:
                     if getattr(research, "indexer", None) is None:
                         raise RuntimeError("questions are switched off (INDEX_ENABLED=false)")
                     topic_id = params["topic_id"]
+                elif kind == "upload":                       # read + index ONE uploaded PDF (indexes it itself)
+                    if uploads is None:
+                        raise RuntimeError("this worker can't read uploads (no UploadProcessor)")
+                    topic_id = params["topic_id"]
+                    await uploads.process(user_id, topic_id, params["document_id"], params.get("filename"), say)
                 else:
                     topic_id = (await research.analyze_topic(params["topic_id"], user_id, index=False,
                                                              refresh=bool(params.get("refresh")),
                                                              progress=say)).topic_id
-                if getattr(research, "indexer", None) is not None:   # the results are saved: now prepare
+                if kind != "upload" and getattr(research, "indexer", None) is not None:   # saved: now prepare
                     left = self.job_timeout_s - (time.monotonic() - started) - PREPARE_MARGIN_S
                     await self._prepare(research, topic_id, user_id, say, int(params.get("attempt", 0)), left)
             async with self.unit_of_work() as session:

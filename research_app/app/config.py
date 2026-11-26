@@ -84,7 +84,7 @@ class Settings(BaseSettings):
     results_per_query: int = 15                  # papers requested per query, per source
     search_timeout_seconds: float = 20          # time budget for ONE search; slower ones are skipped
     search_total_budget_seconds: float = 30      # deadline for ALL searches of one round together
-    search_agent_rounds: int = 2                 # extra search rounds the search agent may add (0 = off)
+    search_agent_rounds: int = 0                # extra search rounds the search agent may add (0 = off)
 
     # --- Selection (milestone 3) ---
     prefilter_keep: int = 40                     # most candidates that MAY be screened by the LLM
@@ -110,6 +110,11 @@ class Settings(BaseSettings):
     download_timeout_seconds: float = 60          # whole download, redirects included
     download_max_parallel: int = 3                # downloads at the same time (be polite to publishers)
     extract_max_pages: int = 100                  # longer PDFs are refused (theses, books)
+    upload_max_mb: int = 25                       # user uploads: bigger files are refused while reading (413)
+    upload_max_per_user: int = 50                 # files one user may have uploaded (409 above it)
+    ocr_enabled: bool = True                      # read scanned uploads with OCRmyPDF (if it is installed)
+    ocr_language: str = "eng"                     # Tesseract languages, e.g. "eng+deu" (install the language pack)
+    ocr_timeout_seconds: float = 600              # a scan taking longer is stopped (100 pages ~ 2-5 min)
     fulltext_enabled: bool = True                 # research: get free full texts for the selected papers
     fulltext_miss_ttl_hours: float = 24           # don't retry papers with no full text for this long
     analysis_enabled: bool = True                 # research: claims, quality, connections, gaps (milestone 5)

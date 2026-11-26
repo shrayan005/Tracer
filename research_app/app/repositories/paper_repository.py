@@ -23,12 +23,14 @@ class PaperRepository:
         return await self.session.scalar(select(Paper).where(Paper.doi == doi.lower()))
 
     async def find_by_any_id(self, **ids: str | None) -> Paper | None:
-        """Find a paper matching ANY of the given identifiers (doi, openalex_id, ...)."""
+        """Find a SHARED paper matching ANY of the given identifiers (doi, openalex_id, ...). A user's private
+        upload is never matched: search results must not merge into (or reveal) someone's own paper."""
         conditions = [getattr(Paper, name) == value for name, value in ids.items()
                       if name in ID_FIELDS and value]
         if not conditions:
             return None
-        return await self.session.scalar(select(Paper).where(or_(*conditions)).limit(1))
+        query = select(Paper).where(or_(*conditions), Paper.owner_user_id.is_(None)).limit(1)
+        return await self.session.scalar(query)
 
     async def add(self, paper: Paper) -> Paper:
         if paper.doi:

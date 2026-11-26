@@ -116,6 +116,10 @@ class InvalidInputError(AppError):
     """A request the service refuses as wrong input (bad email, too short password). API: 400."""
 
 
+class FileTooLargeError(InvalidInputError):
+    """An uploaded file is over the size limit. API: 413."""
+
+
 class TooManyAttemptsError(AppError):
     """Too many failed logins for a while. API: 429 with Retry-After."""
 
@@ -130,3 +134,7 @@ class QuotaExceededError(TooManyAttemptsError):
 
 class ExtractionError(AppError):
     """A stored file could not be turned into text (scanned PDF, broken file, no article body...)."""
+
+
+class ScannedPdfError(ExtractionError):
+    """The PDF has no text layer: its pages are pictures. OCR can read it (upload step 3b)."""

@@ -263,6 +263,8 @@ class ReportPaper(BaseModel):
     bibtex: str
     base_trust: TrustAssessment | None = None        # design-only trust, when quality changed it (milestone 5)
     analysis: "AnalyzedPaper | None" = None           # claims + appraisal (milestone 5)
+    uploaded: bool = False                           # the user's own uploaded PDF (rated like the others)
+    filename: str | None = None                      # ... and the file's name
 
 
 class SearchAgentRound(BaseModel):
@@ -314,6 +316,35 @@ class FetchResult(BaseModel):
     failures: list[str] = Field(default_factory=list)   # why each tried link failed
 
 
+class UploadMetadata(BaseModel):
+    """Who wrote an uploaded PDF and when, read from its first page by an LLM (upload step 3)."""
+    title: str = Field(description="the paper's title exactly as printed")
+    authors: list[str] = Field(default_factory=list, description='each as "Surname, Initials", e.g. "Ji, Z."')
+    year: int | None = Field(None, description="publication year, or null if not printed")
+    venue: str | None = Field(None, description="journal or conference name, or null if not printed")
+
+
+class UploadInfo(BaseModel):
+    """One PDF the user uploaded to a topic, and how far reading it got (the topic's Uploads tab)."""
+    document_id: int
+    filename: str | None = None
+    status: Literal["queued", "running", "ready", "failed"]
+    job_id: int                                        # the latest upload job (follow it live; retry if failed)
+    error: str | None = None
+    paper_id: int | None = None                        # set once it is ready
+    rank: int | None = None                            # its place among the topic's papers, once rated
+    title: str | None = None
+    authors: list[str] = Field(default_factory=list)
+    year: int | None = None
+    venue: str | None = None
+    label: str | None = None                           # "(Ji et al., 2021)": how answers cite it
+    abstract: str | None = None                        # the paper's own abstract text (the side panel)
+    pages: int | None = None
+    ocr: bool = False                                  # read with OCR: the text may contain recognition errors
+    size_bytes: int
+    created_at: datetime
+
+
 class ExtractionResult(BaseModel):
     """What happened when a stored file was turned into sections (step 4.4)."""
     document_id: int
@@ -323,6 +354,8 @@ class ExtractionResult(BaseModel):
     kinds: list[str] = Field(default_factory=list)     # e.g. ["introduction", "methods", "results"]
     error: str | None = None
     reused: bool = False                               # True: extracted earlier, nothing re-parsed
+    scanned: bool = False                              # failed because the PDF has no text layer (OCR may help)
+    first_page: str = ""                               # after OCR: page 1's recognised text (for the metadata)
 
 
 # ---------- Paper analysis (milestone 5) ----------
@@ -490,7 +523,9 @@ class AnswerDraft(BaseModel):
 
 class Citation(BaseModel):
     paper_id: int
-    rank: int | None = None          # the paper's rank in the topic (opens it in the UI)
+    rank: int | None = None          # the paper's rank in the topic (opens it in the UI); None = an upload
+    uploaded: bool = False           # the user's own uploaded PDF (no rank, not in the report's top list)
+    filename: str | None = None      # for an upload: the file's name as the user uploaded it
     label: str                       # "(Brose et al., 2003)"
     section: str                     # "results", "abstract", ...
     quote: str
@@ -547,7 +582,8 @@ class SearchHit(BaseModel):
     """A passage found by the Search page (no LLM)."""
     paper_id: int
     topic_id: int
-    rank: int
+    rank: int | None = None          # None = the user's uploaded PDF (opens the topic's Uploads tab)
+    uploaded: bool = False
     label: str
     title: str
     section: str
@@ -598,7 +634,7 @@ class TopicSummary(BaseModel):
 
 # ---------- Background jobs (step 7.1) ----------
 
-JobKind = Literal["research", "analyze", "index"]
+JobKind = Literal["research", "analyze", "index", "upload"]
 JobStatus = Literal["queued", "running", "done", "failed"]
 
 

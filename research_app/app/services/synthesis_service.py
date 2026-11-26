@@ -63,6 +63,29 @@ class SynthesisService:
         """Analyse, connect and find gaps for a topic's selected papers; save everything.
         Returns warnings (also stored with the synthesis)."""
         say = progress or quiet
+        analyses, warnings = await self.analyse(topic_id, field_name, papers, refresh=refresh, progress=say)
+        analysed = [p for p in papers if p.paper_id in analyses]
+        await say("connecting the papers...")
+        connections, connection_flags = await self.connector.connect(
+            brief, [(p.paper_id, p.label, p.study_type, analyses[p.paper_id]) for p in analysed])
+        await say("finding gaps in the evidence...")
+        gaps = await self.gap_finder.find(
+            brief, [paper_facts(p.label, p.study_type, analyses[p.paper_id], p.limitations) for p in analysed],
+            field_name)
+
+        flags = warnings + connection_flags
+        async with self.unit_of_work() as session:
+            await TopicRepository(session).save_synthesis(
+                topic_id, connections=[c.model_dump(mode="json") for c in connections],
+                gaps=gaps.model_dump(mode="json"), flags=flags)
+        return flags
+
+    async def analyse(self, topic_id: int, field_name: FieldFamily, papers: list[SynthesisInput], *,
+                      refresh: bool = False, progress: Progress | None = None
+                      ) -> tuple[dict[int, AnalyzedPaper], list[str]]:
+        """The per-paper part: analyse (or reuse) each paper and save its adjusted trust. Used by run(), and
+        on its own for ONE uploaded paper (connections and gaps are redone separately, if at all)."""
+        say = progress or quiet
         ids = [p.paper_id for p in papers]
         async with self.unit_of_work() as session:
             rows = await AnalysisRepository(session).get_many(ids)
@@ -84,18 +107,4 @@ class SynthesisService:
                     a = analyses[p.paper_id]
                     adjusted = apply_quality(p.base_trust, a.analysis.appraisal, field_name, a.based_on)
                     await topics.save_adjusted_trust(topic_id, p.paper_id, adjusted.model_dump())
-
-        analysed = [p for p in papers if p.paper_id in analyses]
-        await say("connecting the papers...")
-        connections, connection_flags = await self.connector.connect(
-            brief, [(p.paper_id, p.label, p.study_type, analyses[p.paper_id]) for p in analysed])
-        await say("finding gaps in the evidence...")
-        gaps = await self.gap_finder.find(
-            brief, [paper_facts(p.label, p.study_type, analyses[p.paper_id], p.limitations) for p in analysed])
-
-        flags = warnings + connection_flags
-        async with self.unit_of_work() as session:
-            await TopicRepository(session).save_synthesis(
-                topic_id, connections=[c.model_dump(mode="json") for c in connections],
-                gaps=gaps.model_dump(mode="json"), flags=flags)
-        return flags
+        return analyses, warnings

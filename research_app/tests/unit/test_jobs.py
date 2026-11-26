@@ -455,3 +455,50 @@ async def test_the_chosen_paper_count_reaches_the_research():
     job = await s.submit("research", {"topic": "creatine", "papers": 15}, user_id=1)
     await s.run(job.id, research)
     assert research.seen_papers == 15
+
+
+# ---------- upload jobs (upload step 3) ----------
+
+class FakeUploads:
+    def __init__(self, error=None):
+        self.error, self.calls = error, []
+
+    async def process(self, user_id, topic_id, document_id, filename, say):
+        self.calls.append((user_id, topic_id, document_id, filename, current_user_id()))
+        await say("reading the PDF...")
+        if self.error:
+            raise self.error
+        await say("ready for questions")
+        return 900
+
+
+class PreparingResearch(FakeResearch):
+    indexer = object()                                  # questions switched on: research jobs prepare a topic
+
+    async def prepare(self, *args, **kwargs):
+        raise AssertionError("an upload indexes its own paper: the topic must not be re-prepared")
+
+
+async def test_upload_job_runs_the_processor_and_skips_topic_preparing():
+    s, uploads = service(), FakeUploads()
+    job = await s.submit("upload", {"topic_id": 119, "document_id": 4, "filename": "a.pdf"}, user_id=1)
+    await s.run(job.id, PreparingResearch(), uploads=uploads)
+    done = await s.get(job.id, user_id=1)
+    assert done.status == "done" and done.topic_id == 119
+    assert [p.message for p in done.progress] == ["reading the PDF...", "ready for questions"]
+    assert uploads.calls == [(1, 119, 4, "a.pdf", 1)]  # LLM calls inside are charged to the uploader
+
+
+async def test_upload_job_failure_is_saved_on_the_job():
+    s = service()
+    job = await s.submit("upload", {"topic_id": 119, "document_id": 4}, user_id=1)
+    await s.run(job.id, FakeResearch(), uploads=FakeUploads(RuntimeError("could not read this PDF: scanned")))
+    failed = await s.get(job.id, user_id=1)
+    assert failed.status == "failed" and "scanned" in failed.error
+
+
+async def test_upload_job_without_a_processor_fails_clearly():
+    s = service()
+    job = await s.submit("upload", {"topic_id": 119, "document_id": 4}, user_id=1)
+    await s.run(job.id, FakeResearch())
+    assert "can't read uploads" in (await s.get(job.id, user_id=1)).error

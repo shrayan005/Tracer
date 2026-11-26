@@ -40,10 +40,14 @@ class ChatRepository:
         await self.session.delete(chat)
 
     async def user_papers(self, user_id: int, topic_id: int | None = None) -> list[tuple[int, int, int, Paper]]:
-        """(paper id, topic id, rank, paper) of every selected paper in the user's topics (newest topic first)."""
+        """(paper id, topic id, rank, paper) of every paper the user can ask about, newest topic first: the
+        selected papers of their topics (rank set) and their OWN uploads in them (rank None, listed last).
+        Another user's private paper can never match: its owner_user_id is not this user."""
+        visible = Paper.owner_user_id.is_(None) | (Paper.owner_user_id == user_id)
+        askable = TopicPaper.rank.is_not(None) | (Paper.owner_user_id == user_id)
         query = (select(TopicPaper.paper_id, TopicPaper.topic_id, TopicPaper.rank, Paper)
                  .join(Paper, Paper.id == TopicPaper.paper_id).join(Topic, Topic.id == TopicPaper.topic_id)
-                 .where(Topic.user_id == user_id, TopicPaper.rank.is_not(None)))
+                 .where(Topic.user_id == user_id, visible, askable))
         if topic_id is not None:
             query = query.where(TopicPaper.topic_id == topic_id)
-        return [tuple(row) for row in await self.session.execute(query.order_by(Topic.id.desc(), TopicPaper.rank))]
+        return [tuple(row) for row in await self.session.execute(query.order_by(Topic.id.desc(), TopicPaper.rank.asc().nulls_last(), Paper.id))]

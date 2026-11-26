@@ -46,6 +46,14 @@ def test_a_paper_skips_references_and_front_matter_and_keeps_its_abstract():
     assert chunk_paper([("abstract", "Abstract", S * 2)], abstract=S * 2)[0].kind == "abstract"   # not twice
 
 
+def test_paper_with_no_known_heading_falls_back_to_its_front_text():
+    """An upload with no recognised heading is ALL 'front': better its text than zero passages."""
+    passages = chunk_paper([("front", None, S * 3), ("references", "References", S * 3)], abstract=None)
+    assert [p.kind for p in passages] == ["other"] and "Creatine" in passages[0].text
+    normal = chunk_paper([("front", None, "Ana Ji, Ben Lo. " * 10), ("methods", "Methods", S * 3)], abstract=None)
+    assert [p.kind for p in normal] == ["methods"]                    # front is still skipped normally
+
+
 # ---------- the Gemini embedder ----------
 
 def fake_gemini(script):

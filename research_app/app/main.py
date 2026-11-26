@@ -20,10 +20,10 @@ from fastapi.responses import JSONResponse
 from app.common.logging import setup_logging
 from app.config import get_settings
 from app.dependencies import close_resources
-from app.domain.errors import (AuthError, ConflictError, ForbiddenError, InvalidInputError, NotFoundError,
-                               NotReadyError, TooManyAttemptsError)
+from app.domain.errors import (AuthError, ConflictError, FileTooLargeError, ForbiddenError, InvalidInputError,
+                               NotFoundError, NotReadyError, TooManyAttemptsError)
 from app.presentation.api import (ask_controller, auth_controller, health_controller, jobs_controller,
-                                  topics_controller)
+                                  topics_controller, uploads_controller)
 
 
 @asynccontextmanager
@@ -48,6 +48,7 @@ def add_error_handlers(app: FastAPI) -> None:
     app.add_exception_handler(AuthError, handler(status.HTTP_401_UNAUTHORIZED))
     app.add_exception_handler(ForbiddenError, handler(status.HTTP_403_FORBIDDEN))
     app.add_exception_handler(InvalidInputError, handler(status.HTTP_400_BAD_REQUEST))
+    app.add_exception_handler(FileTooLargeError, handler(status.HTTP_413_CONTENT_TOO_LARGE))
 
     async def too_many(_request: Request, error: TooManyAttemptsError) -> JSONResponse:
         return JSONResponse(status_code=status.HTTP_429_TOO_MANY_REQUESTS, content={"detail": str(error)},
@@ -64,6 +65,7 @@ def create_app() -> FastAPI:
     app.include_router(jobs_controller.router)
     app.include_router(topics_controller.router)
     app.include_router(ask_controller.router)
+    app.include_router(uploads_controller.router)
     return app
 
 

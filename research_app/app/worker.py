@@ -13,7 +13,7 @@ from arq.connections import RedisSettings
 
 from app.common.logging import get_logger, setup_logging
 from app.config import get_settings
-from app.dependencies import close_resources, get_job_service, get_research_service
+from app.dependencies import close_resources, get_job_service, get_research_service, get_upload_processor
 from app.repositories.job_repository import JobRepository
 from app.repositories.session import session_scope
 
@@ -22,7 +22,7 @@ settings = get_settings()
 
 
 async def run_job(ctx: dict, job_id: int) -> None:
-    await get_job_service().run(job_id, get_research_service())
+    await get_job_service().run(job_id, get_research_service(), uploads=get_upload_processor())
 
 
 async def startup(ctx: dict) -> None:

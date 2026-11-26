@@ -31,6 +31,7 @@ from app.integrations.sources.semantic_scholar import SemanticScholarClient
 from app.integrations.sources.unpaywall import UnpaywallClient
 from app.integrations.downloader import SafeDownloader
 from app.integrations.embeddings.gemini import GeminiEmbedder
+from app.integrations.extraction.ocr import find_ocr
 from app.integrations.miss_cache import MissCache
 from app.integrations.storage.file_storage import FileStorage, LocalFileStorage
 from app.repositories.llm_call_repository import LlmCallRepository
@@ -56,6 +57,8 @@ from app.services.research_service import ResearchService
 from app.services.retrieval_service import RetrievalService
 from app.services.screening_service import ScreeningService
 from app.services.summary_service import SummaryService
+from app.services.upload_processor import UploadProcessor
+from app.services.upload_service import UploadService
 
 log = get_logger(__name__)
 
@@ -256,6 +259,21 @@ def get_fulltext_fetcher() -> FullTextFetcher:
 
 def get_extraction_service() -> ExtractionService:
     return ExtractionService(get_file_storage(), session_scope, max_pages=get_settings().extract_max_pages)
+
+
+def get_upload_service() -> UploadService:
+    s = get_settings()
+    return UploadService(get_file_storage(), session_scope, get_job_service(),
+                         max_bytes=s.upload_max_mb * 1024 * 1024, max_per_user=s.upload_max_per_user)
+
+
+def get_upload_processor() -> UploadProcessor:
+    """The worker side of uploads: extract, metadata, private paper, index."""
+    s = get_settings()
+    indexer = get_index_service() if s.index_enabled else None
+    ocr = find_ocr(timeout_s=s.ocr_timeout_seconds, language=s.ocr_language) if s.ocr_enabled else None
+    return UploadProcessor(get_extraction_service(), get_llm_gateway(), indexer, session_scope, ocr=ocr,
+                           research=get_research_service())
 
 
 def get_analysis_service() -> AnalysisService:
