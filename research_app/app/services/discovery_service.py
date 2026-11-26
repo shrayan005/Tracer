@@ -35,7 +35,7 @@ from app.repositories.paper_repository import PaperRepository
 from app.repositories.topic_repository import TopicRepository
 from app.services.dedupe import merge_records
 from app.services.planning_service import PlanningService
-from app.services.search_agent import SearchAgent, round_summary
+from app.services.search_agent import SearchAgent, new_finds, round_summary
 
 log = get_logger(__name__)
 UnitOfWork = Callable[[], AbstractAsyncContextManager[AsyncSession]]   # e.g. session_scope
@@ -95,12 +95,14 @@ class DiscoveryService:
     async def _agent_rounds(self, outcome: SearchOutcome, say: Progress) -> None:
         """The agent loop: review the results -> search its new queries -> repeat (updates `outcome`).
         Every decision is shown as progress, with its reason (gaps): an agent's work should be visible."""
-        for round_no in range(2, self.agent_rounds + 2):          # round 1 was the plan's own search
+        last_round = list(outcome.plan.queries)                   # round 1 was the plan's own search
+        for round_no in range(2, self.agent_rounds + 2):
             summary = round_summary(outcome.candidates, outcome.queries)
             titles = [c.paper.title for c in outcome.candidates]
             try:
                 review = await self.agent.review(outcome.plan.research_brief, summary, titles,
-                                                 limit=self.results_per_query)
+                                                 limit=self.results_per_query,
+                                                 finds=new_finds(outcome.candidates, last_round))
             except (LlmError, QuotaExceededError) as e:          # the agent is an extra: never fatal
                 log.warning("search agent failed, keeping the results so far: %s", e)
                 outcome.errors.append(f"search agent: {e}")
@@ -120,6 +122,7 @@ class DiscoveryService:
             outcome.records += records
             outcome.errors += errors
             outcome.agent_queries += review.new_queries
+            last_round = list(review.new_queries)
             outcome.candidates = sort_candidates(merge_records(outcome.records))
             outcome.agent_rounds[-1]["new_papers"] = len(outcome.candidates) - before
             await say(f"round {round_no}: +{len(outcome.candidates) - before} new papers")

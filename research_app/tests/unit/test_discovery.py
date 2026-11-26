@@ -179,8 +179,9 @@ class ScriptedAgent:
     def __init__(self, *reviews):
         self.reviews, self.seen = list(reviews), []
 
-    async def review(self, brief, summary, titles, limit):
+    async def review(self, brief, summary, titles, limit, finds=None):
         self.seen.append(dict(summary))
+        self.finds = getattr(self, "finds", []) + [dict(finds or {})]
         step = self.reviews.pop(0)
         if isinstance(step, Exception):
             raise step
@@ -203,6 +204,7 @@ async def test_agent_rounds_add_queries_and_papers():
     assert len(outcome.candidates) == 3                           # one new paper per query
     assert [r["new_papers"] for r in outcome.agent_rounds] == [1, 1]
     assert list(agent.seen[1]) == ["q1", "q2"]                    # round 3 sees round 2's query too
+    assert [list(f) for f in agent.finds] == [["q1"], ["q2"]]     # new finds: only the LAST round's queries
 
 
 async def test_agent_done_stops_and_max_rounds_is_enforced_by_code():

@@ -4,7 +4,7 @@ import json
 
 from app.domain.schemas import Candidate, FoundBy, PaperRecord
 from app.integrations.llm.gateway import LlmGateway
-from app.services.search_agent import SearchAgent, clean_new, round_summary
+from app.services.search_agent import SearchAgent, clean_new, new_finds, round_summary
 from tests.fakes import FakeProvider
 
 
@@ -37,3 +37,21 @@ async def test_review_with_no_usable_queries_means_done():
     agent = SearchAgent(LlmGateway([FakeProvider("fake", [reply])], sleep=no_sleep))
     review = await agent.review("creatine in older adults", {"creatine older adults": (10, 3)}, ["t"], limit=15)
     assert review.new_queries == [] and review.done is True
+
+
+def test_new_finds_are_papers_only_that_query_found():
+    cands = [cand("shared", "q1", "q2"), cand("only q2 A", "q2"), cand("only q2 B", "q2"), cand("only q1", "q1"),
+             cand("only q2 C", "q2")]
+    assert new_finds(cands, ["q2", "q3"], per_query=2) == {"q2": ["only q2 A", "only q2 B"], "q3": []}
+
+
+async def test_review_shows_what_the_last_round_found():
+    reply = json.dumps({"gaps": "covered", "done": True, "new_queries": []})
+    provider = FakeProvider("fake", [reply])
+    agent = SearchAgent(LlmGateway([provider], sleep=no_sleep))
+    await agent.review("creatine in older adults", {"creatine older women": (8, 5)}, ["t"], limit=15,
+                       finds={"creatine older women": ["Creatine and strength in postmenopausal women"],
+                              "creatine frail elderly": []})
+    sent = provider.last_kwargs["messages"][-1]["content"]
+    assert "What the last round's queries found that no other query did" in sent
+    assert "Creatine and strength in postmenopausal women" in sent and "(nothing new)" in sent
