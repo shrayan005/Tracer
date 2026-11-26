@@ -82,6 +82,9 @@ def main() -> None:
     ix = sub.add_parser("index", help="prepare a topic's papers for questions (passages + embeddings)")
     ix.add_argument("topic_id", type=int)
     ix.add_argument("--refresh", action="store_true", help="re-index even if already indexed")
+    rx = sub.add_parser("reextract", help="read a topic's stored PDFs/XML again with the current extractor, "
+                                          "then re-index them (e.g. after an extraction fix)")
+    rx.add_argument("topic_id", type=int)
     j = sub.add_parser("jobs", help="background jobs (run the worker: arq app.worker.WorkerSettings)")
     jsub = j.add_subparsers(dest="jobs_command", required=True)
     js = jsub.add_parser("submit", help="queue a job")
@@ -189,6 +192,8 @@ async def dispatch(args: argparse.Namespace) -> None:
               f"{result.reused} already indexed, {result.empty} without any text")
         for failure in result.failed:
             print("  failed:", failure)
+    elif args.command == "reextract":
+        await run_reextract(args.topic_id)
     elif args.command == "summarize":
         try:
             report, warnings = await get_research_service().resummarize(
@@ -207,6 +212,37 @@ async def dispatch(args: argparse.Namespace) -> None:
         await run_jobs(args, await get_current_user_id())
     elif args.command == "users":
         await run_users(args)
+
+
+async def run_reextract(topic_id: int) -> None:
+    """Every stored file of a topic's papers, extracted again from the ORIGINAL file (force=True), then the
+    passages rebuilt. OCR'd documents are skipped: their original is a scan (re-reading it needs OCR again).
+    Summaries and analyses keep the old text until the topic is analysed again."""
+    from app.dependencies import get_extraction_service
+    from app.repositories.document_repository import DocumentRepository
+    from app.repositories.session import session_scope
+    try:
+        report = await get_research_service().load(topic_id)
+    except NotFoundError as e:
+        sys.exit(f"error: {e}")
+    extractor = get_extraction_service()
+    paper_ids = [p.paper_id for p in report.papers]
+    done = skipped = 0
+    for paper_id in paper_ids:
+        async with session_scope() as session:
+            documents = [d for d in await DocumentRepository(session).for_paper(paper_id) if d.status == "extracted"]
+            todo = [(d.id, d.ocr) for d in documents]
+        for document_id, ocr in todo:
+            if ocr:
+                skipped += 1
+                continue
+            result = await extractor.extract(document_id, force=True)
+            done += 1
+            print(f"  document {document_id}: {result.status}, {result.sections} sections")
+    result = await get_index_service().index(paper_ids, refresh=True, progress=printer())
+    print(f"topic #{topic_id}: {done} documents extracted again ({skipped} OCR'd skipped) · "
+          f"{result.indexed} papers re-indexed ({result.passages} passages)"
+          + ("" if not result.failed else f" · failed: {result.failed[0]}"))
 
 
 async def run_jobs(args: argparse.Namespace, user_id: int) -> None:

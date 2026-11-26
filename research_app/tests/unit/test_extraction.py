@@ -45,6 +45,35 @@ def test_split_markdown_keeps_subsections_inside_their_parent():
     assert sections[3].text == "Force rose 23%."                     # HTML tags removed
 
 
+def test_cs_result_headings_are_used_only_when_a_paper_has_no_results_section():
+    cs = ("# Paper\nSmith J\n## Introduction\nWhy.\n## Method\nOur model.\n## Experimental Setup\nGPUs.\n"
+          "## Experiments\nAccuracy 91.3%.\n## Evaluation & Discussion\nBetter.\n## Conclusion\nDone.")
+    assert [s.kind for s in split_markdown(cs)] == ["front", "introduction", "methods", "methods", "results",
+                                                    "results", "conclusion"]     # "Experimental Setup": methods
+    medical = ("# Paper\nLee K\n## Methods\nTrial.\n## Outcome evaluation\nHOMA-IR.\n## Results\nIt fell.\n"
+               "## Discussion\nGood.")
+    sections = split_markdown(medical)                   # has a Results section: "evaluation" stays inside methods
+    assert [s.kind for s in sections] == ["front", "methods", "results", "discussion"]
+    assert "### Outcome evaluation" in sections[1].text
+
+
+def test_a_numbered_main_heading_set_as_plain_text_is_a_heading():
+    md = ("# Paper\nSmith J\n## Introduction\nWhy.\n1. Participants were adults.\n3. Methods\nWe did it.\n"
+          "**4. Results and Discussion**\nIt worked.\n5. Conclusions\nDone.")
+    sections = split_markdown(md)
+    assert [(s.kind, s.title) for s in sections] == [
+        ("front", "Paper"), ("introduction", "Introduction"), ("methods", "Methods"),
+        ("results", "Results and Discussion"), ("conclusion", "Conclusions")]
+    assert "1. Participants were adults." in sections[1].text          # a list item is not a heading
+
+
+def test_a_bold_line_starting_in_lower_case_is_not_a_new_section():
+    md = "# Paper\nSmith J\n## Results\nAccuracy 91%.\n## **the proposed method for a normal MRI.**\nFig 3.\n"
+    sections = split_markdown(md)
+    assert [s.kind for s in sections] == ["front", "results"]
+    assert "the proposed method for a normal MRI" in sections[1].text
+
+
 def test_clean_text():
     assert clean_text("a<sup>1</sup>  \n\n\n\nb") == "a1\n\nb"
 
@@ -127,3 +156,47 @@ def test_pdf_limits():
         extract_pdf(b"%PDF-1.7 this is not really a pdf")
     with pytest.raises(ExtractionError, match="unsupported page count: 2"):
         extract_pdf(make_pdf([[("Intro", 16), (BODY, 10)], [(BODY, 10)]]), max_pages=1)
+
+
+
+def test_decimal_points_in_italic_or_bold_and_emphasis_marks_are_repaired():
+    """Measured 24 Nov 2026: a LaTeX paper's '91.3%' came out as '91 _._ 3%' and every answer citing it failed."""
+    from app.integrations.extraction.sections import clean_text
+    raw = ("with 91 _._ 3% accuracy, 82 __.__ 4% and 7 **,** 5 · |HIVE|**1298**|**58.05**| "
+           "as _et al._ said; max_len and snake_case_name; groups 1, 3 and 2 . 5 stay")
+    assert clean_text(raw) == ("with 91.3% accuracy, 82.4% and 7,5 · |HIVE|1298|58.05| as et al. said; "
+                               "max_len and snake_case_name; groups 1, 3 and 2 . 5 stay")
+
+
+def test_the_checks_accept_passages_stored_before_the_repair():
+    from app.services.grounding import numbers_missing, quote_found
+    stored = "FusionNeXt-XtremeNet achieved the highest performance across all metrics, with 91 _._ 3% accuracy"
+    assert numbers_missing(["It reached 91.3% accuracy."], stored) == []
+    assert quote_found("FusionNeXt-XtremeNet achieved the highest performance across all metrics, with 91.3% "
+                       "accuracy", stored)
+
+
+def test_figure_text_html_breaks_math_italics_and_split_hyphens_are_cleaned():
+    """Measured 24 Nov 2026 on every stored section: 52 figure-text blocks, 1147 <br>, '10_−_4', 'meta- analysis'."""
+    from app.integrations.extraction.sections import clean_text
+    raw = ("Before <!-- Start of picture text -->\nSum of difference ¼ SjAi� Bij<br><!-- End of picture text --> after. "
+           "|Aguiar et al.<br>2013 [18]| λ = 1 × 10_−_4 and P _<_ 0.05; counter- measure, meta- analysis, "
+           "upper- and lower-body")
+    assert clean_text(raw) == ("Before  after. |Aguiar et al. 2013 [18]| λ = 1 × 10^-4 and P < 0.05; counter-measure, "
+                               "meta-analysis, upper- and lower-body")
+
+
+def test_a_damaged_symbol_font_is_repaired_only_where_the_damage_shows():
+    from app.integrations.extraction.sections import repair_symbol_font
+    damaged = ("Mean6SD: Age 4167y, Height 1.8060.04 m, Weight 78.964.1 kg, 38.2761.80 and 479.5644.6; "
+               "lasting ,45 min (,3 mM), items 1, 3")
+    assert repair_symbol_font(damaged) == ("Mean ± SD: Age 4167y, Height 1.80 ± 0.04 m, Weight 78.9 ± 4.1 kg, "
+                                           "38.27 ± 1.80 and 479.5 ± 44.6; lasting <45 min (<3 mM), items 1, 3")
+    normal = "version 1.10.2 and 3.4.5 of the tool; groups 1, 3 and (,"
+    assert repair_symbol_font(normal) == normal               # no damage signs: nothing is touched
+
+
+def test_a_lost_plus_minus_prefers_mean_and_sd_with_the_same_decimals():
+    from app.integrations.extraction.sections import _split_plus_minus
+    assert _split_plus_minus("12", "6665.10") == "12.66 ± 5.10"   # not 12.6 ± 65.10 or 12.666 ± 5.10 (no match)
+    assert _split_plus_minus("25", "265.12") == "25.2 ± 5.12"     # no same-decimals split: the first one

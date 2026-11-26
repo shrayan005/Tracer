@@ -9,6 +9,8 @@ Grounding checks (shared by summaries and paper analysis): is what the LLM wrote
 import re
 from difflib import SequenceMatcher
 
+from app.integrations.extraction.sections import repair_numbers
+
 NUMBER = re.compile(r"\d+(?:[.,]\d+)?")
 SMALL_NUMBER = 10               # "two groups" may come back as "2 groups": don't flag small integers
 _PUNCT = str.maketrans({"‘": "'", "’": "'", "“": '"', "”": '"', "–": "-", "—": "-",
@@ -16,7 +18,7 @@ _PUNCT = str.maketrans({"‘": "'", "’": "'", "“": '"', "”": '"', "–": "
 
 
 def _numbers(text: str) -> set[float]:
-    return {float(n.replace(",", ".")) for n in NUMBER.findall(text)}
+    return {float(n.replace(",", ".")) for n in NUMBER.findall(repair_numbers(text))}
 
 
 def numbers_missing(texts: list[str], source: str) -> list[str]:
@@ -34,7 +36,7 @@ def numbers_missing(texts: list[str], source: str) -> list[str]:
 
 def normalize(text: str) -> str:
     """For comparing quotes: lower case, plain quotes/dashes, no Markdown marks, single spaces."""
-    text = text.translate(_PUNCT).lower()
+    text = repair_numbers(text.translate(_PUNCT)).lower()      # "91 _._ 3" -> "91.3" before marks go
     text = re.sub(r"[*_`]", "", text)          # emphasis marks are deleted: "_η_2" -> "η2" (measured 6.7)
     text = re.sub(r"[#|]", " ", text)          # headings / table bars separate words
     text = re.sub(r"\s+", " ", text)
