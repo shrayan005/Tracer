@@ -49,6 +49,21 @@ def test_rules_stay_silent_when_the_evidence_is_strong():
     assert gaps_of(papers) == []
 
 
+def test_cs_papers_get_reproducibility_gaps_not_participant_gaps():
+    # topic 702 as measured: ML benchmark papers, sex "not reported" (the LLM did not say "not applicable")
+    papers = [paper(f"(P{i}, 2026)", study_type="computational", n=None, sex="not reported",
+                    duration="not applicable", data_available="yes" if i == 0 else "not reported")
+              for i in range(5)]
+    cs = find_gaps(profile(papers), "cs")
+    assert "No study reports statistical tests (e.g. significance or variation across runs)." in cs
+    assert "Data or code shared in only 1 of 5 studies." in cs
+    assert "No systematic review or meta-analysis pools these results." in cs
+    assert not any(word in g for g in cs for word in ("randomised", "control group", "sex", "blinding"))
+    general = find_gaps(profile(papers), "general")                  # unchanged for people-based fields
+    assert "No randomised controlled trial among the selected papers." in general
+    assert "5 studies do not report the participants' sex." in general
+
+
 def test_some_but_rare_wording_and_abstract_share_is_a_note_not_a_gap():
     from app.services.gap_service import find_notes
     papers = [paper(f"(P{i}, 2020)", effect_sizes="yes" if i == 0 else "not reported",

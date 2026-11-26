@@ -143,20 +143,34 @@ def _abstracts(pr: Profile) -> str | None:
     return None
 
 
-GAP_RULES = [
-    _no_trials, _no_reviews, _small_samples, _one_sex, _sex_unreported, _short,
-    _rare("blinded", "No study reports blinding.", "Blinding reported"),
-    _rare("effect_sizes", "No study reports effect sizes.", "Effect sizes reported"),
-    _rare("data_available", "No study shares its data or code.", "Data or code shared"),
-    _rare("control_group", "No study has a control group.", "A control group"),
-]
+_blinded = _rare("blinded", "No study reports blinding.", "Blinding reported")
+_effect_sizes = _rare("effect_sizes", "No study reports effect sizes.", "Effect sizes reported")
+_data = _rare("data_available", "No study shares its data or code.", "Data or code shared")
+_control = _rare("control_group", "No study has a control group.", "A control group")
+_statistics = _rare("statistics_reported", "No study reports statistical tests (e.g. significance or variation "
+                    "across runs).", "Statistical tests reported")
+
+PARTICIPANT_RULES = [_no_trials, _no_reviews, _small_samples, _one_sex, _sex_unreported, _short,
+                     _blinded, _effect_sizes, _data, _control]
+# Policy as data, per field family (like trust.py and quality.py). Trials, sex, blinding and control groups are
+# questions about studies OF PEOPLE: for ML benchmark papers they are noise (measured 26 Nov 2026, topic 702: five
+# CS papers got "No randomised controlled trial", "No study has a control group", "3 studies do not report the
+# participants' sex", because the LLM wrote sex "not reported" instead of "not applicable"). In CS and maths the
+# real gaps are reproducibility (shared data/code) and statistics (single runs, no variance).
+GAP_RULES: dict[str, list] = {
+    "biomedical": PARTICIPANT_RULES,
+    "sport_biomechanics": PARTICIPANT_RULES,
+    "general": PARTICIPANT_RULES,
+    "cs": [_no_reviews, _data, _statistics],
+    "physics_math": [_data, _statistics],
+}
 # Notes are about what THIS APP could read, not gaps in the research itself. They are shown to the
 # reader but NOT given to the write-up (otherwise it suggests "studies" to fix our own blind spots).
 NOTE_RULES = [_abstracts]
 
 
-def find_gaps(pr: Profile) -> list[str]:
-    return [text for rule in GAP_RULES if (text := rule(pr))]
+def find_gaps(pr: Profile, field: str = "general") -> list[str]:
+    return [text for rule in GAP_RULES.get(field, PARTICIPANT_RULES) if (text := rule(pr))]
 
 
 def find_notes(pr: Profile) -> list[str]:
@@ -212,9 +226,9 @@ class GapService:
         self.gateway = gateway
         self.max_tokens = max_tokens
 
-    async def find(self, brief: str, papers: list[PaperFacts]) -> EvidenceGaps:
+    async def find(self, brief: str, papers: list[PaperFacts], field: str = "general") -> EvidenceGaps:
         counts = profile(papers)
-        gaps = find_gaps(counts)
+        gaps = find_gaps(counts, field)
         shared = shared_limitations(papers)
         stating = sum(bool(p.limitations) for p in papers)
         result = EvidenceGaps(n_papers=len(papers), gaps=gaps, notes=find_notes(counts), shared_limitations=shared,

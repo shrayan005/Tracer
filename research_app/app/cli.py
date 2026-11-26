@@ -7,6 +7,7 @@ Command line (presentation layer, like the HTTP controllers).
     python -m app.cli search "biomechanics of triceps"   # discover papers for a topic
     python -m app.cli research "biomechanics of triceps" # full pipeline -> reports/<id>-<topic>.md
     python -m app.cli report 12                          # rebuild topic 12's report (no LLM calls)
+    python -m app.cli summarize 12                       # summaries again from the stored text (after reextract)
     python -m app.cli fetch 12 [--retry]                 # download + extract free full texts of topic 12's papers
     python -m app.cli analyze 12 [--refresh]             # claims, quality, connections, gaps (stored)
     python -m app.cli paper 12 3                         # detailed page for the paper ranked 3 in topic 12
@@ -64,6 +65,10 @@ def main() -> None:
     rp = sub.add_parser("report", help="rebuild a topic's report from the database (no LLM calls)")
     rp.add_argument("topic_id", type=int)
     rp.add_argument("--out", default=None, help="folder for the report (default: REPORTS_DIR)")
+    sm = sub.add_parser("summarize", help="write a topic's paper summaries again from the current stored text "
+                                          "(no new search or ranking), e.g. after reextract")
+    sm.add_argument("topic_id", type=int)
+    sm.add_argument("--out", default=None, help="folder for the rebuilt report (default: REPORTS_DIR)")
     f = sub.add_parser("fetch", help="download the free full texts of a topic's selected papers")
     f.add_argument("topic_id", type=int)
     f.add_argument("--retry", action="store_true", help="also retry papers that failed recently")
@@ -184,6 +189,20 @@ async def dispatch(args: argparse.Namespace) -> None:
               f"{result.reused} already indexed, {result.empty} without any text")
         for failure in result.failed:
             print("  failed:", failure)
+    elif args.command == "summarize":
+        try:
+            report, warnings = await get_research_service().resummarize(
+                args.topic_id, await get_current_user_id(), progress=printer())
+        except NotFoundError as e:
+            sys.exit(f"error: {e}")
+        for p in report.papers:
+            s = p.summary
+            line = "no summary" if s is None or s.summary is None else \
+                f"{s.based_on} · {len(s.summary.key_findings)} findings · {len(s.flags)} flags · {s.summary.tldr[:90]}"
+            print(f" {p.rank:>2}. {p.paper.title[:60]}\n     {line}")
+        for warning in warnings:
+            print("  warning:", warning)
+        save_report(report, args.out)
     elif args.command == "jobs":
         await run_jobs(args, await get_current_user_id())
     elif args.command == "users":

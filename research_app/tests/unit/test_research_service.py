@@ -294,3 +294,34 @@ def test_sizes_default_is_unchanged_and_other_counts_scale_the_margins():
     assert (twenty.select_max, twenty.shortlist, twenty.prefilter_keep) == (20, 22, 60)   # 2 spare, 3 per paper
     five = service.sizes(5)
     assert (five.select_max, five.shortlist, five.prefilter_keep, five.select_min) == (5, 7, 40, 5)
+
+
+async def test_resummarize_saves_new_summaries_and_keeps_the_old_one_of_a_failed_paper(saved, monkeypatch):
+    async def save_summary(self, topic_id, paper_id, summary):
+        self.saved.setdefault("summary", {})[paper_id] = summary
+    monkeypatch.setattr(FakeTopicRepository, "save_summary", save_summary, raising=False)
+
+    class Paper:
+        def __init__(self, pid, title):
+            self.paper_id, self.paper = pid, PaperRecord(source="x", title=title, abstract=f"{title}. " * 10)
+
+    class Report:
+        plan = PLAN
+        papers = [Paper(1, "Triceps elbow extension torque"), Paper(2, "Elbow extension after nerve transfer")]
+
+    class FakeFullText:
+        async def texts_for(self, papers):
+            return {1: PaperText(context="## Results\nForce rose.", source="Force rose.")}
+
+    summarizer = FakeSummarizer()
+    service = ResearchService(FakeDiscovery(), FakeScreener(), summarizer, fake_unit_of_work, fulltext=FakeFullText())
+
+    async def fake_load(topic_id, user_id=None):
+        return Report()
+    service.load = fake_load
+    report, warnings = await service.resummarize(7, 3)
+    assert set(saved["summary"]) == {1}                     # the failed paper (2) is not overwritten
+    assert saved["summary"][1]["summary"]["tldr"] == "Triceps elbow extension torque"
+    assert set(summarizer.texts) == {1}                      # full text reached the summarizer for paper 1
+    assert warnings == ["could not summarise: Elbow extension after nerve transfer"]
+    assert "selection" not in saved and "screening" not in saved     # rank, score, screening untouched

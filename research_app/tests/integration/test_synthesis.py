@@ -59,7 +59,7 @@ class FakeConnector:
 
 
 class FakeGaps:
-    async def find(self, brief, papers):
+    async def find(self, brief, papers, field="general"):
         return EvidenceGaps(n_papers=len(papers), gaps=["No study reports blinding."])
 
 

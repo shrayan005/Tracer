@@ -70,3 +70,19 @@ def test_the_statistics_subsection_gets_its_own_budget_for_the_analysis():
     analysis = build_context(sections, {"methods": 500, "statistics": 300})
     assert "## Statistics\nPartial eta squared was used as an effect size." in analysis
     assert "eta squared" not in build_context(sections, {"methods": 500})   # other budgets: unchanged
+
+
+def test_a_review_without_methods_results_or_discussion_sends_its_body():
+    review = [("front", None, "Citation: Candow 2021. Creatine for older adults. Abstract text here."),
+              ("introduction", "Introduction", "Creatine and sarcopenia: trials show gains."),
+              ("conclusion", "Conclusions", "Creatine may help."), ("references", "References", "1. X")]
+    context = build_context(review)
+    assert context.startswith("## Abstract\nCitation: Candow")             # front stands in for the abstract
+    assert "## Body\nCreatine and sarcopenia" in context
+    assert "## Conclusion\nCreatine may help." in context
+    assert "1. X" not in context
+
+
+def test_a_normal_paper_still_leaves_out_its_introduction():
+    paper = [("introduction", "Introduction", "Background."), ("results", "Results", "Force rose.")]
+    assert build_context(paper) == "## Results\nForce rose."

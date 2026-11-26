@@ -78,6 +78,11 @@ class TopicRepository:
         link.rank, link.score, link.score_parts = rank, score, score_parts
         link.trust, link.summary = trust, summary
 
+    async def save_summary(self, topic_id: int, paper_id: int, summary: dict) -> None:
+        """Replace ONE selected paper's summary (e.g. after an extraction fix), leaving its rank and score."""
+        link = await self._link(topic_id, paper_id)
+        link.summary = summary
+
     async def save_run(self, topic_id: int, *, plan: dict, run_stats: dict) -> None:
         topic = await self.get(topic_id)
         if topic is None:

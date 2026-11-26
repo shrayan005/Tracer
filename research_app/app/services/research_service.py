@@ -194,6 +194,24 @@ class ResearchService:
         return await self.load(topic_id, user_id)
 
     async def prepare(self, topic_id: int, user_id: int, progress: Progress | None = None,
+    async def resummarize(self, topic_id: int, user_id: int, progress: Progress | None = None
+                          ) -> tuple[ResearchReport, list[str]]:
+        """Write the summaries of an EXISTING topic's selected papers again from their CURRENT stored text (e.g.
+        after an extraction fix or a bigger budget), without searching, screening or ranking again. A paper whose
+        new summary fails keeps its old one. Returns (report, warnings)."""
+        say = progress or quiet
+        report = await self.load(topic_id, user_id)
+        papers = {p.paper_id: p.paper for p in report.papers}
+        texts = await self.fulltext.texts_for(papers) if self.fulltext is not None and papers else {}
+        await say(f"summarising {len(papers)} papers again ({len(texts)} from full text)...")
+        summaries, warnings = await self.summarizer.summarize(report.plan.research_brief, papers, texts)
+        async with self.unit_of_work() as session:
+            topics = TopicRepository(session)
+            for paper_id, summary in summaries.items():
+                await topics.save_summary(topic_id, paper_id, summary.model_dump(mode="json"))
+        await say(f"saved {len(summaries)} of {len(papers)} summaries")
+        return await self.load(topic_id, user_id), warnings
+
                       time_budget_s: float | None = None) -> "PrepareOutcome":
         """Prepare a topic's papers for questions as part of a run. Never raises: says whether it finished,
         and if not, why and how long the embedding API asked to wait (the job then continues it later).

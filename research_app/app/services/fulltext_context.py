@@ -14,8 +14,11 @@ import re
 from dataclasses import dataclass, field
 
 # kind -> max characters (about 4 characters per token); also the order in the prompt
-BUDGET = {"abstract": 1_500, "methods": 5_000, "results": 5_000, "table": 2_000,
-          "discussion": 3_000, "limitations": 1_500, "conclusion": 1_500}
+# Measured 26 Nov 2026 on 12 stored papers: the old budget (~20k chars) sent ~2.4k tokens, about half of the key
+# sections (results cut in 57% of papers, discussion in all). Raised so results fit almost always (~5-6k tokens).
+BUDGET = {"abstract": 2_500, "methods": 8_000, "results": 12_000, "table": 2_000,
+          "discussion": 6_000, "limitations": 1_500, "conclusion": 3_000}
+BODY_KINDS = {"methods", "results", "discussion"}     # none of these: the paper's body is unlabelled (a review)
 SENTENCE_END = re.compile(r"(?<=[.!?])\s")
 STATEMENT_WORDS = re.compile(r"conflicts? of interest|competing interests?|\bfunding\b|\bfunded by\b|"
                              r"grant support|data availability|original contributions presented|"
@@ -50,6 +53,7 @@ def trim(text: str, limit: int) -> str:
 def build_context(sections: list[tuple[str, str | None, str]], budget: dict[str, int] = BUDGET) -> str:
     """(kind, title, text) sections in reading order -> one text with '## Kind' headings, within budget.
     Each task can pass its own budget (the analysis needs more methods, plus the backmatter)."""
+    sections, budget = _body_fallback(sections, budget)
     by_kind: dict[str, list[str]] = {}
     if "statements" in budget:
         by_kind["statements"] = statements(sections)
@@ -66,6 +70,27 @@ def build_context(sections: list[tuple[str, str | None, str]], budget: dict[str,
             by_kind.setdefault(kind, []).append(heading + text)
     return "\n\n".join(f"## {kind.capitalize()}\n{trim(chr(10).join(by_kind[kind]), limit)}"
                        for kind, limit in budget.items() if by_kind.get(kind))
+
+
+def _body_fallback(sections: list[tuple[str, str | None, str]], budget: dict[str, int]
+                   ) -> tuple[list[tuple[str, str | None, str]], dict[str, int]]:
+    """A paper with no methods, results or discussion (a narrative review: its topic headings match no known
+    section, so the whole body is labelled "introduction") would send almost nothing: measured 26 Nov 2026, one
+    review's summary saw only its 1.5k-character Conclusions. Then its introduction IS the body: send it as
+    "body" with the results budget, and the "front" text as the abstract when there is no abstract section."""
+    if any(kind in BODY_KINDS for kind, _, _ in sections) or "results" not in budget:
+        return sections, budget
+    has_abstract = any(kind == "abstract" for kind, _, _ in sections)
+    renamed = [("body" if kind == "introduction" else
+                "abstract" if kind == "front" and not has_abstract else kind, title, text)
+               for kind, title, text in sections]
+    with_body: dict[str, int] = {}
+    for kind, limit in budget.items():
+        with_body[kind] = limit
+        if kind == "abstract":
+            with_body["body"] = budget["results"]          # right after the abstract, like a paper's reading order
+    with_body.setdefault("body", budget["results"])
+    return renamed, with_body
 
 
 def statements(sections: list[tuple[str, str | None, str]]) -> list[str]:
