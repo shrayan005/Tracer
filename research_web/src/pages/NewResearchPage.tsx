@@ -1,13 +1,16 @@
-import { ArrowRight, BookOpen, Filter, Loader2, RotateCcw, Route, Search, Sparkles } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { ArrowRight, BookOpen, ChevronDown, Filter, Loader2, Plus, RotateCcw, Route, Search, Sparkles } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useOutletContext, useSearchParams } from "react-router-dom";
 import { ApiError } from "../api/client";
 import { isActive, useJob, useJobs, useRetryJob, useStartResearch, useUsage, type PaperCount } from "../api/queries";
 import type { JobInfo } from "../api/types";
+import { Composer } from "../components/Composer";
 import { JobSteps } from "../components/JobSteps";
+import { Menu } from "../components/Menu";
+import { OptionCard } from "../components/OptionCard";
 import { jobTitle } from "../lib/format";
 import type { LayoutContext } from "../layout/AppLayout";
-import { Topbar } from "../layout/Topbar";
+import { PageHeader } from "../layout/PageHeader";
 
 const MIN = 3, MAX = 300;
 
@@ -22,12 +25,15 @@ export function NewResearchPage() {
   useEffect(() => () => setPanel(null), [setPanel]);
   useOpenTopicWhenDone(job.data);
 
+  if (!jobId) return <StartForm />;
   return (
     <>
-      <Topbar title="New research" />
+      <PageHeader title={job.data ? jobTitle(job.data) : "Research"}
+                  actions={<Link to="/app/new" className="icon-button" title="New research" aria-label="New research"><Plus size={18} /></Link>} />
       <div className="main-body">
-        <div className="new-research">
-          {job.data ? <RunStatus job={job.data} /> : <StartForm />}
+        <div className="column">
+          {job.isPending && <Loader2 size={16} className="spin muted" />}
+          {job.data && <RunStatus job={job.data} />}
           {job.error && <p className="error">{job.error.message}</p>}
         </div>
       </div>
@@ -36,10 +42,10 @@ export function NewResearchPage() {
 }
 
 const EXAMPLES = [
-  "creatine supplementation in older adults",
-  "caffeine and endurance performance",
-  "sleep deprivation and memory",
-  "intermittent fasting and weight loss",
+  { title: "Creatine supplementation in older adults", hint: "strength, muscle and safety, with citations you can check" },
+  { title: "Caffeine and endurance performance", hint: "what the trials agree and disagree on" },
+  { title: "Sleep deprivation and memory", hint: "one clear summary, linked to the sources" },
+  { title: "Intermittent fasting and weight loss", hint: "the evidence, ranked by study quality" },
 ];
 
 const how = (n: number) => [
@@ -58,9 +64,11 @@ const COUNTS: { n: PaperCount; time: string; tokens: string }[] = [
   { n: 20, time: "4–10 min", tokens: "80–150k" },
 ];
 
+/** The home of the app, like a new chat: a short intro, starting points, and the input box at the bottom. */
 function StartForm() {
   const [topic, setTopic] = useState("");
   const [papers, setPapers] = useState<PaperCount>(10);
+  const [showStarts, setShowStarts] = useState(true);
   const chosen = COUNTS.find((c) => c.n === papers)!;
   const start = useStartResearch();
   const usage = useUsage();
@@ -71,111 +79,95 @@ function StartForm() {
   const text = topic.trim();
   const canStart = text.length >= MIN && !start.isPending && !running;
 
-  const submit = (event: React.FormEvent) => {
-    event.preventDefault();
+  const submit = () => {
     if (!canStart) return;
     start.mutate({ topic: text, papers }, { onSuccess: (job) => navigate(`/app/new?job=${job.id}`) });
   };
-  const pick = (example: string) => { setTopic(example); box.current?.focus(); };
+  const pick = useCallback((i: number) => {                  // a starting point fills the box; you can still edit it
+    setTopic(EXAMPLES[i].title.toLowerCase());
+    setShowStarts(false);
+    box.current?.focus();
+  }, []);
   const left = usage.data?.remaining ?? null;
   const low = left !== null && usage.data !== undefined && left < usage.data.daily_budget * 0.1;
 
   return (
-    <form className="start" onSubmit={submit}>
-      <div className="start-head">
-        <h1>What do you want to research?</h1>
-        <p className="muted">Tracer finds the studies, reads them, and traces every claim back to its passage.</p>
-      </div>
+    <>
+      <PageHeader title="New research" />
+      <div className="chat">
+        <div className="chat-scroll">
+          <div className="column intro">
+            <h2 className="intro-title">Hey, I’m Tracer</h2>
+            <p>I answer questions you would normally have to dig through papers to resolve. I find the studies, read
+              them, bring the evidence together, and trace every claim back to the passage it came from.</p>
+            <p>Choose a starting point below, or type your own topic.</p>
 
-      {running && (
-        <div className="notice">
-          <Loader2 size={15} className="spin" />
-          <span>A research is running: <strong>{jobTitle(running)}</strong>. One at a time.</span>
-          <Link className="notice-link" to={`/app/new?job=${running.id}`}>Follow it <ArrowRight size={13} /></Link>
+            <ol className="how-inline">
+              {how(papers).map(({ icon: Icon, title, text: what }) => (
+                <li key={title}><Icon size={14} /> <strong>{title}</strong> <span className="muted">{what}</span></li>
+              ))}
+            </ol>
+            <p className="muted small">About {chosen.time} for {papers} papers. You can leave this page: the run keeps
+              going, then prepares the papers so you can ask them questions.</p>
+
+            {running && (
+              <div className="notice">
+                <Loader2 size={15} className="spin" />
+                <span>A research is running: <strong>{jobTitle(running)}</strong>. One at a time.</span>
+                <Link className="notice-link" to={`/app/new?job=${running.id}`}>Follow it <ArrowRight size={13} /></Link>
+              </div>
+            )}
+          </div>
         </div>
-      )}
 
-      <div className="composer start-composer">
-        <textarea ref={box} rows={2} maxLength={MAX} autoFocus value={topic} aria-label="Research topic"
-                  placeholder="e.g. creatine supplementation and muscle strength in older adults"
-                  onChange={(e) => setTopic(e.target.value)}
-                  onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) submit(e); }} />
-        <button className="start-button" disabled={!canStart}>
-          {start.isPending ? <><Loader2 size={15} className="spin" /> Starting…</> : <>Start research <ArrowRight size={15} /></>}
-        </button>
-      </div>
-      <div className="start-meta">
-        <span>Enter to start · Shift+Enter for a new line</span>
-        <span className={topic.length > MAX - 30 ? "warn" : ""}>{topic.length}/{MAX}</span>
-      </div>
-      {start.error && <StartError error={start.error} runningId={running?.id} />}
-
-      <div className="paper-count">
-        <span className="paper-count-label" id="paper-count-label">Papers to read</span>
-        <div className="segmented" role="radiogroup" aria-labelledby="paper-count-label">
-          {COUNTS.map((c) => (
-            <button type="button" key={c.n} role="radio" aria-checked={papers === c.n}
-                    className={papers === c.n ? "seg active" : "seg"} onClick={() => setPapers(c.n)}>
-              {c.n}
-            </button>
-          ))}
+        <div className="dock">
+          {showStarts && !topic && (
+            <OptionCard title="How do you want to start?" options={EXAMPLES} onPick={pick} onSkip={() => setShowStarts(false)} />
+          )}
+          <Composer value={topic} onChange={setTopic} onSubmit={submit} canSubmit={canStart} busy={start.isPending}
+                    submitLabel="Start research" maxLength={MAX} autoFocus inputRef={box} ariaLabel="Research topic"
+                    placeholder="What do you want to research?"
+                    tools={
+                      <Menu up align="right" className="composer-tool" title="Papers to read" items={[
+                        { heading: "Papers to read" },
+                        ...COUNTS.map((c) => ({
+                          label: `${c.n} papers`, hint: `~${c.time} · ${c.tokens} tokens`, active: c.n === papers,
+                          onSelect: () => setPapers(c.n),
+                        })),
+                      ]}>
+                        {papers} papers <ChevronDown size={14} />
+                      </Menu>
+                    } />
+          {start.error && <StartError error={start.error} runningId={running?.id} />}
+          <p className={low ? "composer-hint warn" : "composer-hint"}>
+            Enter to start · Shift+Enter for a new line
+            {topic.length > MAX - 30 && ` · ${topic.length}/${MAX}`}
+            {usage.data && left !== null
+              && ` · ${left.toLocaleString()} of ${usage.data.daily_budget.toLocaleString()} tokens left today (this uses about ${chosen.tokens})`}
+          </p>
         </div>
-        <span className="muted paper-count-cost">~{chosen.time} · about {chosen.tokens} tokens</span>
       </div>
-      <p className="muted paper-count-help">
-        Tracer picks the best {papers} papers, reads their free full text where it exists, and prepares them so you
-        can ask questions about them. More papers cover more evidence but take longer and use more of your budget.
-      </p>
-
-      <div className="examples">
-        <span className="muted">Try:</span>
-        {EXAMPLES.map((e) => <button type="button" key={e} className="chip" onClick={() => pick(e)}>{e}</button>)}
-      </div>
-
-      <section className="how">
-        <p className="how-title">How it works <span className="muted">· about {chosen.time} for {papers} papers, you can leave this page</span></p>
-        <ol className="how-steps">
-          {how(papers).map(({ icon: Icon, title, text: what }) => (
-            <li key={title}>
-              <span className="icon-sq brand"><Icon size={15} /></span>
-              <strong>{title}</strong>
-              <span className="muted">{what}</span>
-            </li>
-          ))}
-        </ol>
-        <p className="muted how-after">The same run then prepares the papers for questions, so you can chat with them when it is done.</p>
-      </section>
-
-      {usage.data && (
-        <p className={`muted usage start-usage${low ? " warn" : ""}`}>
-          Today {usage.data.tokens_today.toLocaleString()} tokens used
-          {left !== null ? ` · ${left.toLocaleString()} of ${usage.data.daily_budget.toLocaleString()} left` : ""}
-          {` · this research uses about ${chosen.tokens}`}
-        </p>
-      )}
-    </form>
+    </>
   );
 }
 
 function StartError({ error, runningId }: { error: Error; runningId?: number }) {
   if (error instanceof ApiError && error.status === 429) {
-    return <p className="error">{error.message}</p>;              // "budget used up: resets at 00:00 UTC"
+    return <p className="error dock-error">{error.message}</p>;              // "budget used up: resets at 00:00 UTC"
   }
   if (error instanceof ApiError && error.status === 409 && runningId) {
-    return <p className="error">{error.message} · <Link className="link-button" to={`/app/new?job=${runningId}`}>follow it</Link></p>;
+    return <p className="error dock-error">{error.message} · <Link className="link-button" to={`/app/new?job=${runningId}`}>follow it</Link></p>;
   }
-  return <p className="error">{error.message}</p>;
+  return <p className="error dock-error">{error.message}</p>;
 }
 
 function RunStatus({ job }: { job: JobInfo }) {
   const retry = useRetryJob();
   const navigate = useNavigate();
-  const title = jobTitle(job);
   return (
-    <div>
-      <h2 className="run-title">{title}</h2>
+    <div className="intro">
       {isActive(job) && (
-        <p className="muted">Running in the background: the steps appear on the right as they happen. You can leave this page;
+        <p>Running in the background: the steps appear on the right as they happen. You can leave this page;
           the run keeps going and shows in the sidebar.</p>
       )}
       {job.status === "done" && job.topic_id && (

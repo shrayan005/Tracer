@@ -1,7 +1,7 @@
-import { FolderClosed, FolderX } from "lucide-react";
-import { useNavigate } from "react-router-dom";
+import { FolderClosed, FolderX, Plus } from "lucide-react";
+import { Link, useNavigate } from "react-router-dom";
 import { usePrefetchTopic, useTopics } from "../api/queries";
-import { Topbar } from "../layout/Topbar";
+import { PageHeader } from "../layout/PageHeader";
 import { SkeletonRows } from "../components/Skeleton";
 import { relativeDate } from "../lib/format";
 
@@ -15,15 +15,18 @@ export function LibraryPage() {
 
   return (
     <>
-      <Topbar title="Library" />
+      <PageHeader title="Library" actions={
+        <Link to="/app/new" className="icon-button" title="New research" aria-label="New research"><Plus size={18} /></Link>
+      } />
       <div className="main-body">
+        <div className="column column-wide">
         {topics.isPending && <SkeletonRows rows={6} columns={4} />}
         {topics.error && <div className="empty"><strong>Couldn't load your topics</strong>{topics.error.message}</div>}
         {topics.data?.length === 0 && (
           <div className="empty"><strong>No topics yet</strong>Start one with “New research”: Tracer finds, reads and connects the papers for you.</div>
         )}
         {!!topics.data?.length && (
-          <table className="table">
+          <table className="table table-soft">
             <thead>
               <tr><th>Name</th><th className="hide-small">Field</th><th>Papers</th><th className="hide-small">Added</th></tr>
             </thead>
@@ -47,6 +50,7 @@ export function LibraryPage() {
             </tbody>
           </table>
         )}
+        </div>
       </div>
     </>
   );

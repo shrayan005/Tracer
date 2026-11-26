@@ -1,11 +1,12 @@
-import { FolderClosed, FolderX, Library, Loader2, LogOut, MessageSquare, PenSquare, Search } from "lucide-react";
+import { ChevronDown, FolderClosed, FolderX, Gauge, Library, Loader2, LogOut, MessageSquare, PenSquare, Search } from "lucide-react";
 import { useState } from "react";
-import { Link, NavLink, useNavigate } from "react-router-dom";
-import { Logo } from "../components/Logo";
+import { NavLink, useNavigate } from "react-router-dom";
+import { Mark } from "../components/Logo";
+import { Menu } from "../components/Menu";
 import { SkeletonList } from "../components/Skeleton";
 import { UsageMeter } from "../components/UsageMeter";
-import { isActive, useChats, useJobs, useLogout, usePrefetchTopic, useTopics } from "../api/queries";
-import { jobTitle } from "../lib/format";
+import { isActive, useChats, useJobs, useLogout, usePrefetchTopic, useTopics, useUsage } from "../api/queries";
+import { compactTokens, jobTitle } from "../lib/format";
 import type { UserInfo } from "../api/types";
 
 type Props = { user: UserInfo; open: boolean; onClose: () => void };
@@ -14,34 +15,55 @@ export function Sidebar({ user, open, onClose }: Props) {
   const [tab, setTab] = useState<"topics" | "chats" | "runs">("topics");
   const logout = useLogout();
   const navigate = useNavigate();
+  const name = user.display_name || user.email.split("@")[0];
 
   return (
     <>
       {open && <div className="backdrop" onClick={onClose} />}
       <nav className={open ? "sidebar open" : "sidebar"}>
-        <Link to="/app" className="side-brand"><Logo size={20} /></Link>
+        {/* the workspace: your name, and a menu with your account */}
+        <Menu className="workspace" title="Workspace" items={[
+          { heading: user.email },
+          { label: "Log out", icon: LogOut, onSelect: () => logout.mutate(undefined, { onSettled: () => navigate("/login") }) },
+        ]}>
+          <Mark size={18} />
+          <span className="workspace-name">{name}'s workspace</span>
+          <ChevronDown size={15} className="muted" />
+        </Menu>
 
-        <NavLink to="/app/new" className="nav-item"><PenSquare size={17} /> New research</NavLink>
-        <NavLink to="/app" end className="nav-item"><Library size={17} /> Library</NavLink>
-        <NavLink to="/app/search" className="nav-item"><Search size={17} /> Search</NavLink>
+        <div className="side-nav">
+          <NavLink to="/app/new" className="nav-item"><PenSquare size={17} /> New research</NavLink>
+          <NavLink to="/app" end className="nav-item"><Library size={17} /> Library</NavLink>
+          <NavLink to="/app/search" className="nav-item"><Search size={17} /> Search</NavLink>
+        </div>
 
-        <div className="side-tabs">
-          <button className={tab === "topics" ? "side-tab active" : "side-tab"} onClick={() => setTab("topics")}>Topics</button>
-          <button className={tab === "chats" ? "side-tab active" : "side-tab"} onClick={() => setTab("chats")}>Chats</button>
-          <button className={tab === "runs" ? "side-tab active" : "side-tab"} onClick={() => setTab("runs")}>Runs</button>
+        <div className="side-tabs" role="tablist">
+          {(["topics", "chats", "runs"] as const).map((t) => (
+            <button key={t} role="tab" aria-selected={tab === t} className={tab === t ? "side-tab active" : "side-tab"}
+                    onClick={() => setTab(t)}>
+              {t[0].toUpperCase() + t.slice(1)}
+            </button>
+          ))}
         </div>
         <div className="side-list">{tab === "topics" ? <TopicList /> : tab === "chats" ? <ChatList /> : <RunList />}</div>
-        <UsageMeter />
-        <div className="account">
-          <span className="avatar" aria-hidden="true">{(user.display_name || user.email)[0].toUpperCase()}</span>
-          <span className="account-email" title={user.email}>{user.display_name || user.email}</span>
-          <button className="icon-button" title="Log out"
-                  onClick={() => logout.mutate(undefined, { onSettled: () => navigate("/login") })}>
-            <LogOut size={16} />
-          </button>
-        </div>
+
+        <UsageItem />
       </nav>
     </>
+  );
+}
+
+/** "Usage" at the bottom (like the screenshot): today's tokens at a glance; open it for the meter per provider. */
+function UsageItem() {
+  const usage = useUsage();
+  return (
+    <details className="side-usage">
+      <summary className="nav-item">
+        <Gauge size={17} /> Usage
+        {usage.data && <span className="nav-note">{compactTokens(usage.data.tokens_today)} today</span>}
+      </summary>
+      <UsageMeter />
+    </details>
   );
 }
 

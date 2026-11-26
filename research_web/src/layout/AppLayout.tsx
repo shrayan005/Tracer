@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Navigate, Outlet, useLocation } from "react-router-dom";
 import { ApiError } from "../api/client";
 import { useMe, useRefreshWhenJobsFinish } from "../api/queries";
+import { TopicTabs } from "../components/TopicTabs";
 import { ErrorBoundary } from "./ErrorBoundary";
 import { Sidebar } from "./Sidebar";
 
@@ -25,14 +26,20 @@ export function AppLayout() {
   if (me.error) return <div className="empty"><strong>Can't reach the server</strong>{me.error.message}</div>;
 
   return (
-    <div className={panel ? "app" : "app app--no-panel"}>
+    <div className="app">
       <Sidebar user={me.data} open={menuOpen} onClose={() => setMenuOpen(false)} />
-      <main className="main">
-        <ErrorBoundary resetKey={location.pathname}>
-          <Outlet context={{ setPanel, openMenu: () => setMenuOpen(true) } satisfies LayoutContext} />
-        </ErrorBoundary>
-      </main>
-      {panel && <aside className="panel">{panel}</aside>}
+      {/* the stage: the tab strip on top, then the page as a white card (and the panel as a second card) */}
+      <div className="stage">
+        <TopicTabs onMenu={() => setMenuOpen(true)} />
+        <div className="cards">
+          <main className="main pane">
+            <ErrorBoundary resetKey={location.pathname}>
+              <Outlet context={{ setPanel, openMenu: () => setMenuOpen(true) } satisfies LayoutContext} />
+            </ErrorBoundary>
+          </main>
+          {panel && <aside className="panel pane">{panel}</aside>}
+        </div>
+      </div>
       <JobWatcher />
     </div>
   );
