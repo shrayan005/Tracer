@@ -1,0 +1,640 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tracer Pipeline</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+/* Layout: one readable column; each stage of the pipeline is a section with its diagram on a tinted plate. */
+:root {
+  --bg: #fbfbfa;
+  --panel: #f3f4f7;
+  --surface: #ffffff;
+  --fg: #18181b;
+  --muted: #62636e;
+  --line: #e2e3e8;
+  --line-strong: #c9cbd3;
+  --accent: #2f5bea;          /* Tracer's own brand blue (research_web) */
+  --accent-soft: #e8eeff;
+  --warn: #a4570a;
+  --font-body: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SFMono-Regular", Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #111216; --panel: #181a20; --surface: #20232b; --fg: #ececf1; --muted: #a0a2ae;
+    --line: #2a2d36; --line-strong: #3b3f4b; --accent: #7f9cff; --accent-soft: #1f2846; --warn: #e0a457;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #111216; --panel: #181a20; --surface: #20232b; --fg: #ececf1; --muted: #a0a2ae;
+  --line: #2a2d36; --line-strong: #3b3f4b; --accent: #7f9cff; --accent-soft: #1f2846; --warn: #e0a457;
+  color-scheme: dark;
+}
+
+body { background: var(--bg); color: var(--fg); font-family: var(--font-body); font-size: 15px; line-height: 1.6; }
+.wrap {
+  max-width: 1000px; margin: 0 auto;
+  padding-block: 40px 72px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  display: flex; flex-direction: column; gap: 56px;
+}
+header { display: flex; flex-direction: column; gap: 14px; }
+.eyebrow { font: 500 12px/1 var(--font-mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent); }
+h1 { margin: 0; font-size: clamp(30px, 5vw, 42px); line-height: 1.1; letter-spacing: -0.02em; font-weight: 700; text-wrap: balance; }
+h2 { margin: 0; font-size: 22px; line-height: 1.25; letter-spacing: -0.01em; font-weight: 650; text-wrap: balance; }
+h3 { margin: 0; font-size: 15px; font-weight: 600; }
+p { margin: 0; max-width: 68ch; }
+.lede { font-size: 17px; color: var(--muted); max-width: 64ch; }
+code, .mono { font-family: var(--font-mono); font-size: 0.86em; }
+code { background: var(--panel); border: 1px solid var(--line); border-radius: 5px; padding: 1px 5px; }
+
+nav ul { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }
+nav a {
+  display: inline-block; padding: 5px 11px; border: 1px solid var(--line-strong); border-radius: 999px;
+  color: var(--fg); text-decoration: none; font-size: 13px; background: var(--surface);
+}
+nav a:hover, nav a:focus-visible { border-color: var(--accent); color: var(--accent); outline: none; }
+
+section { display: flex; flex-direction: column; gap: 16px; scroll-margin-top: 16px; }
+.sec-head { display: flex; flex-direction: column; gap: 6px; }
+.kicker { font: 500 12px/1 var(--font-mono); color: var(--muted); letter-spacing: 0.04em; }
+
+figure { margin: 0; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 18px; display: flex; flex-direction: column; gap: 12px; }
+.scroll { overflow-x: auto; }
+figure svg { display: block; width: 100%; height: auto; min-width: 720px; color: var(--muted); font-family: var(--font-body); }
+figure svg.narrow { min-width: 560px; }
+figcaption { font-size: 13.5px; color: var(--muted); max-width: 80ch; }
+
+/* SVG parts, coloured from the tokens so both themes work */
+.box { fill: var(--surface); stroke: var(--line-strong); stroke-width: 1.2; }
+.box-llm { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 1.4; }
+.box-opt { stroke-dasharray: 5 4; }
+.tt { fill: var(--fg); font-size: 13px; font-weight: 600; }
+.ts { fill: var(--muted); font-size: 11px; }
+.tk { fill: var(--accent); font-size: 10.5px; font-weight: 600; }
+.ln { stroke: currentColor; stroke-width: 1.4; fill: none; }
+.ln-accent { stroke: var(--accent); }
+.dash { stroke-dasharray: 5 4; }
+.lab { fill: var(--muted); font-size: 11px; paint-order: stroke; stroke: var(--panel); stroke-width: 5px; stroke-linejoin: round; }
+.bar { fill: var(--accent); }
+.bar-label { fill: var(--fg); font-size: 12.5px; }
+.bar-n { fill: var(--fg); font-size: 12.5px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.axis { stroke: var(--line-strong); stroke-width: 1; }
+
+.legend { display: flex; flex-wrap: wrap; gap: 8px 18px; font-size: 12.5px; color: var(--muted); }
+.legend span { display: inline-flex; align-items: center; gap: 7px; }
+.sw { width: 18px; height: 12px; border-radius: 3px; border: 1.4px solid var(--line-strong); background: var(--surface); }
+.sw-llm { border-color: var(--accent); background: var(--accent-soft); }
+.sw-opt { border-style: dashed; }
+.tick { color: var(--accent); font-weight: 600; }
+
+.two { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; }
+.two > * { min-width: 0; }
+.note { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 16px; display: flex; flex-direction: column; gap: 8px; }
+.note ul, .note ol { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; }
+.note li { font-size: 14px; }
+
+.chain { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 13.5px; }
+.chain .step { padding: 7px 12px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--surface); }
+.chain .step.llm { border-color: var(--accent); background: var(--accent-soft); }
+.chain .arrow { color: var(--muted); }
+
+.table-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+table { width: 100%; border-collapse: collapse; font-size: 14px; }
+th, td { text-align: left; padding: 10px 14px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-size: 12px; font-weight: 600; color: var(--muted); letter-spacing: 0.04em; text-transform: uppercase; background: var(--panel); }
+tr:last-child td { border-bottom: 0; }
+td:first-child { white-space: nowrap; font-weight: 600; }
+td .mono { color: var(--muted); }
+
+footer { font-size: 13px; color: var(--muted); border-top: 1px solid var(--line); padding-top: 18px; }
+@media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto !important; } }
+html { scroll-behavior: smooth; }
+</style>
+<style>body { margin: 0; }</style>
+</head>
+<body>
+
+<div class="wrap">
+  <header>
+    <span class="eyebrow">research_app · research_web</span>
+    <h1>How Tracer turns a topic into checked answers</h1>
+    <p class="lede">From the moment you type a topic to an answer whose every sentence points at a passage in a paper: the system, the research run, preparing for questions, asking, your own PDFs, and the jobs that carry the slow work.</p>
+    <nav aria-label="Sections">
+      <ul>
+        <li><a href="#system">System</a></li>
+        <li><a href="#research">Research run</a></li>
+        <li><a href="#prepare">Prepare</a></li>
+        <li><a href="#ask">Ask</a></li>
+        <li><a href="#uploads">Your PDFs</a></li>
+        <li><a href="#jobs">Jobs</a></li>
+        <li><a href="#around">Around every step</a></li>
+        <li><a href="#code">Code map</a></li>
+      </ul>
+    </nav>
+  </header>
+
+  <!-- ===================== SYSTEM ===================== -->
+  <section id="system">
+    <div class="sec-head">
+      <span class="kicker">The system</span>
+      <h2>Who talks to whom</h2>
+      <p>The API server answers at once. Anything slow goes to the worker as a job, through Redis. Postgres holds every result, and the browser follows a job live.</p>
+    </div>
+    <figure>
+      <div class="scroll">
+        <svg viewBox="0 0 900 400" role="img" aria-label="Browser talks to the API server over REST and SSE. The API reads and writes Postgres and enqueues job ids in Redis. The worker takes job ids from Redis, writes results and progress to Postgres, publishes change signals back through Redis, and calls the LLM gateway, Gemini embeddings, academic sources and file storage. Ask runs inside the API server.">
+          <defs>
+            <marker id="a1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="currentColor"/></marker>
+          </defs>
+          <!-- top row -->
+          <rect class="box" x="20" y="40" width="150" height="56" rx="9"/>
+          <text class="tt" x="95" y="64" text-anchor="middle">Browser</text>
+          <text class="ts" x="95" y="82" text-anchor="middle">React · research_web</text>
+
+          <rect class="box" x="260" y="40" width="170" height="56" rx="9"/>
+          <text class="tt" x="345" y="64" text-anchor="middle">API server</text>
+          <text class="ts" x="345" y="82" text-anchor="middle">FastAPI :8010 · Ask runs here</text>
+
+          <rect class="box" x="560" y="40" width="170" height="56" rx="9"/>
+          <text class="tt" x="645" y="64" text-anchor="middle">Postgres</text>
+          <text class="ts" x="645" y="82" text-anchor="middle">pgvector · full text :5433</text>
+
+          <!-- middle row -->
+          <rect class="box" x="260" y="190" width="170" height="56" rx="9"/>
+          <text class="tt" x="345" y="214" text-anchor="middle">Redis</text>
+          <text class="ts" x="345" y="232" text-anchor="middle">job queue · change signals</text>
+
+          <rect class="box box-llm" x="560" y="190" width="170" height="56" rx="9"/>
+          <text class="tt" x="645" y="214" text-anchor="middle">Worker (arq)</text>
+          <text class="ts" x="645" y="232" text-anchor="middle">research · upload · index</text>
+
+          <!-- outside services -->
+          <rect class="box" x="20" y="320" width="180" height="56" rx="9"/>
+          <text class="tt" x="110" y="344" text-anchor="middle">LLM gateway</text>
+          <text class="ts" x="110" y="362" text-anchor="middle">Groq · Gemini · fallback</text>
+
+          <rect class="box" x="245" y="320" width="180" height="56" rx="9"/>
+          <text class="tt" x="335" y="344" text-anchor="middle">Embeddings</text>
+          <text class="ts" x="335" y="362" text-anchor="middle">Gemini</text>
+
+          <rect class="box" x="470" y="320" width="180" height="56" rx="9"/>
+          <text class="tt" x="560" y="344" text-anchor="middle">Academic sources</text>
+          <text class="ts" x="560" y="362" text-anchor="middle">OpenAlex · Europe PMC · arXiv</text>
+
+          <rect class="box" x="695" y="320" width="180" height="56" rx="9"/>
+          <text class="tt" x="785" y="344" text-anchor="middle">File storage</text>
+          <text class="ts" x="785" y="362" text-anchor="middle">PyMuPDF · OCRmyPDF</text>
+
+          <!-- arrows -->
+          <line class="ln" x1="170" y1="60" x2="257" y2="60" marker-end="url(#a1)"/>
+          <text class="lab" x="214" y="53" text-anchor="middle">REST</text>
+          <line class="ln dash" x1="258" y1="80" x2="173" y2="80" marker-end="url(#a1)"/>
+          <text class="lab" x="214" y="97" text-anchor="middle">live (SSE)</text>
+
+          <line class="ln" x1="430" y1="68" x2="557" y2="68" marker-end="url(#a1)"/>
+          <text class="lab" x="494" y="61" text-anchor="middle">read · write</text>
+
+          <line class="ln" x1="320" y1="96" x2="320" y2="187" marker-end="url(#a1)"/>
+          <text class="lab" x="313" y="146" text-anchor="end">enqueue job id</text>
+          <line class="ln dash" x1="372" y1="190" x2="372" y2="99" marker-end="url(#a1)"/>
+          <text class="lab" x="379" y="146">job changed</text>
+
+          <line class="ln" x1="430" y1="208" x2="557" y2="208" marker-end="url(#a1)"/>
+          <text class="lab" x="494" y="201" text-anchor="middle">job id</text>
+          <line class="ln dash" x1="560" y1="230" x2="433" y2="230" marker-end="url(#a1)"/>
+          <text class="lab" x="494" y="245" text-anchor="middle">publish change</text>
+
+          <line class="ln" x1="645" y1="190" x2="645" y2="99" marker-end="url(#a1)"/>
+          <text class="lab" x="652" y="146">results · progress</text>
+
+          <line class="ln" x1="590" y1="246" x2="135" y2="317" marker-end="url(#a1)"/>
+          <line class="ln" x1="620" y1="246" x2="350" y2="317" marker-end="url(#a1)"/>
+          <line class="ln" x1="650" y1="246" x2="565" y2="317" marker-end="url(#a1)"/>
+          <line class="ln" x1="690" y1="246" x2="770" y2="317" marker-end="url(#a1)"/>
+          <text class="lab" x="400" y="283" text-anchor="middle">prompts</text>
+          <text class="lab" x="500" y="296" text-anchor="middle">embed</text>
+          <text class="lab" x="608" y="286" text-anchor="middle">search · download</text>
+          <text class="lab" x="735" y="276" text-anchor="middle">store · extract</text>
+
+          <line class="ln ln-accent dash" x1="262" y1="96" x2="112" y2="317" marker-end="url(#a1)"/>
+          <text class="lab" x="176" y="212" text-anchor="end">Ask</text>
+        </svg>
+      </div>
+      <figcaption>Solid arrows carry work and data; dashed arrows carry live updates. The blue dashed arrow is the one place the API server calls a model itself: Ask, which embeds the question and streams the answer without going through a job.</figcaption>
+    </figure>
+  </section>
+
+  <!-- ===================== RESEARCH RUN ===================== -->
+  <section id="research">
+    <div class="sec-head">
+      <span class="kicker">The <code>research</code> job · research_service.research()</span>
+      <h2>A research run, stage by stage</h2>
+      <p>Twelve stages. The LLM does the judging and writing; code does the counting, ranking and checking, and every quote the LLM gives is checked against the paper's own text.</p>
+    </div>
+    <figure>
+      <div class="scroll">
+        <svg viewBox="0 0 930 250" role="img" aria-label="Research run stages: plan, discover, prefilter, screen, select, full text, then summarise, analyse, connect, gaps, save, prepare. LLM steps are blue; summarise, analyse, connect and gaps have their output checked by code.">
+          <defs>
+            <marker id="a2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="currentColor"/></marker>
+          </defs>
+          <!-- row 1 -->
+          <rect class="box box-llm" x="20" y="20" width="130" height="66" rx="9"/>
+          <text class="tt" x="85" y="47" text-anchor="middle">Plan</text>
+          <text class="ts" x="85" y="65" text-anchor="middle">brief + 4–5 queries</text>
+
+          <rect class="box box-llm" x="172" y="20" width="130" height="66" rx="9"/>
+          <text class="tt" x="237" y="47" text-anchor="middle">Discover</text>
+          <text class="ts" x="237" y="65" text-anchor="middle">4 sources + agent</text>
+
+          <rect class="box" x="324" y="20" width="130" height="66" rx="9"/>
+          <text class="tt" x="389" y="47" text-anchor="middle">Prefilter</text>
+          <text class="ts" x="389" y="65" text-anchor="middle">keyword rank, keep ~40</text>
+
+          <rect class="box box-llm" x="476" y="20" width="130" height="66" rx="9"/>
+          <text class="tt" x="541" y="47" text-anchor="middle">Screen</text>
+          <text class="ts" x="541" y="65" text-anchor="middle">relevance 0–10 · type</text>
+
+          <rect class="box" x="628" y="20" width="130" height="66" rx="9"/>
+          <text class="tt" x="693" y="47" text-anchor="middle">Select</text>
+          <text class="ts" x="693" y="65" text-anchor="middle">trust · score · diversity</text>
+
+          <rect class="box" x="780" y="20" width="130" height="66" rx="9"/>
+          <text class="tt" x="845" y="47" text-anchor="middle">Full text</text>
+          <text class="ts" x="845" y="65" text-anchor="middle">find · fetch · extract</text>
+
+          <line class="ln" x1="150" y1="53" x2="169" y2="53" marker-end="url(#a2)"/>
+          <line class="ln" x1="302" y1="53" x2="321" y2="53" marker-end="url(#a2)"/>
+          <line class="ln" x1="454" y1="53" x2="473" y2="53" marker-end="url(#a2)"/>
+          <line class="ln" x1="606" y1="53" x2="625" y2="53" marker-end="url(#a2)"/>
+          <line class="ln" x1="758" y1="53" x2="777" y2="53" marker-end="url(#a2)"/>
+
+          <!-- wrap -->
+          <path class="ln" d="M845 86 V122 H85 V161" marker-end="url(#a2)"/>
+          <text class="lab" x="465" y="126" text-anchor="middle">the picked papers (5 / 10 / 15 / 20, your choice)</text>
+
+          <!-- row 2 -->
+          <rect class="box box-llm" x="20" y="164" width="130" height="66" rx="9"/>
+          <text class="tt" x="85" y="190" text-anchor="middle">Summarise</text>
+          <text class="ts" x="85" y="206" text-anchor="middle">findings + quotes</text>
+          <text class="tk" x="85" y="221" text-anchor="middle">✓ checked by code</text>
+
+          <rect class="box box-llm" x="172" y="164" width="130" height="66" rx="9"/>
+          <text class="tt" x="237" y="190" text-anchor="middle">Analyse</text>
+          <text class="ts" x="237" y="206" text-anchor="middle">claims · study quality</text>
+          <text class="tk" x="237" y="221" text-anchor="middle">✓ checked by code</text>
+
+          <rect class="box box-llm" x="324" y="164" width="130" height="66" rx="9"/>
+          <text class="tt" x="389" y="190" text-anchor="middle">Connect</text>
+          <text class="ts" x="389" y="206" text-anchor="middle">agree / contradict</text>
+          <text class="tk" x="389" y="221" text-anchor="middle">✓ checked by code</text>
+
+          <rect class="box box-llm" x="476" y="164" width="130" height="66" rx="9"/>
+          <text class="tt" x="541" y="190" text-anchor="middle">Gaps</text>
+          <text class="ts" x="541" y="206" text-anchor="middle">what isn't covered</text>
+          <text class="tk" x="541" y="221" text-anchor="middle">✓ counted by code</text>
+
+          <rect class="box" x="628" y="164" width="130" height="66" rx="9"/>
+          <text class="tt" x="693" y="190" text-anchor="middle">Save</text>
+          <text class="ts" x="693" y="206" text-anchor="middle">all at once, or nothing</text>
+
+          <rect class="box" x="780" y="164" width="130" height="66" rx="9"/>
+          <text class="tt" x="845" y="190" text-anchor="middle">Prepare</text>
+          <text class="ts" x="845" y="206" text-anchor="middle">passages + vectors</text>
+
+          <line class="ln" x1="150" y1="197" x2="169" y2="197" marker-end="url(#a2)"/>
+          <line class="ln" x1="302" y1="197" x2="321" y2="197" marker-end="url(#a2)"/>
+          <line class="ln" x1="454" y1="197" x2="473" y2="197" marker-end="url(#a2)"/>
+          <line class="ln" x1="606" y1="197" x2="625" y2="197" marker-end="url(#a2)"/>
+          <line class="ln" x1="758" y1="197" x2="777" y2="197" marker-end="url(#a2)"/>
+        </svg>
+      </div>
+      <div class="legend">
+        <span><i class="sw sw-llm"></i>LLM step</span>
+        <span><i class="sw"></i>Code only (no LLM)</span>
+        <span><b class="tick">✓</b> LLM output checked by code: quotes must be in the paper, numbers must match</span>
+      </div>
+    </figure>
+
+    <div class="two">
+      <figure>
+        <svg class="narrow" viewBox="0 0 640 232" role="img" aria-label="Real counts from the Vitamin D3 run: 172 found, 40 prefiltered, 20 screened by the LLM, 7 shortlisted, 5 selected, 0 with full text.">
+          <line class="axis" x1="150" y1="6" x2="150" y2="226"/>
+          <text class="bar-label" x="140" y="29" text-anchor="end">Found</text>
+          <rect class="bar" x="151" y="14" width="420" height="22" rx="3"/>
+          <text class="bar-n" x="579" y="30">172</text>
+
+          <text class="bar-label" x="140" y="65" text-anchor="end">Prefiltered</text>
+          <rect class="bar" x="151" y="50" width="97.7" height="22" rx="3"/>
+          <text class="bar-n" x="256" y="66">40</text>
+
+          <text class="bar-label" x="140" y="101" text-anchor="end">Screened (LLM)</text>
+          <rect class="bar" x="151" y="86" width="48.8" height="22" rx="3"/>
+          <text class="bar-n" x="208" y="102">20</text>
+
+          <text class="bar-label" x="140" y="137" text-anchor="end">Shortlisted</text>
+          <rect class="bar" x="151" y="122" width="17.1" height="22" rx="3"/>
+          <text class="bar-n" x="176" y="138">7</text>
+
+          <text class="bar-label" x="140" y="173" text-anchor="end">Selected</text>
+          <rect class="bar" x="151" y="158" width="12.2" height="22" rx="3"/>
+          <text class="bar-n" x="171" y="174">5</text>
+
+          <text class="bar-label" x="140" y="209" text-anchor="end">With full text</text>
+          <text class="bar-n" x="158" y="210">0</text>
+        </svg>
+        <figcaption>Your "Vitamin d3" run, to scale. Most papers are dropped by code before the LLM sees them, which keeps a run inside the free tier. None of the 5 got full text: NEJM refused the download (HTTP 403) and the other three have no free copy.</figcaption>
+      </figure>
+
+      <div class="note">
+        <h3>What decides which papers you get</h3>
+        <ul>
+          <li><b>Screen</b>: the LLM reads each abstract and scores relevance 0–10 against the research brief. It stops early once enough papers are relevant.</li>
+          <li><b>Trust</b>: code, from the study design (a trial beats a review), retractions and citations.</li>
+          <li><b>Score</b>: relevance, trust, citations per year, recency and whether a free PDF exists, weighted and summed.</li>
+          <li><b>Diversity</b>: near-duplicate papers push each other down, so the picks cover different angles.</li>
+          <li><b>Full text first</b>: among close scores, a paper whose full text could be read wins over abstract-only.</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===================== PREPARE ===================== -->
+  <section id="prepare">
+    <div class="sec-head">
+      <span class="kicker">The <code>index</code> job · index_service.py</span>
+      <h2>Preparing papers for questions</h2>
+      <p>Each paper's best text is cut into passages and stored twice over: as a vector for meaning search, and as a full-text index for exact words like "HMB" or "0.3 g".</p>
+    </div>
+    <div class="chain" aria-label="Best text, then passages, then embeddings, then stored in paper_chunks">
+      <span class="step">Best text<br><span class="mono">XML › PDF sections + abstract</span></span>
+      <span class="arrow">→</span>
+      <span class="step">Passages<br><span class="mono">sentence-aware, small overlap</span></span>
+      <span class="arrow">→</span>
+      <span class="step llm">Gemini embeddings<br><span class="mono">batched, resumable</span></span>
+      <span class="arrow">→</span>
+      <span class="step"><span class="mono">paper_chunks</span><br><span class="mono">text · vector · tsvector</span></span>
+    </div>
+    <p>References, author lists and figure labels are skipped. If Gemini's free-tier limit is hit halfway, what's saved stays saved and a follow-up job continues later by itself.</p>
+  </section>
+
+  <!-- ===================== ASK ===================== -->
+  <section id="ask">
+    <div class="sec-head">
+      <span class="kicker">The Ask tab · ask_service.py · streamed over SSE</span>
+      <h2>Asking: search, write, then check</h2>
+      <p>The LLM only sees eight passages and must tie every sentence to one of them with a copied quote. Code then checks each sentence the moment it's finished.</p>
+    </div>
+    <figure>
+      <div class="scroll">
+        <svg viewBox="0 0 1000 300" role="img" aria-label="The question goes to meaning search and keyword search in parallel. Their results are merged by reciprocal rank fusion with at most three passages per paper; the top eight go to the LLM, which writes sentences each naming an excerpt and a quote. Code checks the excerpt id, the quote and the numbers, and the answer shows citations or warning flags.">
+          <defs>
+            <marker id="a3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="currentColor"/></marker>
+          </defs>
+          <rect class="box" x="20" y="110" width="130" height="60" rx="9"/>
+          <text class="tt" x="85" y="136" text-anchor="middle">Question</text>
+          <text class="ts" x="85" y="154" text-anchor="middle">+ the last question</text>
+
+          <rect class="box" x="200" y="40" width="170" height="60" rx="9"/>
+          <text class="tt" x="285" y="66" text-anchor="middle">Meaning search</text>
+          <text class="ts" x="285" y="84" text-anchor="middle">pgvector · embedded question</text>
+
+          <rect class="box" x="200" y="180" width="170" height="60" rx="9"/>
+          <text class="tt" x="285" y="206" text-anchor="middle">Keyword search</text>
+          <text class="ts" x="285" y="224" text-anchor="middle">Postgres full text</text>
+
+          <rect class="box" x="430" y="110" width="150" height="60" rx="9"/>
+          <text class="tt" x="505" y="136" text-anchor="middle">Merge</text>
+          <text class="ts" x="505" y="154" text-anchor="middle">RRF · ≤ 3 per paper</text>
+
+          <rect class="box box-llm" x="650" y="110" width="150" height="60" rx="9"/>
+          <text class="tt" x="725" y="136" text-anchor="middle">LLM writes</text>
+          <text class="ts" x="725" y="154" text-anchor="middle">sentence · E-id · quote</text>
+
+          <rect class="box" x="850" y="110" width="130" height="60" rx="9"/>
+          <text class="tt" x="915" y="136" text-anchor="middle">Code checks</text>
+          <text class="ts" x="915" y="154" text-anchor="middle">id · quote · numbers</text>
+
+          <rect class="box" x="850" y="220" width="130" height="60" rx="9"/>
+          <text class="tt" x="915" y="246" text-anchor="middle">Answer</text>
+          <text class="ts" x="915" y="264" text-anchor="middle">citations or ⚠</text>
+
+          <line class="ln" x1="150" y1="128" x2="197" y2="86" marker-end="url(#a3)"/>
+          <line class="ln" x1="150" y1="152" x2="197" y2="194" marker-end="url(#a3)"/>
+          <line class="ln" x1="370" y1="74" x2="427" y2="126" marker-end="url(#a3)"/>
+          <text class="lab" x="402" y="88">best by meaning</text>
+          <line class="ln" x1="370" y1="206" x2="427" y2="154" marker-end="url(#a3)"/>
+          <text class="lab" x="402" y="200">best by words</text>
+          <line class="ln" x1="580" y1="140" x2="647" y2="140" marker-end="url(#a3)"/>
+          <text class="lab" x="614" y="132" text-anchor="middle">top 8</text>
+          <line class="ln ln-accent" x1="800" y1="140" x2="847" y2="140" marker-end="url(#a3)"/>
+          <text class="lab" x="824" y="132" text-anchor="middle">each</text>
+          <line class="ln" x1="915" y1="170" x2="915" y2="217" marker-end="url(#a3)"/>
+          <text class="lab" x="908" y="199" text-anchor="end">pass or flag</text>
+        </svg>
+      </div>
+      <figcaption>Sentences stream to the browser as they're written; each one gets its citation as soon as it passes the checks. A failed check is shown as ⚠ next to the sentence, never hidden.</figcaption>
+    </figure>
+    <div class="two">
+      <div class="note">
+        <h3>The three checks on every sentence</h3>
+        <ol>
+          <li>The excerpt it names (<code>E3</code>) was really one of the eight given.</li>
+          <li>Its quote is really in that excerpt (exact, or near-exact for one garbled word).</li>
+          <li>Every number in the sentence appears in that excerpt.</li>
+        </ol>
+      </div>
+      <div class="note">
+        <h3>Why two searches</h3>
+        <p>Meaning search finds "how much creatine per day" in a passage that says "3 g daily". Keyword search finds exact terms the embedding blurs, like a drug name or "0.3 g/kg". Reciprocal rank fusion rewards passages near the top of either list.</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===================== UPLOADS ===================== -->
+  <section id="uploads">
+    <div class="sec-head">
+      <span class="kicker">The <code>upload</code> job · upload_service.py → upload_processor.py</span>
+      <h2>Your own PDFs</h2>
+      <p>An uploaded PDF becomes your private paper in the topic and goes through the same rating steps as a searched paper, so it gets a rank, trust, summary and claims too.</p>
+    </div>
+    <figure>
+      <div class="scroll">
+        <svg viewBox="0 0 940 260" role="img" aria-label="Upload PDF is checked, stored by SHA-256 and queued as a job. The worker extracts its text; a scanned PDF goes through OCRmyPDF and back. Then the LLM reads page one for title, authors and year, the private paper is created, indexed, rated like the others, and becomes the next ranked paper.">
+          <defs>
+            <marker id="a4" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="currentColor"/></marker>
+          </defs>
+          <!-- row 1 -->
+          <rect class="box" x="20" y="24" width="150" height="60" rx="9"/>
+          <text class="tt" x="95" y="50" text-anchor="middle">Upload PDF</text>
+          <text class="ts" x="95" y="68" text-anchor="middle">≤25 MB · %PDF- · quota</text>
+
+          <rect class="box" x="210" y="24" width="150" height="60" rx="9"/>
+          <text class="tt" x="285" y="50" text-anchor="middle">Store file</text>
+          <text class="ts" x="285" y="68" text-anchor="middle">named by SHA-256</text>
+
+          <rect class="box" x="400" y="24" width="150" height="60" rx="9"/>
+          <text class="tt" x="475" y="50" text-anchor="middle">Upload job</text>
+          <text class="ts" x="475" y="68" text-anchor="middle">queued for the worker</text>
+
+          <rect class="box" x="590" y="24" width="150" height="60" rx="9"/>
+          <text class="tt" x="665" y="50" text-anchor="middle">Extract text</text>
+          <text class="ts" x="665" y="68" text-anchor="middle">PyMuPDF</text>
+
+          <rect class="box box-opt" x="780" y="24" width="150" height="60" rx="9"/>
+          <text class="tt" x="855" y="50" text-anchor="middle">OCRmyPDF</text>
+          <text class="ts" x="855" y="68" text-anchor="middle">scanned PDFs only</text>
+
+          <line class="ln" x1="170" y1="54" x2="207" y2="54" marker-end="url(#a4)"/>
+          <line class="ln" x1="360" y1="54" x2="397" y2="54" marker-end="url(#a4)"/>
+          <line class="ln" x1="550" y1="54" x2="587" y2="54" marker-end="url(#a4)"/>
+          <line class="ln dash" x1="740" y1="42" x2="777" y2="42" marker-end="url(#a4)"/>
+          <text class="lab" x="760" y="17" text-anchor="middle">no text</text>
+          <line class="ln dash" x1="780" y1="68" x2="743" y2="68" marker-end="url(#a4)"/>
+          <text class="lab" x="760" y="100" text-anchor="middle">text layer added</text>
+
+          <!-- wrap -->
+          <path class="ln" d="M665 84 V128 H95 V171" marker-end="url(#a4)"/>
+          <text class="lab" x="380" y="132" text-anchor="middle">readable text</text>
+
+          <!-- row 2 -->
+          <rect class="box box-llm" x="20" y="174" width="150" height="60" rx="9"/>
+          <text class="tt" x="95" y="200" text-anchor="middle">Read page 1</text>
+          <text class="ts" x="95" y="218" text-anchor="middle">title · authors · year</text>
+
+          <rect class="box" x="210" y="174" width="150" height="60" rx="9"/>
+          <text class="tt" x="285" y="200" text-anchor="middle">Your paper</text>
+          <text class="ts" x="285" y="218" text-anchor="middle">private: owner = you</text>
+
+          <rect class="box" x="400" y="174" width="150" height="60" rx="9"/>
+          <text class="tt" x="475" y="200" text-anchor="middle">Index</text>
+          <text class="ts" x="475" y="218" text-anchor="middle">passages + vectors</text>
+
+          <rect class="box box-llm" x="590" y="174" width="150" height="60" rx="9"/>
+          <text class="tt" x="665" y="200" text-anchor="middle">Rate it</text>
+          <text class="ts" x="665" y="218" text-anchor="middle">screen · summary · claims</text>
+
+          <rect class="box" x="780" y="174" width="150" height="60" rx="9"/>
+          <text class="tt" x="855" y="200" text-anchor="middle">Paper #6</text>
+          <text class="ts" x="855" y="218" text-anchor="middle">Papers tab · Ask</text>
+
+          <line class="ln" x1="170" y1="204" x2="207" y2="204" marker-end="url(#a4)"/>
+          <line class="ln" x1="360" y1="204" x2="397" y2="204" marker-end="url(#a4)"/>
+          <line class="ln" x1="550" y1="204" x2="587" y2="204" marker-end="url(#a4)"/>
+          <line class="ln" x1="740" y1="204" x2="777" y2="204" marker-end="url(#a4)"/>
+        </svg>
+      </div>
+      <figcaption>"Rate it" runs the research stages Screen, Select (trust and score), Summarise and Analyse on this one paper, then ranks it after the topic's papers. If the topic was already analysed, connections and gaps are redone with it included.</figcaption>
+    </figure>
+    <div class="two">
+      <div class="note">
+        <h3>Shared file, private paper</h3>
+        <p>The same PDF uploaded by two people is stored once on disk, but each gets their own paper, so one person's edits or removal never touch the other's. Another user can't see, search, cite or remove yours.</p>
+      </div>
+      <div class="note">
+        <h3>When something fails</h3>
+        <p>A scanned PDF without OCRmyPDF installed fails with a clear reason and a Retry button. If rating fails (an LLM limit), the PDF still works in Ask as an unranked "Your PDF" and can be rated later.</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===================== JOBS ===================== -->
+  <section id="jobs">
+    <div class="sec-head">
+      <span class="kicker">job_service.py · worker.py</span>
+      <h2>The life of a job</h2>
+      <p>Every slow task is a row in the <code>jobs</code> table before it is ever queued, so a queued job always exists, and its progress is saved step by step.</p>
+    </div>
+    <figure>
+      <div class="scroll">
+        <svg class="narrow" viewBox="0 0 760 220" role="img" aria-label="A job goes from queued to running, then to done or failed. A failed job is never retried automatically; Retry creates a new queued job that points at the old one. A research run whose embeddings hit the free-tier limit queues a follow-up index job that continues later.">
+          <defs>
+            <marker id="a5" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="currentColor"/></marker>
+          </defs>
+          <rect class="box" x="20" y="72" width="120" height="50" rx="25"/>
+          <text class="tt" x="80" y="101" text-anchor="middle">queued</text>
+
+          <rect class="box box-llm" x="220" y="72" width="120" height="50" rx="25"/>
+          <text class="tt" x="280" y="101" text-anchor="middle">running</text>
+
+          <rect class="box" x="440" y="20" width="120" height="50" rx="25"/>
+          <text class="tt" x="500" y="49" text-anchor="middle">done</text>
+
+          <rect class="box" x="440" y="128" width="120" height="50" rx="25"/>
+          <text class="tt" x="500" y="157" text-anchor="middle">failed</text>
+
+          <rect class="box box-opt" x="620" y="20" width="125" height="50" rx="9"/>
+          <text class="tt" x="682" y="41" text-anchor="middle">index job</text>
+          <text class="ts" x="682" y="58" text-anchor="middle">continues later</text>
+
+          <line class="ln" x1="140" y1="97" x2="217" y2="97" marker-end="url(#a5)"/>
+          <text class="lab" x="179" y="89" text-anchor="middle">picked up</text>
+          <line class="ln" x1="340" y1="88" x2="437" y2="50" marker-end="url(#a5)"/>
+          <text class="lab" x="384" y="60" text-anchor="middle">all saved</text>
+          <line class="ln" x1="340" y1="106" x2="437" y2="148" marker-end="url(#a5)"/>
+          <text class="lab" x="384" y="146" text-anchor="middle">error · timeout</text>
+          <line class="ln dash" x1="560" y1="45" x2="617" y2="45" marker-end="url(#a5)"/>
+          <path class="ln dash" d="M500 178 V204 H80 V125" marker-end="url(#a5)"/>
+          <text class="lab" x="290" y="208" text-anchor="middle">Retry: a NEW job (retry_of = old id)</text>
+        </svg>
+      </div>
+      <figcaption>Nothing is retried behind your back: a blind retry of a research run would create a duplicate topic and spend tokens unseen. The dashed box is the one exception that continues by itself: preparing for questions, after the wait Gemini asked for.</figcaption>
+    </figure>
+  </section>
+
+  <!-- ===================== AROUND ===================== -->
+  <section id="around">
+    <div class="sec-head">
+      <span class="kicker">Cross-cutting</span>
+      <h2>What runs around every step</h2>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Piece</th><th>What it does</th></tr></thead>
+        <tbody>
+          <tr><td>LLM gateway</td><td>The one way into every model: per-task routing, retries with backoff, fallback to the next provider, JSON-schema validation, and every call logged with tokens and cost.</td></tr>
+          <tr><td>Daily budget</td><td>Tokens per user per day (default 250,000), checked before each job and question. Used up means a 429 with the time it resets.</td></tr>
+          <tr><td>Live updates</td><td>Server-Sent Events: answers stream as they're written; job progress is pushed through Redis signals, with polling as the fallback.</td></tr>
+          <tr><td>Privacy</td><td>Topics, chats, jobs and uploads belong to a user. Another user's topic or job answers "not found", so nothing reveals it exists.</td></tr>
+          <tr><td>File safety</td><td>Files are named by their SHA-256, never by a user's filename; downloads and uploads are size-capped and checked to really be PDFs.</td></tr>
+          <tr><td>Evals</td><td>Gold sets that measure search recall, screening, grounding, connections and stability, judged by a separate model that never judges its own work.</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- ===================== CODE ===================== -->
+  <section id="code">
+    <div class="sec-head">
+      <span class="kicker">Where to read</span>
+      <h2>Code map</h2>
+      <p>Read in this order to follow a run from top to bottom.</p>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>File</th><th>What's in it</th></tr></thead>
+        <tbody>
+          <tr><td><span class="mono">services/research_service.py</span></td><td><code>research()</code>: the whole run in one function; <code>add_paper()</code>: rating one uploaded PDF.</td></tr>
+          <tr><td><span class="mono">services/ask_service.py</span></td><td>Asking, streaming and the sentence checks.</td></tr>
+          <tr><td><span class="mono">services/retrieval_service.py</span></td><td>Meaning + keyword search and the rank fusion.</td></tr>
+          <tr><td><span class="mono">services/job_service.py</span></td><td>Submitting, running, failing and retrying jobs; the daily budget.</td></tr>
+          <tr><td><span class="mono">services/upload_processor.py</span></td><td>What the worker does with an uploaded PDF.</td></tr>
+          <tr><td><span class="mono">integrations/llm/gateway.py</span></td><td>Retries, fallback and cost logging for every model call.</td></tr>
+          <tr><td><span class="mono">dependencies.py</span></td><td>Where every service is built and wired together.</td></tr>
+          <tr><td><span class="mono">research_web/src/pages/TopicPage.tsx</span></td><td>The topic screen: Papers, Connections, Gaps, Overview, Ask, Uploads.</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <footer>Paths under <span class="mono">research_app/app/</span> unless shown otherwise. Numbers in the funnel come from your own "Vitamin d3" run.</footer>
+</div>
+
+</body>
+</html>
