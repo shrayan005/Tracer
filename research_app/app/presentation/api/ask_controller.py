@@ -2,9 +2,11 @@
 
 import logging
 from collections.abc import AsyncIterator
+from typing import Literal
 
 from fastapi import APIRouter, Depends, Query, status
 from fastapi.responses import StreamingResponse
+
 from pydantic import BaseModel, Field
 
 from app.dependencies import get_ask_service, get_job_service, require_user_id
@@ -22,6 +24,8 @@ log = logging.getLogger(__name__)
 class AskRequest(BaseModel):
     question: str = Field(min_length=3, max_length=500, examples=["What daily dose of creatine did the trials use?"])
     chat_id: int | None = None       # continue this chat (follow-up questions); None = a new chat
+    detail: Literal["short", "detailed", "agent"] = "short"   # Detailed: more passages, 4-10 sentences (~2x the
+    #   tokens); Agent: decides its own searches and section reads until code's checks pass (~3-6x the tokens)
 
 
 @router.post("/topics/{topic_id}/ask", response_model=AskResult)
@@ -31,7 +35,7 @@ async def ask(topic_id: int, body: AskRequest, asking: AskService = Depends(get_
     409 if the topic isn't prepared for questions yet; 429 if the daily budget is used up."""
     await jobs.check_budget(user_id)
     with user_scope(user_id):                                   # the LLM call counts toward this user's budget
-        return await asking.ask(topic_id, user_id, body.question.strip(), body.chat_id)
+        return await asking.ask(topic_id, user_id, body.question.strip(), body.chat_id, body.detail)
 
 
 @router.post("/topics/{topic_id}/ask/stream", response_class=StreamingResponse,
@@ -48,7 +52,7 @@ async def ask_stream(topic_id: int, body: AskRequest, asking: AskService = Depen
     Budget (429), ownership (404) and readiness (409) are checked BEFORE the stream starts, so they still
     come back as normal JSON errors. Once streaming, the status is already 200: a failure is an `error` event."""
     await jobs.check_budget(user_id)
-    steps = await asking.start_ask(topic_id, user_id, body.question.strip(), body.chat_id)
+    steps = await asking.start_ask(topic_id, user_id, body.question.strip(), body.chat_id, body.detail)
 
     async def events() -> AsyncIterator[str]:
         # user_scope INSIDE the generator: FastAPI runs it after this function has returned,

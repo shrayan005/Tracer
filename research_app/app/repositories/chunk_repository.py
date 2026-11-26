@@ -30,3 +30,22 @@ class ChunkRepository:
 
     async def count(self, paper_ids: list[int]) -> int:
         return await self.session.scalar(select(func.count()).where(PaperChunk.paper_id.in_(paper_ids))) or 0
+
+    async def kinds(self, paper_ids: list[int]) -> dict[int, list[str]]:
+        """{paper id: its section kinds in reading order} (the research agent's read_section tool)."""
+        if not paper_ids:
+            return {}
+        rows = await self.session.execute(
+            select(PaperChunk.paper_id, PaperChunk.kind, func.min(PaperChunk.position))
+            .where(PaperChunk.paper_id.in_(paper_ids)).group_by(PaperChunk.paper_id, PaperChunk.kind)
+            .order_by(PaperChunk.paper_id, func.min(PaperChunk.position)))
+        kinds: dict[int, list[str]] = {}
+        for paper_id, kind, _ in rows:
+            kinds.setdefault(paper_id, []).append(kind)
+        return kinds
+
+    async def section(self, paper_id: int, kind: str, limit: int = 4) -> list[PaperChunk]:
+        """The first `limit` passages of one section of one paper, in reading order."""
+        query = (select(PaperChunk).where(PaperChunk.paper_id == paper_id, PaperChunk.kind == kind)
+                 .order_by(PaperChunk.position).limit(limit))
+        return list(await self.session.scalars(query))

@@ -39,6 +39,14 @@ class ChatRepository:
     async def delete(self, chat: Chat) -> None:
         await self.session.delete(chat)
 
+    async def paper_cards(self, topic_id: int, paper_ids: list[int]) -> list[tuple[int, Paper, str | None]]:
+        """(paper id, paper, study type) of these papers in this topic (the research agent's paper list)."""
+        if not paper_ids:
+            return []
+        query = (select(Paper.id, Paper, TopicPaper.study_type).join(TopicPaper, TopicPaper.paper_id == Paper.id)
+                 .where(TopicPaper.topic_id == topic_id, Paper.id.in_(paper_ids)))
+        return [tuple(row) for row in await self.session.execute(query)]
+
     async def user_papers(self, user_id: int, topic_id: int | None = None) -> list[tuple[int, int, int, Paper]]:
         """(paper id, topic id, rank, paper) of every paper the user can ask about, newest topic first: the
         selected papers of their topics (rank set) and their OWN uploads in them (rank None, listed last).

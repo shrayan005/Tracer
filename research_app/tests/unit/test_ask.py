@@ -84,7 +84,10 @@ def message(mid, role, content, answer=None) -> ChatMessageInfo:
 
 
 class FakeAsk:
-    async def ask(self, topic_id, user_id, question, chat_id=None):
+    details: list = []
+
+    async def ask(self, topic_id, user_id, question, chat_id=None, detail="short"):
+        FakeAsk.details.append(detail)
         if topic_id == 5:
             raise NotReadyError("this topic is not prepared for questions yet")
         part = AnswerPart(text="Yes.", citation=Citation(paper_id=10, rank=4, label="(Brose et al., 2003)",
@@ -92,8 +95,8 @@ class FakeAsk:
         return AskResult(chat_id=chat_id or 1, question=message(1, "user", question),
                          answer=message(2, "assistant", "Yes.", Answer(parts=[part], answered=True)))
 
-    async def start_ask(self, topic_id, user_id, question, chat_id=None):
-        result = await self.ask(topic_id, user_id, question, chat_id)       # 409 for topic 5, before any event
+    async def start_ask(self, topic_id, user_id, question, chat_id=None, detail="short"):
+        result = await self.ask(topic_id, user_id, question, chat_id, detail)       # 409 for topic 5, before any event
 
         async def steps():
             yield "stage", {"step": "searching", "papers": 10}
@@ -172,6 +175,27 @@ async def test_the_answer_streams_its_real_steps_then_the_result(client):
     assert got[-1][1]["answer"]["answer"]["parts"][0]["citation"]["rank"] == 4
 
 
+async def test_short_or_detailed_answers(client):
+    FakeAsk.details.clear()
+    await client.post("/api/topics/119/ask/stream", json={"question": "Did creatine help?"})
+    await client.post("/api/topics/119/ask/stream", json={"question": "Did creatine help?", "detail": "detailed"})
+    await client.post("/api/topics/119/ask/stream", json={"question": "Did creatine help?", "detail": "agent"})
+    assert FakeAsk.details == ["short", "detailed", "agent"]           # Short unless asked otherwise
+    bad = await client.post("/api/topics/119/ask", json={"question": "Did creatine help?", "detail": "essay"})
+    assert bad.status_code == 422
+
+
+def test_each_answer_length_gets_its_own_rule_and_passages():
+    from app.services.ask_service import DETAILED, LENGTHS, SHORT, AskService
+    asking = AskService(None, None, None)
+    short = asking._messages("q?", [], {}, [], SHORT)[0]["content"]
+    detailed = asking._messages("q?", [], {}, [], DETAILED)[0]["content"]
+    assert "1-6 short sentences" in short and "4-10 sentences" not in short
+    assert "4-10 sentences" in detailed and "disagree" in detailed
+    assert "ONE excerpt" in short and "ONE excerpt" in detailed          # the same checkable rules either way
+    assert (SHORT.passages, DETAILED.passages) == (8, 15) and set(LENGTHS) == {"short", "detailed"}
+
+
 async def test_stream_errors_before_and_during_the_stream(client):
     r = await client.post("/api/topics/5/ask/stream", json={"question": "Did creatine help?"})
     assert r.status_code == 409 and "not prepared" in r.json()["detail"]      # before: a normal JSON error
@@ -246,3 +270,64 @@ def test_a_named_author_focuses_the_search_on_that_paper():
     assert focus("What dose did Brose et al. give?", papers) == [1]
     assert focus("what did stares find?", papers) == [2]
     assert focus("What doses were used?", papers) == [1, 2, 3]            # no author named: all papers
+
+
+def test_two_part_questions_are_split_only_at_a_clear_joint():
+    from app.services.ask_service import split_question
+    assert split_question("What daily creatine dose did Brose et al. give, and what doses were used in the "
+                          "creatine + HMB trial?") == ["What daily creatine dose did Brose et al. give",
+                                                       "what doses were used in the creatine + HMB trial"]
+    for single in ("Did creatine combined with HMB improve strength in older adults?",   # a plain "and"/"with"
+                   "Where do these papers disagree, and why?",                           # "why" alone: too short
+                   "What are the main findings across these papers?"):
+        assert split_question(single) == [single]
+
+
+def test_interleave_gives_each_part_a_say_without_duplicates():
+    from app.services.ask_service import interleave
+    from app.services.retrieval_service import Hit
+    h = lambda cid: Hit(chunk_id=cid, paper_id=cid, kind="results", title=None, text="t", score=1.0)   # noqa: E731
+    part1, part2 = [h(1), h(2), h(3)], [h(9), h(8)]
+    assert [x.chunk_id for x in interleave([part1, part2], 4)] == [1, 9, 2, 8]
+    assert [x.chunk_id for x in interleave([part1, part2], 4, skip={1})] == [9, 2, 8, 3]   # already in the answer
+
+
+def test_the_answer_prompt_asks_to_report_results_as_the_paper_concludes():
+    from app.services.ask_service import ANSWER_PROMPT
+    assert "never \"changed\"" in ANSWER_PROMPT and "did not change" in ANSWER_PROMPT
+    assert "answer EACH part" in ANSWER_PROMPT and "Never skip a part silently" in ANSWER_PROMPT
+
+
+def test_a_quote_copied_right_but_numbered_wrong_is_repointed_once_found_in_one_other_passage():
+    from app.domain.schemas import AnswerSentence
+    from app.services.ask_service import Checker
+    from app.services.retrieval_service import Hit
+    brose = Hit(chunk_id=1, paper_id=10, kind="abstract", title=None, score=1.0,
+                text="Participants received either CrM (5 g/d + 2 g of dextrose) or placebo for 14 weeks.")
+    yao = Hit(chunk_id=2, paper_id=20, kind="results", title=None, score=1.0,
+              text="Creatine improved muscle strength (g = 0.31) in older adults.")
+    checker = Checker({"E1": brose, "E2": yao}, {10: (4, "(Brose et al., 2003)"), 20: (2, "(Yao et al., 2026)")})
+    part = checker.check(AnswerSentence(text="Brose et al. gave 5 g/d.", excerpt="E2", quote="CrM (5 g/d + 2 g of dextrose)"))
+    assert part.citation.paper_id == 10 and not part.flags            # numbered as Yao, the quote is Brose's
+    made_up = checker.check(AnswerSentence(text="Brose gave 9 g/d.", excerpt="E2", quote="9 g per day of CrM"))
+    assert made_up.citation.paper_id == 20 and "quote not found in the passage" in made_up.flags   # still flagged
+
+
+async def test_each_part_is_focused_by_the_authors_it_names_and_adds_to_the_whole():
+    from app.services.ask_service import AskService
+    from app.services.retrieval_service import Hit
+    calls = []
+
+    class Retrieval:
+        async def search(self, text, ids, k=8, notes=None, timings=None, snippets=False):
+            calls.append((text, sorted(ids), k))
+            base = 100 if "HMB" in text and "Brose" not in text else 0
+            return [Hit(chunk_id=base + i, paper_id=ids[0], kind="results", title=None, text="t", score=1.0)
+                    for i in range(min(k, 3))]
+    asking = AskService(None, Retrieval(), None)
+    papers = {10: (4, "(Brose et al., 2003)"), 20: (8, "(Ramos-Hernández et al., 2025)")}
+    hits = await asking._search("q", "What daily dose did Brose et al. give, and what doses were used in the "
+                                "creatine + HMB trial?", papers, 8, [], None)
+    assert calls[1] == ("What daily dose did Brose et al. give", [10], 4)          # this part names Brose
+    assert calls[2] == ("what doses were used in the creatine + HMB trial", [10, 20], 4)   # this one names nobody
+    assert [h.chunk_id for h in hits][:3] == [0, 1, 2] and {100, 101, 102} <= {h.chunk_id for h in hits}

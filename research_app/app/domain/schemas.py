@@ -515,6 +515,24 @@ class AnswerSentence(BaseModel):
     quote: str = Field(description="words copied EXACTLY from that excerpt that support the sentence (max 30 words)")
 
 
+class AgentDecision(BaseModel):
+    """The research agent's next move (one LLM call): use a tool, or write the answer."""
+    thought: str = Field(description="one short sentence for the user: what you will do next and why")
+    action: Literal["search", "read_section", "list_papers", "answer"]
+    query: str | None = Field(default=None, description="search: 2-8 words to look for")
+    paper: int | None = Field(default=None, description="read_section, or search inside ONE paper: its number")
+    section: str | None = Field(default=None, description="read_section: e.g. methods, results, discussion")
+
+
+class AgentStepInfo(BaseModel):
+    """One step of the research agent, as shown live and saved with the answer."""
+    n: int
+    thought: str
+    action: Literal["search", "read_section", "list_papers", "answer", "check"]
+    input: str | None = None         # the query, or "paper 2 · methods"
+    result: str                      # "4 new passages from 3 papers", "2 of 5 sentences failed the check"
+
+
 class AnswerDraft(BaseModel):
     sentences: list[AnswerSentence] = Field(default_factory=list, max_length=10)
     answered: bool = Field(description="false if the excerpts do not answer the question")
@@ -546,6 +564,8 @@ class Answer(BaseModel):
     missing: str | None = None
     passages_searched: int = 0
     flags: list[str] = Field(default_factory=list)     # about the whole answer (e.g. papers not prepared)
+    detail: Literal["short", "detailed", "agent"] = "short"   # how it was asked (the Ask box's answer setting)
+    steps: list["AgentStepInfo"] = Field(default_factory=list)   # Agent answers: what it did, step by step
 
 
 class ChatMessageInfo(BaseModel):
