@@ -13,11 +13,11 @@ across all your papers, no LLM) · **Runs** (background jobs, retry when failed)
 ```bash
 # terminal 1: the API
 cd /mnt/c/Users/Dell/Desktop/LLM/research_app && source ~/.venvs/research_app/bin/activate
-uvicorn app.main:app --port 8010
+uvicorn app.main:app --port 8010 --proxy-headers --forwarded-allow-ips 127.0.0.1   # real client IPs behind a proxy (../research_app/README.md)
 
-# terminal 2: the worker (research and analyze jobs)
+# terminal 2: the workers (main queue: research, analyze, prepare, draft; uploads queue: PDFs + OCR)
 cd /mnt/c/Users/Dell/Desktop/LLM/research_app && source ~/.venvs/research_app/bin/activate
-arq app.worker.WorkerSettings
+arq app.worker.WorkerSettings & arq app.worker.UploadWorkerSettings
 
 # terminal 3: the web app -> http://localhost:5173
 cd /mnt/c/Users/Dell/Desktop/LLM/research_web

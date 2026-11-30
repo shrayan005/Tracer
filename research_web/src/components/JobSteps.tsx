@@ -2,12 +2,13 @@ import { Check, CircleAlert, Loader2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { JobInfo } from "../api/types";
 import { jobTitle } from "../lib/format";
+import { isActive } from "../lib/status";
 import { JobDetailsPanel } from "./JobDetailsPanel";
 
 /** The steps of a run, as they happen (like "Searched PubMed → Importing to library…" in a plain list).
  *  Each message is one step; the last one spins while the job runs. */
 export function JobSteps({ job }: { job: JobInfo }) {
-  const running = job.status === "queued" || job.status === "running";
+  const running = isActive(job);
   const steps = job.progress ?? [];
   return (
     <div className="job-steps">
@@ -47,7 +48,7 @@ function statusText(job: JobInfo) {
 function Elapsed({ job }: { job: JobInfo }) {
   const start = job.started_at ?? job.created_at;
   const end = job.finished_at;
-  const [now, setNow] = useState(Date.now());
+  const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     if (end) return;
     const timer = setInterval(() => setNow(Date.now()), 1000);

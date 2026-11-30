@@ -11,20 +11,8 @@
      "health"
     ],
     "summary": "Health",
-    "description": "Check database, Redis and LLM providers. ?deep=true also makes a tiny real LLM call.\n\n`async def`: runs on the event loop. Safe because everything below it awaits\n(no blocking calls), so other requests keep being served while we wait.",
+    "description": "Is the database, Redis and an LLM provider configured and up? Only ok/down per component (no error\ntext), and never a real LLM call: this endpoint needs no login. The deep check with details is\nadmin-only, on the server: `python -m app.cli health --deep`.\n\n`async def`: runs on the event loop. Safe because everything below it awaits\n(no blocking calls), so other requests keep being served while we wait.",
     "operationId": "health_api_health_get",
-    "parameters": [
-     {
-      "name": "deep",
-      "in": "query",
-      "required": false,
-      "schema": {
-       "type": "boolean",
-       "default": false,
-       "title": "Deep"
-      }
-     }
-    ],
     "responses": {
      "200": {
       "description": "Successful Response",
@@ -32,16 +20,6 @@
        "application/json": {
         "schema": {
          "$ref": "#/components/schemas/HealthReport"
-        }
-       }
-      }
-     },
-     "422": {
-      "description": "Validation Error",
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/HTTPValidationError"
         }
        }
       }
@@ -55,7 +33,7 @@
      "auth"
     ],
     "summary": "Register",
-    "description": "Create an account and log in (403 if registration is closed, 409 if the email is taken).",
+    "description": "Create an account and log in (403 if registration is closed, 409 if the email is taken,\n429 after too many sign-ups from one IP).",
     "operationId": "register_api_auth_register_post",
     "requestBody": {
      "content": {
@@ -780,7 +758,7 @@
     },
     "responses": {
      "200": {
-      "description": "events: stage (searching, reading, writing, checking); while writing: text ({index, text}: a sentence so far), sentence ({index, part}: finished and checked; part null = dropped), reset (forget the preview); then done (the AskResult) or error ({detail})",
+      "description": "events: stage (searching, reading, writing, checking); while writing: text ({index, text}: a sentence so far), sentence ({index, part}: finished and checked; part null = dropped), reset (forget the preview); then done (the AskResult) or error ({detail, status, retry_after?}: status is the HTTP status it would have had, e.g. 429 = the AI is busy)",
       "content": {
        "text/event-stream": {}
       }
@@ -1192,6 +1170,45 @@
     }
    }
   },
+  "/api/topics/{topic_id}/uploads/events": {
+   "get": {
+    "tags": [
+     "uploads"
+    ],
+    "summary": "Upload Events",
+    "description": "Follow ALL of the topic's PDFs being read over ONE stream (Server-Sent Events), instead of asking\nGET /uploads again and again, or one stream per file (a browser allows only ~6 connections per server).\n404 before the stream starts if the topic is not yours; only your own jobs are ever sent. Ends with\n`idle` when nothing is being read, or after a minute (the browser then reconnects by itself).",
+    "operationId": "upload_events_api_topics__topic_id__uploads_events_get",
+    "parameters": [
+     {
+      "name": "topic_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "title": "Topic Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "event `job` (a JobInfo) for each of the topic's upload jobs that is queued or running, now and after every change; event `idle` when none is left (the stream then ends: close it); keep-alive comments in between",
+      "content": {
+       "text/event-stream": {}
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/api/topics/{topic_id}/uploads/{document_id}": {
    "delete": {
     "tags": [
@@ -1223,6 +1240,392 @@
     "responses": {
      "204": {
       "description": "Successful Response"
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/topics/{topic_id}/drafts": {
+   "get": {
+    "tags": [
+     "drafts"
+    ],
+    "summary": "List Drafts",
+    "description": "A topic's drafts, newest first.",
+    "operationId": "list_drafts_api_topics__topic_id__drafts_get",
+    "parameters": [
+     {
+      "name": "topic_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "title": "Topic Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "array",
+         "items": {
+          "$ref": "#/components/schemas/DraftSummary"
+         },
+         "title": "Response List Drafts Api Topics  Topic Id  Drafts Get"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   },
+   "post": {
+    "tags": [
+     "drafts"
+    ],
+    "summary": "Create Draft",
+    "description": "Start a draft: its outline is built by a background job (`job_id`). 409 if the topic has no results,\nisn't prepared for questions, or already has a draft being outlined/written; 429 if over budget.",
+    "operationId": "create_draft_api_topics__topic_id__drafts_post",
+    "parameters": [
+     {
+      "name": "topic_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "title": "Topic Id"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/DraftBrief"
+       }
+      }
+     }
+    },
+    "responses": {
+     "202": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/DraftInfo"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/drafts/{draft_id}": {
+   "get": {
+    "tags": [
+     "drafts"
+    ],
+    "summary": "Get Draft",
+    "operationId": "get_draft_api_drafts__draft_id__get",
+    "parameters": [
+     {
+      "name": "draft_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "title": "Draft Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/DraftInfo"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   },
+   "delete": {
+    "tags": [
+     "drafts"
+    ],
+    "summary": "Delete Draft",
+    "operationId": "delete_draft_api_drafts__draft_id__delete",
+    "parameters": [
+     {
+      "name": "draft_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "title": "Draft Id"
+      }
+     }
+    ],
+    "responses": {
+     "204": {
+      "description": "Successful Response"
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/drafts/{draft_id}/outline": {
+   "put": {
+    "tags": [
+     "drafts"
+    ],
+    "summary": "Update Outline",
+    "description": "Save your edited outline (only while it is 'outline_ready').",
+    "operationId": "update_outline_api_drafts__draft_id__outline_put",
+    "parameters": [
+     {
+      "name": "draft_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "title": "Draft Id"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/DraftOutline"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/DraftInfo"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   },
+   "post": {
+    "tags": [
+     "drafts"
+    ],
+    "summary": "Rebuild Outline",
+    "description": "Build the outline again, as a new job (409 while the draft is being outlined or written).",
+    "operationId": "rebuild_outline_api_drafts__draft_id__outline_post",
+    "parameters": [
+     {
+      "name": "draft_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "title": "Draft Id"
+      }
+     }
+    ],
+    "responses": {
+     "202": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/DraftInfo"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/drafts/{draft_id}/write": {
+   "post": {
+    "tags": [
+     "drafts"
+    ],
+    "summary": "Write Draft",
+    "description": "Write the draft from its outline, as a job (409 unless the outline is ready, or a write failed).",
+    "operationId": "write_draft_api_drafts__draft_id__write_post",
+    "parameters": [
+     {
+      "name": "draft_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "title": "Draft Id"
+      }
+     }
+    ],
+    "responses": {
+     "202": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/DraftInfo"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/drafts/{draft_id}/export.md": {
+   "get": {
+    "tags": [
+     "drafts"
+    ],
+    "summary": "Export Markdown",
+    "operationId": "export_markdown_api_drafts__draft_id__export_md_get",
+    "parameters": [
+     {
+      "name": "draft_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "title": "Draft Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "the draft as a Markdown file",
+      "content": {
+       "text/markdown": {}
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/drafts/{draft_id}/export.docx": {
+   "get": {
+    "tags": [
+     "drafts"
+    ],
+    "summary": "Export Docx",
+    "operationId": "export_docx_api_drafts__draft_id__export_docx_get",
+    "parameters": [
+     {
+      "name": "draft_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "title": "Draft Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "the draft as a Word file",
+      "content": {
+       "application/vnd.openxmlformats-officedocument.wordprocessingml.document": {}
+      }
      },
      "422": {
       "description": "Validation Error",
@@ -1976,6 +2379,399 @@
     "title": "DocumentInfo",
     "description": "The full text a paper was read from (steps 4.3/4.4)."
    },
+   "DraftBrief": {
+    "properties": {
+     "type": {
+      "type": "string",
+      "enum": [
+       "literature_review",
+       "explainer",
+       "research_proposal",
+       "policy_brief"
+      ],
+      "title": "Type",
+      "default": "literature_review"
+     },
+     "audience": {
+      "type": "string",
+      "enum": [
+       "general",
+       "students",
+       "experts"
+      ],
+      "title": "Audience",
+      "default": "students"
+     },
+     "length": {
+      "type": "string",
+      "enum": [
+       "short",
+       "medium",
+       "long"
+      ],
+      "title": "Length",
+      "default": "medium"
+     },
+     "depth": {
+      "type": "string",
+      "enum": [
+       "quick",
+       "deep"
+      ],
+      "title": "Depth",
+      "default": "quick"
+     },
+     "citation_style": {
+      "type": "string",
+      "enum": [
+       "apa",
+       "mla",
+       "harvard"
+      ],
+      "title": "Citation Style",
+      "default": "apa"
+     },
+     "focus": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 300
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Focus",
+      "description": "optional angle, e.g. 'effects in women'"
+     }
+    },
+    "type": "object",
+    "title": "DraftBrief",
+    "description": "What the user wants written (step 1). Fixed choices keep every draft within free-tier limits."
+   },
+   "DraftInfo": {
+    "properties": {
+     "id": {
+      "type": "integer",
+      "title": "Id"
+     },
+     "topic_id": {
+      "type": "integer",
+      "title": "Topic Id"
+     },
+     "status": {
+      "type": "string",
+      "enum": [
+       "outlining",
+       "outline_ready",
+       "writing",
+       "done",
+       "failed"
+      ],
+      "title": "Status"
+     },
+     "brief": {
+      "$ref": "#/components/schemas/DraftBrief"
+     },
+     "title": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Title"
+     },
+     "perspectives": {
+      "items": {
+       "$ref": "#/components/schemas/PerspectiveQuestion"
+      },
+      "type": "array",
+      "title": "Perspectives"
+     },
+     "outline": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/DraftOutline"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "lead": {
+      "items": {
+       "$ref": "#/components/schemas/DraftPart"
+      },
+      "type": "array",
+      "title": "Lead"
+     },
+     "sections": {
+      "items": {
+       "$ref": "#/components/schemas/DraftSection"
+      },
+      "type": "array",
+      "title": "Sections"
+     },
+     "references": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "References"
+     },
+     "stats": {
+      "$ref": "#/components/schemas/DraftStats"
+     },
+     "job_id": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Job Id"
+     },
+     "error": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Error"
+     },
+     "created_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Created At"
+     },
+     "updated_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Updated At"
+     }
+    },
+    "type": "object",
+    "required": [
+     "id",
+     "topic_id",
+     "status",
+     "brief",
+     "created_at",
+     "updated_at"
+    ],
+    "title": "DraftInfo"
+   },
+   "DraftOutline": {
+    "properties": {
+     "title": {
+      "type": "string",
+      "maxLength": 300,
+      "minLength": 1,
+      "title": "Title"
+     },
+     "sections": {
+      "items": {
+       "$ref": "#/components/schemas/OutlineSection"
+      },
+      "type": "array",
+      "maxItems": 12,
+      "minItems": 1,
+      "title": "Sections"
+     }
+    },
+    "type": "object",
+    "required": [
+     "title",
+     "sections"
+    ],
+    "title": "DraftOutline"
+   },
+   "DraftPart": {
+    "properties": {
+     "text": {
+      "type": "string",
+      "title": "Text"
+     },
+     "citation": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/Citation"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "flags": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Flags"
+     },
+     "kind": {
+      "type": "string",
+      "enum": [
+       "claim",
+       "transition"
+      ],
+      "title": "Kind",
+      "default": "claim"
+     }
+    },
+    "type": "object",
+    "required": [
+     "text"
+    ],
+    "title": "DraftPart",
+    "description": "One sentence of the draft. A claim cites a passage whose quote and numbers code checked (like Ask);\na transition is a short linking sentence with no facts or numbers of its own (no citation needed)."
+   },
+   "DraftSection": {
+    "properties": {
+     "key": {
+      "type": "string",
+      "title": "Key"
+     },
+     "heading": {
+      "type": "string",
+      "title": "Heading"
+     },
+     "parts": {
+      "items": {
+       "$ref": "#/components/schemas/DraftPart"
+      },
+      "type": "array",
+      "title": "Parts"
+     },
+     "removed": {
+      "type": "integer",
+      "title": "Removed",
+      "default": 0
+     }
+    },
+    "type": "object",
+    "required": [
+     "key",
+     "heading"
+    ],
+    "title": "DraftSection"
+   },
+   "DraftStats": {
+    "properties": {
+     "sentences": {
+      "type": "integer",
+      "title": "Sentences",
+      "default": 0
+     },
+     "checked": {
+      "type": "integer",
+      "title": "Checked",
+      "default": 0
+     },
+     "flagged": {
+      "type": "integer",
+      "title": "Flagged",
+      "default": 0
+     },
+     "removed": {
+      "type": "integer",
+      "title": "Removed",
+      "default": 0
+     },
+     "rewritten": {
+      "type": "integer",
+      "title": "Rewritten",
+      "default": 0
+     },
+     "papers_cited": {
+      "type": "integer",
+      "title": "Papers Cited",
+      "default": 0
+     },
+     "papers_uncited": {
+      "items": {
+       "type": "integer"
+      },
+      "type": "array",
+      "title": "Papers Uncited"
+     }
+    },
+    "type": "object",
+    "title": "DraftStats"
+   },
+   "DraftSummary": {
+    "properties": {
+     "id": {
+      "type": "integer",
+      "title": "Id"
+     },
+     "topic_id": {
+      "type": "integer",
+      "title": "Topic Id"
+     },
+     "status": {
+      "type": "string",
+      "enum": [
+       "outlining",
+       "outline_ready",
+       "writing",
+       "done",
+       "failed"
+      ],
+      "title": "Status"
+     },
+     "type": {
+      "type": "string",
+      "enum": [
+       "literature_review",
+       "explainer",
+       "research_proposal",
+       "policy_brief"
+      ],
+      "title": "Type"
+     },
+     "title": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Title"
+     },
+     "created_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Created At"
+     },
+     "updated_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Updated At"
+     }
+    },
+    "type": "object",
+    "required": [
+     "id",
+     "topic_id",
+     "status",
+     "type",
+     "created_at",
+     "updated_at"
+    ],
+    "title": "DraftSummary",
+    "description": "One row of a topic's drafts list."
+   },
    "EvidenceGaps": {
     "properties": {
      "n_papers": {
@@ -2196,7 +2992,8 @@
        "research",
        "analyze",
        "index",
-       "upload"
+       "upload",
+       "draft"
       ],
       "title": "Kind"
      },
@@ -2440,6 +3237,49 @@
     "title": "LlmTrace",
     "description": "One traced LLM call: exactly what the model was sent and what it answered."
    },
+   "OutlineSection": {
+    "properties": {
+     "key": {
+      "type": "string",
+      "maxLength": 20,
+      "title": "Key"
+     },
+     "heading": {
+      "type": "string",
+      "maxLength": 200,
+      "minLength": 1,
+      "title": "Heading"
+     },
+     "goal": {
+      "type": "string",
+      "maxLength": 500,
+      "title": "Goal",
+      "default": ""
+     },
+     "points": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "maxItems": 8,
+      "title": "Points"
+     },
+     "paper_ids": {
+      "items": {
+       "type": "integer"
+      },
+      "type": "array",
+      "title": "Paper Ids"
+     }
+    },
+    "type": "object",
+    "required": [
+     "key",
+     "heading"
+    ],
+    "title": "OutlineSection",
+    "description": "One section of the outline; the user may rename, reorder, delete or add sections before writing."
+   },
    "PaperAnalysis": {
     "properties": {
      "claims": {
@@ -2448,7 +3288,7 @@
       },
       "type": "array",
       "maxItems": 6,
-      "minItems": 1,
+      "minItems": 0,
       "title": "Claims"
      },
      "appraisal": {
@@ -2822,6 +3662,42 @@
     "title": "PaperSummary",
     "description": "What the LLM returns for ONE paper (from the full text if we have it, else the abstract)."
    },
+   "PerspectiveQuestion": {
+    "properties": {
+     "perspective": {
+      "type": "string",
+      "title": "Perspective"
+     },
+     "question": {
+      "type": "string",
+      "title": "Question"
+     },
+     "answer": {
+      "type": "string",
+      "title": "Answer",
+      "default": ""
+     },
+     "answered": {
+      "type": "boolean",
+      "title": "Answered",
+      "default": false
+     },
+     "chunk_ids": {
+      "items": {
+       "type": "integer"
+      },
+      "type": "array",
+      "title": "Chunk Ids"
+     }
+    },
+    "type": "object",
+    "required": [
+     "perspective",
+     "question"
+    ],
+    "title": "PerspectiveQuestion",
+    "description": "One question from one viewpoint (deep mode), and its CHECKED answer (batched draft call)."
+   },
    "ProviderUsage": {
     "properties": {
      "provider": {
@@ -2968,7 +3844,9 @@
        "lab_experiment",
        "computational",
        "theoretical",
-       "other"
+       "other",
+       "non_randomized_trial",
+       "single_arm_trial"
       ],
       "title": "Study Type"
      },

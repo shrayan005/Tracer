@@ -13,7 +13,9 @@ export interface paths {
         };
         /**
          * Health
-         * @description Check database, Redis and LLM providers. ?deep=true also makes a tiny real LLM call.
+         * @description Is the database, Redis and an LLM provider configured and up? Only ok/down per component (no error
+         *     text), and never a real LLM call: this endpoint needs no login. The deep check with details is
+         *     admin-only, on the server: `python -m app.cli health --deep`.
          *
          *     `async def`: runs on the event loop. Safe because everything below it awaits
          *     (no blocking calls), so other requests keep being served while we wait.
@@ -38,7 +40,8 @@ export interface paths {
         put?: never;
         /**
          * Register
-         * @description Create an account and log in (403 if registration is closed, 409 if the email is taken).
+         * @description Create an account and log in (403 if registration is closed, 409 if the email is taken,
+         *     429 after too many sign-ups from one IP).
          */
         post: operations["register_api_auth_register_post"];
         delete?: never;
@@ -501,6 +504,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/topics/{topic_id}/uploads/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Upload Events
+         * @description Follow ALL of the topic's PDFs being read over ONE stream (Server-Sent Events), instead of asking
+         *     GET /uploads again and again, or one stream per file (a browser allows only ~6 connections per server).
+         *     404 before the stream starts if the topic is not yours; only your own jobs are ever sent. Ends with
+         *     `idle` when nothing is being read, or after a minute (the browser then reconnects by itself).
+         */
+        get: operations["upload_events_api_topics__topic_id__uploads_events_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/topics/{topic_id}/uploads/{document_id}": {
         parameters: {
             query?: never;
@@ -516,6 +542,127 @@ export interface paths {
          * @description Take an uploaded PDF out of the topic (409 while it is still being read).
          */
         delete: operations["remove_upload_api_topics__topic_id__uploads__document_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/topics/{topic_id}/drafts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Drafts
+         * @description A topic's drafts, newest first.
+         */
+        get: operations["list_drafts_api_topics__topic_id__drafts_get"];
+        put?: never;
+        /**
+         * Create Draft
+         * @description Start a draft: its outline is built by a background job (`job_id`). 409 if the topic has no results,
+         *     isn't prepared for questions, or already has a draft being outlined/written; 429 if over budget.
+         */
+        post: operations["create_draft_api_topics__topic_id__drafts_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/drafts/{draft_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Draft */
+        get: operations["get_draft_api_drafts__draft_id__get"];
+        put?: never;
+        post?: never;
+        /** Delete Draft */
+        delete: operations["delete_draft_api_drafts__draft_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/drafts/{draft_id}/outline": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Update Outline
+         * @description Save your edited outline (only while it is 'outline_ready').
+         */
+        put: operations["update_outline_api_drafts__draft_id__outline_put"];
+        /**
+         * Rebuild Outline
+         * @description Build the outline again, as a new job (409 while the draft is being outlined or written).
+         */
+        post: operations["rebuild_outline_api_drafts__draft_id__outline_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/drafts/{draft_id}/write": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Write Draft
+         * @description Write the draft from its outline, as a job (409 unless the outline is ready, or a write failed).
+         */
+        post: operations["write_draft_api_drafts__draft_id__write_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/drafts/{draft_id}/export.md": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Export Markdown */
+        get: operations["export_markdown_api_drafts__draft_id__export_md_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/drafts/{draft_id}/export.docx": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Export Docx */
+        get: operations["export_docx_api_drafts__draft_id__export_docx_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -833,6 +980,192 @@ export interface components {
             sections?: components["schemas"]["SectionInfo"][];
         };
         /**
+         * DraftBrief
+         * @description What the user wants written (step 1). Fixed choices keep every draft within free-tier limits.
+         */
+        DraftBrief: {
+            /**
+             * Type
+             * @default literature_review
+             * @enum {string}
+             */
+            type: "literature_review" | "explainer" | "research_proposal" | "policy_brief";
+            /**
+             * Audience
+             * @default students
+             * @enum {string}
+             */
+            audience: "general" | "students" | "experts";
+            /**
+             * Length
+             * @default medium
+             * @enum {string}
+             */
+            length: "short" | "medium" | "long";
+            /**
+             * Depth
+             * @default quick
+             * @enum {string}
+             */
+            depth: "quick" | "deep";
+            /**
+             * Citation Style
+             * @default apa
+             * @enum {string}
+             */
+            citation_style: "apa" | "mla" | "harvard";
+            /**
+             * Focus
+             * @description optional angle, e.g. 'effects in women'
+             */
+            focus?: string | null;
+        };
+        /** DraftInfo */
+        DraftInfo: {
+            /** Id */
+            id: number;
+            /** Topic Id */
+            topic_id: number;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "outlining" | "outline_ready" | "writing" | "done" | "failed";
+            brief: components["schemas"]["DraftBrief"];
+            /** Title */
+            title?: string | null;
+            /** Perspectives */
+            perspectives?: components["schemas"]["PerspectiveQuestion"][];
+            outline?: components["schemas"]["DraftOutline"] | null;
+            /** Lead */
+            lead?: components["schemas"]["DraftPart"][];
+            /** Sections */
+            sections?: components["schemas"]["DraftSection"][];
+            /** References */
+            references?: string[];
+            stats?: components["schemas"]["DraftStats"];
+            /** Job Id */
+            job_id?: number | null;
+            /** Error */
+            error?: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /** DraftOutline */
+        DraftOutline: {
+            /** Title */
+            title: string;
+            /** Sections */
+            sections: components["schemas"]["OutlineSection"][];
+        };
+        /**
+         * DraftPart
+         * @description One sentence of the draft. A claim cites a passage whose quote and numbers code checked (like Ask);
+         *     a transition is a short linking sentence with no facts or numbers of its own (no citation needed).
+         */
+        DraftPart: {
+            /** Text */
+            text: string;
+            citation?: components["schemas"]["Citation"] | null;
+            /** Flags */
+            flags?: string[];
+            /**
+             * Kind
+             * @default claim
+             * @enum {string}
+             */
+            kind: "claim" | "transition";
+        };
+        /** DraftSection */
+        DraftSection: {
+            /** Key */
+            key: string;
+            /** Heading */
+            heading: string;
+            /** Parts */
+            parts?: components["schemas"]["DraftPart"][];
+            /**
+             * Removed
+             * @default 0
+             */
+            removed: number;
+        };
+        /** DraftStats */
+        DraftStats: {
+            /**
+             * Sentences
+             * @default 0
+             */
+            sentences: number;
+            /**
+             * Checked
+             * @default 0
+             */
+            checked: number;
+            /**
+             * Flagged
+             * @default 0
+             */
+            flagged: number;
+            /**
+             * Removed
+             * @default 0
+             */
+            removed: number;
+            /**
+             * Rewritten
+             * @default 0
+             */
+            rewritten: number;
+            /**
+             * Papers Cited
+             * @default 0
+             */
+            papers_cited: number;
+            /** Papers Uncited */
+            papers_uncited?: number[];
+        };
+        /**
+         * DraftSummary
+         * @description One row of a topic's drafts list.
+         */
+        DraftSummary: {
+            /** Id */
+            id: number;
+            /** Topic Id */
+            topic_id: number;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "outlining" | "outline_ready" | "writing" | "done" | "failed";
+            /**
+             * Type
+             * @enum {string}
+             */
+            type: "literature_review" | "explainer" | "research_proposal" | "policy_brief";
+            /** Title */
+            title?: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /**
          * EvidenceGaps
          * @description What this body of evidence is missing: found by code, optionally written up by the LLM.
          */
@@ -937,7 +1270,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "research" | "analyze" | "index" | "upload";
+            kind: "research" | "analyze" | "index" | "upload" | "draft";
             /** Params */
             params: {
                 [key: string]: unknown;
@@ -1033,6 +1366,25 @@ export interface components {
             prompt: string;
             /** Response */
             response?: string | null;
+        };
+        /**
+         * OutlineSection
+         * @description One section of the outline; the user may rename, reorder, delete or add sections before writing.
+         */
+        OutlineSection: {
+            /** Key */
+            key: string;
+            /** Heading */
+            heading: string;
+            /**
+             * Goal
+             * @default
+             */
+            goal: string;
+            /** Points */
+            points?: string[];
+            /** Paper Ids */
+            paper_ids?: number[];
         };
         /**
          * PaperAnalysis
@@ -1162,6 +1514,28 @@ export interface components {
             why_relevant: string;
         };
         /**
+         * PerspectiveQuestion
+         * @description One question from one viewpoint (deep mode), and its CHECKED answer (batched draft call).
+         */
+        PerspectiveQuestion: {
+            /** Perspective */
+            perspective: string;
+            /** Question */
+            question: string;
+            /**
+             * Answer
+             * @default
+             */
+            answer: string;
+            /**
+             * Answered
+             * @default false
+             */
+            answered: boolean;
+            /** Chunk Ids */
+            chunk_ids?: number[];
+        };
+        /**
          * ProviderUsage
          * @description One LLM provider's share of a user's calls today: which provider did the work, and which one fails.
          */
@@ -1218,7 +1592,7 @@ export interface components {
              * Study Type
              * @enum {string}
              */
-            study_type: "meta_analysis" | "systematic_review" | "narrative_review" | "randomized_trial" | "cohort" | "case_control" | "cross_sectional" | "case_report" | "lab_experiment" | "computational" | "theoretical" | "other";
+            study_type: "meta_analysis" | "systematic_review" | "narrative_review" | "randomized_trial" | "cohort" | "case_control" | "cross_sectional" | "case_report" | "lab_experiment" | "computational" | "theoretical" | "other" | "non_randomized_trial" | "single_arm_trial";
             trust: components["schemas"]["TrustAssessment"];
             /** Score */
             score: number;
@@ -1550,9 +1924,7 @@ export type $defs = Record<string, never>;
 export interface operations {
     health_api_health_get: {
         parameters: {
-            query?: {
-                deep?: boolean;
-            };
+            query?: never;
             header?: never;
             path?: never;
             cookie?: never;
@@ -1566,15 +1938,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HealthReport"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -2101,7 +2464,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description events: stage (searching, reading, writing, checking); while writing: text ({index, text}: a sentence so far), sentence ({index, part}: finished and checked; part null = dropped), reset (forget the preview); then done (the AskResult) or error ({detail}) */
+            /** @description events: stage (searching, reading, writing, checking); while writing: text ({index, text}: a sentence so far), sentence ({index, part}: finished and checked; part null = dropped), reset (forget the preview); then done (the AskResult) or error ({detail, status, retry_after?}: status is the HTTP status it would have had, e.g. 429 = the AI is busy) */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -2374,6 +2737,37 @@ export interface operations {
             };
         };
     };
+    upload_events_api_topics__topic_id__uploads_events_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                topic_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description event `job` (a JobInfo) for each of the topic's upload jobs that is queued or running, now and after every change; event `idle` when none is left (the stream then ends: close it); keep-alive comments in between */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     remove_upload_api_topics__topic_id__uploads__document_id__delete: {
         parameters: {
             query?: never;
@@ -2392,6 +2786,291 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_drafts_api_topics__topic_id__drafts_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                topic_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DraftSummary"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_draft_api_topics__topic_id__drafts_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                topic_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DraftBrief"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DraftInfo"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_draft_api_drafts__draft_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                draft_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DraftInfo"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_draft_api_drafts__draft_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                draft_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_outline_api_drafts__draft_id__outline_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                draft_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DraftOutline"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DraftInfo"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    rebuild_outline_api_drafts__draft_id__outline_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                draft_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DraftInfo"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    write_draft_api_drafts__draft_id__write_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                draft_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DraftInfo"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    export_markdown_api_drafts__draft_id__export_md_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                draft_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description the draft as a Markdown file */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/markdown": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    export_docx_api_drafts__draft_id__export_docx_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                draft_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description the draft as a Word file */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/vnd.openxmlformats-officedocument.wordprocessingml.document": unknown;
+                };
             };
             /** @description Validation Error */
             422: {

@@ -54,6 +54,7 @@ export function SearchPage() {
 
 /** The backend marks matched words with \u0002 … \u0003: shown bold, safely (no HTML from the server). */
 function Highlighted({ text }: { text: string }) {
+  // eslint-disable-next-line no-control-regex -- these two control characters ARE the markers
   const parts = text.split(/\u0002|\u0003/);
   return <>{parts.map((part, i) => (i % 2 ? <mark key={i}>{part}</mark> : <span key={i}>{part}</span>))}…</>;
 }

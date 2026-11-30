@@ -2,12 +2,13 @@ import { ChevronRight } from "lucide-react";
 import { useState } from "react";
 import { useJobDetails } from "../api/queries";
 import type { JobInfo, LlmTrace } from "../api/types";
+import { isActive } from "../lib/status";
 
 /** "What happened inside": LLM calls per step (errors, tokens, time) and, for traced steps such as the
  *  search agent, the exact prompt and answer. Closed by default; loads only when opened. */
 export function JobDetailsPanel({ job }: { job: JobInfo }) {
   const [open, setOpen] = useState(false);
-  const running = job.status === "queued" || job.status === "running";
+  const running = isActive(job);
   const details = useJobDetails(job.id, open, running);
 
   return (

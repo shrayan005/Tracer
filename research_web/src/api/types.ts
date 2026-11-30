@@ -32,3 +32,14 @@ export type AskStage =
   | { step: "reading"; passages: number; papers: number }
   | { step: "writing" }
   | { step: "checking" };
+
+/** The progress events of a streamed answer, as one discriminated union (written by hand, like AskStage).
+ *  `done` and `error` end the stream and are handled by postStream itself, so they are not here. */
+export type StreamEvent =
+  | { event: "stage"; data: AskStage }
+  | { event: "agent"; data: AgentStepInfo }                       // Agent answers: one step of the agent
+  | { event: "text"; data: { index: number; text: string } }      // sentence `index` so far (not checked yet)
+  | { event: "sentence"; data: { index: number; part: AnswerPart | null } }  // finished and checked; null = dropped
+  | { event: "reset"; data: Record<string, never> };              // the streamed JSON was invalid: forget the preview
+
+export const STREAM_EVENTS: readonly StreamEvent["event"][] = ["stage", "agent", "text", "sentence", "reset"];

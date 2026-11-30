@@ -34,12 +34,19 @@ export async function readSse(response: Response, onEvent: (e: SseEvent) => void
   const reader = response.body.getReader();
   const decoder = new TextDecoder(); // stream: true keeps a character split across two chunks intact
   let buffer = "";
-  for (;;) {
-    const { done, value } = await reader.read();
-    buffer += done ? decoder.decode() : decoder.decode(value, { stream: true });
-    const { events, rest } = parseSse(done ? buffer + "\n\n" : buffer);
-    events.forEach(onEvent);
-    buffer = rest;
-    if (done) return;
+  let finished = false;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      buffer += done ? decoder.decode() : decoder.decode(value, { stream: true });
+      const { events, rest } = parseSse(done ? buffer + "\n\n" : buffer);
+      buffer = rest;
+      finished = done;
+      events.forEach(onEvent);
+      if (done) return;
+    }
+  } finally {
+    // stopped early (onEvent threw, or the read failed): tell the server we are not listening any more
+    if (!finished) await reader.cancel().catch(() => {});
   }
 }

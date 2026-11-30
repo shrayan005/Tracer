@@ -1,10 +1,12 @@
 // Every server call the UI makes, as TanStack Query hooks. The query cache makes revisiting a page
-// instant; job lists poll ONLY while something is running.
+// instant; job lists poll ONLY while something is running (PDFs being read: one stream instead, useUploads).
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
+import { isActive, jobsPollMs, withJob } from "../lib/status";
 import { api, post, postStream } from "./client";
-import type { AskResult, ChatInfo, JobDetails, JobInfo, Readiness, ResearchReport, SearchHit, TopicSummary, UploadInfo,
+import type { AskResult, ChatInfo, StreamEvent, JobDetails, JobInfo, Readiness, ResearchReport, SearchHit, TopicSummary, UploadInfo,
   UsageInfo, UserInfo } from "./types";
+import type { DraftBrief, DraftInfo, DraftOutline, DraftSummary } from "./draftTypes";
 
 export const keys = {
   me: ["me"] as const,
@@ -13,7 +15,7 @@ export const keys = {
   jobs: ["jobs"] as const,
 };
 
-export const isActive = (job: JobInfo) => job.status === "queued" || job.status === "running";
+export { isActive };
 
 export function useMe() {
   return useQuery({ queryKey: keys.me, queryFn: () => api<UserInfo>("/api/auth/me"), retry: false });
@@ -23,11 +25,15 @@ export function useTopics() {
   return useQuery({ queryKey: keys.topics, queryFn: () => api<TopicSummary[]>("/api/topics") });
 }
 
+/** How many Uploads streams are connected right now (see useUploads): while one is, it writes the PDFs' jobs
+ *  into the job list itself, so the list needn't be asked again for them. */
+let uploadStreams = 0;
+
 export function useJobs() {
   return useQuery({
     queryKey: keys.jobs,
     queryFn: () => api<JobInfo[]>("/api/jobs"),
-    refetchInterval: (query) => (query.state.data?.some(isActive) ? 2000 : false),
+    refetchInterval: (query) => jobsPollMs(query.state.data, uploadStreams > 0),
   });
 }
 
@@ -48,6 +54,10 @@ export function useRefreshWhenJobsFinish() {
       client.invalidateQueries({ queryKey: ["job", id] });
       client.invalidateQueries({ queryKey: ["readiness"] });         // an "index" job prepares a topic
       client.invalidateQueries({ queryKey: ["uploads"] });           // an "upload" job read a PDF
+      if (job?.kind === "draft") {                     // a draft was outlined or written
+        client.invalidateQueries({ queryKey: ["drafts"] });
+        client.invalidateQueries({ queryKey: ["draft"] });
+      }
       if (job?.topic_id) client.invalidateQueries({ queryKey: keys.topic(job.topic_id) });
     }
     active.current = now;
@@ -55,7 +65,8 @@ export function useRefreshWhenJobsFinish() {
 }
 
 /** One job, followed LIVE while it is queued or running (SSE step 6): the server pushes every change down
- *  /api/jobs/{id}/events. If that stream can't connect, it falls back to asking every 1.5 s as before. */
+ *  /api/jobs/{id}/events. The stream opens only once the job is KNOWN to be active (a finished job needs none);
+ *  whenever it is not connected (connecting, reconnecting, gave up) the job is asked for every 1.5 s instead. */
 export function useJob(id: number | null) {
   const client = useQueryClient();
   const enabled = id !== null && Number.isFinite(id);
@@ -66,14 +77,14 @@ export function useJob(id: number | null) {
     enabled,
     refetchInterval: (q) => (streaming || (q.state.data && !isActive(q.state.data)) ? false : 1500),
   });
-  const finished = query.data ? !isActive(query.data) : false;
+  const live = !!query.data && isActive(query.data);
   useEffect(() => {
-    if (!enabled || finished || typeof EventSource === "undefined") return;
+    if (!enabled || !live || typeof EventSource === "undefined") return;
     // a GET with the login cookie: the browser's own EventSource works, and reconnects by itself when the
     // server ends a stream (it does every minute, see jobs_controller.py)
     const source = new EventSource(`/api/jobs/${id}/events`);
     source.onopen = () => setStreaming(true);
-    source.onerror = () => { if (source.readyState === EventSource.CLOSED) setStreaming(false); };  // gave up: poll
+    source.onerror = () => setStreaming(false);           // reconnecting or gave up: poll until it is back
     source.addEventListener("job", (event) => {
       const job = JSON.parse((event as MessageEvent).data) as JobInfo;
       client.setQueryData(["job", id], job);
@@ -84,7 +95,7 @@ export function useJob(id: number | null) {
       }
     });
     return () => { source.close(); setStreaming(false); };
-  }, [id, enabled, finished, client]);
+  }, [id, enabled, live, client]);
   return query;
 }
 
@@ -206,13 +217,16 @@ export function useChat(chatId: number | null) {
  *  Agent: the research agent decides its own searches and section reads until code's checks pass. */
 export type AnswerDetail = "short" | "detailed" | "agent";
 
+export type AskInput = { question: string; chat_id?: number | null; detail?: AnswerDetail;
+                         onEvent?: (event: StreamEvent) => void; signal?: AbortSignal };
+
 export function useAsk(topicId: number) {
   const client = useQueryClient();
   return useMutation({
-    // streamed: onEvent hears each event as it arrives (stage, text, sentence, reset); resolves with `done`
-    mutationFn: ({ onEvent, ...body }: { question: string; chat_id?: number | null; detail?: AnswerDetail;
-                                         onEvent?: (event: string, data: unknown) => void }) =>
-      postStream<AskResult>(`/api/topics/${topicId}/ask/stream`, body, onEvent),
+    // streamed: onEvent hears each event as it arrives (stage, agent, text, sentence, reset); resolves with
+    // `done`. `signal` aborts it: the request closes, and the server stops answering.
+    mutationFn: ({ onEvent, signal, ...body }: AskInput) =>
+      postStream<AskResult>(`/api/topics/${topicId}/ask/stream`, body, onEvent, signal),
     onSuccess: (result) => {
       // append to the cached chat at once (no refetch needed), then refresh the lists
       client.setQueryData<ChatInfo>(["chat", result.chat_id], (old) =>
@@ -254,16 +268,55 @@ export function useJobDetails(id: number, enabled: boolean, running: boolean) {
 
 // ---------- your own PDFs (uploads) ----------
 
-const reading = (u: UploadInfo) => u.status === "queued" || u.status === "running";
-
-/** A topic's uploaded PDFs; asked again every 2 s while one is still being read. */
-export function useUploads(topicId: number) {
-  return useQuery({
+/** A topic's uploaded PDFs. With `follow` (ONE caller per page: the topic page), the PDFs still being read are
+ *  followed LIVE over ONE stream for the whole topic, /api/topics/{id}/uploads/events, never one per file (a
+ *  browser allows only ~6 connections per server). Each pushed job goes into the job list (the rows' current
+ *  step, the sidebar) and the row's status; a finished one reloads the list. The stream opens only while a PDF
+ *  is being read and is closed when the server says `idle`; whenever it is not connected the list is asked
+ *  every 2 s instead (the pattern of useJob). */
+export function useUploads(topicId: number, { follow = false }: { follow?: boolean } = {}) {
+  const client = useQueryClient();
+  const enabled = Number.isFinite(topicId);
+  const [streaming, setStreaming] = useState(false);
+  const query = useQuery({
     queryKey: ["uploads", topicId],
     queryFn: () => api<UploadInfo[]>(`/api/topics/${topicId}/uploads`),
-    enabled: Number.isFinite(topicId),
-    refetchInterval: (q) => (q.state.data?.some(reading) ? 2000 : false),
+    enabled,
+    refetchInterval: (q) => (follow && !streaming && q.state.data?.some(isActive) ? 2000 : false),
   });
+  const live = follow && !!query.data?.some(isActive);
+  useEffect(() => {
+    if (!enabled || !live || typeof EventSource === "undefined") return;
+    const source = new EventSource(`/api/topics/${topicId}/uploads/events`);
+    let open = false;
+    const connected = (now: boolean) => {
+      if (now === open) return;
+      open = now;
+      uploadStreams += now ? 1 : -1;
+      setStreaming(now);
+    };
+    const reload = () => client.invalidateQueries({ queryKey: ["uploads", topicId] });
+    source.onopen = () => connected(true);
+    source.onerror = () => connected(false);              // reconnecting or gave up: poll until it is back
+    source.addEventListener("job", (event) => {
+      const job = JSON.parse((event as MessageEvent).data) as JobInfo;
+      client.setQueryData<JobInfo[]>(keys.jobs, (list) => withJob(list, job));
+      client.setQueryData(["job", job.id], job);
+      if (isActive(job)) {                                  // queued -> running: the row says so at once
+        client.setQueryData<UploadInfo[]>(["uploads", topicId], (rows) =>
+          rows?.map((u) => (u.job_id === job.id ? { ...u, status: job.status as "queued" | "running" } : u)));
+      } else {
+        void reload();                                      // read (or failed): the row needs its paper / error
+      }
+    });
+    source.addEventListener("idle", () => {                 // nothing left to read: no reconnecting
+      source.close();
+      connected(false);
+      void reload();
+    });
+    return () => { source.close(); connected(false); };
+  }, [topicId, enabled, live, client]);
+  return query;
 }
 
 /** Send ONE PDF: the request body IS the file (not a form), the server stops reading past its size limit. */
@@ -288,6 +341,81 @@ export function useRemoveUpload(topicId: number) {
     onSuccess: () => {
       client.invalidateQueries({ queryKey: ["uploads", topicId] });
       client.invalidateQueries({ queryKey: ["readiness", topicId] });
+    },
+  });
+}
+
+// ---------- drafts (the Write tab) ----------
+
+const draftBusy = (d: DraftInfo) => d.status === "outlining" || d.status === "writing";
+
+/** A topic's drafts, newest first. */
+export function useDrafts(topicId: number) {
+  return useQuery({
+    queryKey: ["drafts", topicId],
+    queryFn: () => api<DraftSummary[]>(`/api/topics/${topicId}/drafts`),
+    enabled: Number.isFinite(topicId),
+  });
+}
+
+/** One draft. While its job works, the Write tab follows the job (useJob) and refetches this when the job ends;
+ *  the slow poll here is only a safety net (a job that finished just before the draft's status was saved). */
+export function useDraft(id: number | null) {
+  return useQuery({
+    queryKey: ["draft", id],
+    queryFn: () => api<DraftInfo>(`/api/drafts/${id}`),
+    enabled: id !== null && Number.isFinite(id),
+    refetchInterval: (q) => (q.state.data && draftBusy(q.state.data) ? 5000 : false),
+  });
+}
+
+/** After any draft request: put the new state in the cache, refresh the list, and the job list if a job started. */
+function useDraftUpdate() {
+  const client = useQueryClient();
+  return (draft: DraftInfo) => {
+    client.setQueryData(["draft", draft.id], draft);
+    client.invalidateQueries({ queryKey: ["drafts", draft.topic_id] });
+    if (draftBusy(draft)) {
+      client.invalidateQueries({ queryKey: keys.jobs });
+      client.invalidateQueries({ queryKey: ["usage"] });
+    }
+  };
+}
+
+export function useCreateDraft(topicId: number) {
+  const onSuccess = useDraftUpdate();
+  return useMutation({
+    mutationFn: (brief: DraftBrief) => post<DraftInfo>(`/api/topics/${topicId}/drafts`, brief),
+    onSuccess,
+  });
+}
+
+export function useSaveOutline(id: number) {
+  const onSuccess = useDraftUpdate();
+  return useMutation({
+    mutationFn: (outline: DraftOutline) =>
+      api<DraftInfo>(`/api/drafts/${id}/outline`, { method: "PUT", body: JSON.stringify(outline) }),
+    onSuccess,
+  });
+}
+
+export function useWriteDraft(id: number) {
+  const onSuccess = useDraftUpdate();
+  return useMutation({ mutationFn: () => post<DraftInfo>(`/api/drafts/${id}/write`), onSuccess });
+}
+
+export function useRebuildOutline(id: number) {
+  const onSuccess = useDraftUpdate();
+  return useMutation({ mutationFn: () => post<DraftInfo>(`/api/drafts/${id}/outline`), onSuccess });
+}
+
+export function useDeleteDraft(topicId: number) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (id: number) => api<void>(`/api/drafts/${id}`, { method: "DELETE" }),
+    onSuccess: (_, id) => {
+      client.removeQueries({ queryKey: ["draft", id] });
+      client.invalidateQueries({ queryKey: ["drafts", topicId] });
     },
   });
 }

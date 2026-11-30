@@ -4,9 +4,10 @@ import {
 } from "lucide-react";
 import type { Citation, Claim, ReportPaper, ResearchReport } from "../api/types";
 import {
-  authorsShort, bareCitation, capitalize, FACT_NAMES, highlightParts, paperLink, parseQuality, STANCE_TEXT, studyName,
+  authorsShort, bareCitation, capitalize, FACT_LIST, highlightParts, paperLink, parseQuality, STANCE_TEXT, studyName,
   trustText,
 } from "../lib/format";
+import { safeUrl } from "../lib/url";
 import { CopyButton } from "./CopyButton";
 import { TrustDots } from "./TrustDots";
 
@@ -23,7 +24,8 @@ const DIRECTION: Record<Claim["direction"], { icon: LucideIcon; text: string; to
 
 /** Everything about one paper, from the topic already loaded (no extra request). */
 export function PaperPanel({ report, paper: p, onClose, onOpen, highlight }: Props) {
-  const link = paperLink(p);
+  const link = safeUrl(paperLink(p));               // metadata from outside: http(s) links only
+  const pdf = safeUrl(p.paper.pdf_url);
   const s = p.summary?.summary ?? null;
   const basedOn = p.summary?.based_on ?? "title only";
   const flags = [...(p.summary?.flags ?? []), ...(p.analysis?.flags ?? [])];
@@ -53,7 +55,7 @@ export function PaperPanel({ report, paper: p, onClose, onOpen, highlight }: Pro
       </p>
       <div className="chips">
         {link && <a className="chip" href={link} target="_blank" rel="noreferrer"><ExternalLink size={13} /> Paper</a>}
-        {p.paper.pdf_url && <a className="chip" href={p.paper.pdf_url} target="_blank" rel="noreferrer"><ExternalLink size={13} /> PDF</a>}
+        {pdf && <a className="chip" href={pdf} target="_blank" rel="noreferrer"><ExternalLink size={13} /> PDF</a>}
         <CopyButton text={p.apa} label="APA" />
         <CopyButton text={p.bibtex} label="BibTeX" />
       </div>
@@ -133,8 +135,8 @@ export function PaperPanel({ report, paper: p, onClose, onOpen, highlight }: Pro
             <div><span className="mini-label">Duration</span><strong>{capitalize(appraisal.duration)}</strong></div>
           </div>
           <ul className="checklist">
-            {Object.entries(FACT_NAMES).map(([key, name]) => {
-              const fact = appraisal[key as keyof typeof appraisal] as { value: string; quote?: string | null };
+            {FACT_LIST.map(([key, name]) => {
+              const fact = appraisal[key];
               const Icon = fact.value === "yes" ? Check : fact.value === "no" ? X : Minus;
               return (
                 <li key={key} title={fact.quote ?? fact.value}>

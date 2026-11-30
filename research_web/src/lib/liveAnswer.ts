@@ -1,5 +1,5 @@
 // The answer while it streams (SSE step 5): pure functions, so they are tested without a browser.
-import type { AgentStepInfo, AnswerPart, AskResult, AskStage } from "../api/types";
+import type { AgentStepInfo, AnswerPart, AskResult, AskStage, StreamEvent } from "../api/types";
 
 /** One sentence as the server sends it: its text so far, then (once finished and checked) its part. */
 export type LiveSentence = { text: string; part?: AnswerPart; dropped?: boolean };
@@ -7,18 +7,26 @@ export type Live = { question: string; stage: AskStage | null; sentences: LiveSe
                      agentSteps?: AgentStepInfo[] };        // Agent answers: each step as it happens
 
 /** Fold one server event into the live answer. Sentences keep the server's index (a dropped one stays as a gap). */
-export function applyEvent(live: Live, event: string, data: any): Live {
-  if (event === "stage") return { ...live, stage: data as AskStage };
-  if (event === "agent") return { ...live, agentSteps: [...(live.agentSteps ?? []), data as AgentStepInfo] };
-  if (event === "reset") return { ...live, sentences: [] };              // invalid JSON: the server asks again
-  if (event !== "text" && event !== "sentence") return live;            // unknown events: ignore (forward-compatible)
-  const sentences = [...live.sentences];
-  while (sentences.length <= data.index) sentences.push({ text: "" });
-  if (event === "text" && !sentences[data.index].part) sentences[data.index] = { text: data.text };
-  if (event === "sentence") {
-    sentences[data.index] = data.part ? { text: data.part.text, part: data.part } : { text: "", dropped: true };
+export function applyEvent(live: Live, e: StreamEvent): Live {
+  switch (e.event) {
+    case "stage": return { ...live, stage: e.data };
+    case "agent": return { ...live, agentSteps: [...(live.agentSteps ?? []), e.data] };
+    case "reset": return { ...live, sentences: [] };                    // invalid JSON: the server asks again
+    case "text":
+    case "sentence": {
+      const sentences = [...live.sentences];
+      const { index } = e.data;
+      while (sentences.length <= index) sentences.push({ text: "" });
+      if (e.event === "text") {
+        if (!sentences[index].part) sentences[index] = { text: e.data.text };
+      } else {
+        const part = e.data.part;
+        sentences[index] = part ? { text: part.text, part } : { text: "", dropped: true };
+      }
+      return { ...live, sentences };
+    }
+    default: return live;                                               // a newer event: ignore
   }
-  return { ...live, sentences };
 }
 
 /** `shown`: characters typed out so far; `checked`: per part, has the server checked it yet. */

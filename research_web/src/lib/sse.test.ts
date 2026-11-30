@@ -26,6 +26,16 @@ describe("readSse", () => {
     expect(got).toEqual(['done {"q":"≥5 g"}']);
   });
 
+  it("cancels the read when handling an event throws", async () => {
+    let cancelled = false;
+    const body = new ReadableStream<Uint8Array>({
+      start(c) { c.enqueue(new TextEncoder().encode("data: {broken\n\n")); },   // never closes by itself
+      cancel() { cancelled = true; },
+    });
+    await expect(readSse(new Response(body), () => { throw new Error("bad event"); })).rejects.toThrow("bad event");
+    expect(cancelled).toBe(true);
+  });
+
   it("reads a last event even when the stream ends without the blank line", async () => {
     const got: string[] = [];
     await readSse(new Response("event: error\ndata: {}"), (e) => got.push(e.event));

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Navigate, Outlet, useLocation } from "react-router-dom";
 import { ApiError } from "../api/client";
 import { useMe, useRefreshWhenJobsFinish } from "../api/queries";
@@ -17,7 +17,12 @@ export function AppLayout() {
   const [panel, setPanel] = useState<PanelContent>(null);
   const [menuOpen, setMenuOpen] = useState(false);
 
-  useEffect(() => setMenuOpen(false), [location.pathname]); // close the phone menu after navigating
+  // close the phone menu after navigating (adjusted while rendering: no extra render pass from an effect)
+  const [menuPath, setMenuPath] = useState(location.pathname);
+  if (menuPath !== location.pathname) {
+    setMenuPath(location.pathname);
+    setMenuOpen(false);
+  }
 
   if (me.isPending) return null; // a split second on first load; avoids a flash of the login page
   if (me.error instanceof ApiError && me.error.status === 401) {

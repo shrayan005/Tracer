@@ -1,4 +1,5 @@
 // Small pure helpers for showing a report: names, labels, links, sorting. No React: unit-tested (format.test.ts).
+import type { components } from "../api/schema";
 import type { ReportPaper } from "../api/types";
 
 /** "Takahashi et al." from ["Kazutoshi Takahashi", "Shinya Yamanaka", ...] (or "Brose A", "Smith, J."). */
@@ -25,16 +26,20 @@ export const STUDY_NAMES: Record<string, string> = {
   randomized_trial: "Randomized trial", cohort: "Cohort", case_control: "Case-control",
   cross_sectional: "Cross-sectional", case_report: "Case report", lab_experiment: "Lab experiment",
   computational: "Computational", theoretical: "Theoretical", other: "Other",
+  // set by the full-text check when a "randomized trial" reports no randomisation
+  non_randomized_trial: "Non-randomized trial", single_arm_trial: "Single-arm trial",
 };
 export const studyName = (type: string) => STUDY_NAMES[type] ?? type.replace(/_/g, " ");
 
 export const TRUST_MAX = 5;
 
-/** "moderate", or "moderate → high" when the quality check (full text) changed it. */
+/** "moderate (3)", or "high (5) → moderate (3)" when the full-text checks changed it. The numbers make a step
+ *  visible that the words hide: 5 and 4 are both "high", so "High → high" looked like no change at all. */
 export function trustText(p: ReportPaper): string {
   const base = p.base_trust;
-  if (!base || base.level === p.trust.level) return p.trust.label;
-  return `${base.label} → ${p.trust.label}`;
+  const now = `${p.trust.label} (${p.trust.level})`;
+  if (!base || base.level === p.trust.level) return now;
+  return `${base.label} (${base.level}) → ${now}`;
 }
 
 /** The best link to a paper: its DOI, else the page a source gave. */
@@ -71,17 +76,27 @@ export function sortPapers(papers: ReportPaper[], sort: Sort): ReportPaper[] {
 export const RELATION_TEXT: Record<string, string> = { agree: "agree", contradict: "contradict", mixed: "mixed" };
 export const STANCE_TEXT: Record<string, string> = { supports: "yes", opposes: "no", "no effect": "no effect" };
 
-export const FACT_NAMES: Record<string, string> = {
+type Appraisal = components["schemas"]["Appraisal"];
+export type Fact = components["schemas"]["Fact"];
+/** The appraisal's checklist items: the keys of Appraisal whose value is a Fact (derived, so a new one in the
+ *  backend's schema makes FACT_NAMES fail to type-check until it has a name). */
+export type FactKey = { [K in keyof Appraisal]-?: Appraisal[K] extends Fact ? K : never }[keyof Appraisal];
+
+export const FACT_NAMES = {
   control_group: "Control group", randomized: "Randomised", blinded: "Blinded",
   statistics_reported: "Statistics reported", effect_sizes: "Effect sizes",
   conflicts_declared: "Conflicts declared", data_available: "Data available",
-};
+} as const satisfies Record<FactKey, string>;
+
+/** The checklist in display order, typed: each entry's key indexes an Appraisal to a Fact. */
+export const FACT_LIST = Object.entries(FACT_NAMES) as [FactKey, string][];
 
 /** What a run is about, for lists and headings. */
 export function jobTitle(job: { kind: string; params: Record<string, unknown> }): string {
   if (job.kind === "research") return String(job.params.topic ?? "Research");
   if (job.kind === "index") return `Prepare topic #${job.params.topic_id} for questions`;
   if (job.kind === "upload") return `Read uploaded PDF${job.params.filename ? ` “${job.params.filename}”` : ""}`;
+  if (job.kind === "draft") return job.params.stage === "write" ? "Write the draft" : "Outline the draft";
   return `Analyse topic #${job.params.topic_id}`;
 }
 

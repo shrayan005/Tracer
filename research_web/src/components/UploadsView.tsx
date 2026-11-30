@@ -1,9 +1,10 @@
 import { AlertTriangle, FileText, Loader2, RotateCw, Trash2, Upload } from "lucide-react";
 import { useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { useJob, useRemoveUpload, useRetryJob, useUploadPdf, useUploads } from "../api/queries";
+import { useJobs, useRemoveUpload, useRetryJob, useUploadPdf, useUploads } from "../api/queries";
 import type { UploadInfo } from "../api/types";
 import { formatBytes, pdfProblem, UPLOAD_MAX_MB } from "../lib/format";
+import { isActive } from "../lib/status";
 import { SkeletonRows } from "./Skeleton";
 
 /** The topic's own PDFs: drop or choose files, follow each one being read, retry or remove it.
@@ -11,6 +12,11 @@ import { SkeletonRows } from "./Skeleton";
 export function UploadsView({ topicId }: { topicId: number }) {
   const uploads = useUploads(topicId);
   const upload = useUploadPdf(topicId);
+  // the latest step of each upload's job, from the job list, which the topic page's ONE uploads stream keeps
+  // current (useUploads with follow): no stream per row, so many uploads can't use up the browser's few
+  // connections to the server
+  const jobs = useJobs();
+  const stepOf = new Map((jobs.data ?? []).map((j) => [j.id, j.progress?.at(-1)?.message]));
   const [problems, setProblems] = useState<string[]>([]);
   const [dragging, setDragging] = useState(false);
   const [sending, setSending] = useState<string | null>(null);
@@ -63,20 +69,18 @@ export function UploadsView({ topicId }: { topicId: number }) {
       )}
       {!!uploads.data?.length && (
         <ul className="plain upload-list">
-          {uploads.data.map((u) => <UploadRow key={u.document_id} topicId={topicId} upload={u} />)}
+          {uploads.data.map((u) => <UploadRow key={u.document_id} topicId={topicId} upload={u} step={stepOf.get(u.job_id)} />)}
         </ul>
       )}
     </div>
   );
 }
 
-function UploadRow({ topicId, upload: u }: { topicId: number; upload: UploadInfo }) {
+function UploadRow({ topicId, upload: u, step }: { topicId: number; upload: UploadInfo; step?: string }) {
   const remove = useRemoveUpload(topicId);
   const retry = useRetryJob();
-  const active = u.status === "queued" || u.status === "running";
-  const job = useJob(active ? u.job_id : null);                   // live steps while it is being read
+  const active = isActive(u);
   const navigate = useNavigate();
-  const step = job.data?.progress?.at(-1)?.message;
   const name = u.filename ?? "Uploaded PDF";
   const meta = [
     u.rank ? `paper #${u.rank}` : null,

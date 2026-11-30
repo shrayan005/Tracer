@@ -5,17 +5,18 @@ import { ApiError } from "../api/client";
 import { isActive, useAnalyze, useJobs, useTopic, useUploads } from "../api/queries";
 import { PaperPanel } from "../components/PaperPanel";
 import { PaperTable } from "../components/PaperTable";
-import { AskView } from "../components/AskView";
+import { AskView } from "../components/ask/AskView";
 import { SkeletonRows } from "../components/Skeleton";
 import type { Citation } from "../api/types";
 import { ConnectionsView, GapsView, OverviewView } from "../components/ReportViews";
 import { UploadPanel } from "../components/UploadPanel";
 import { UploadsView } from "../components/UploadsView";
+import { WriteView } from "../components/write/WriteView";
 import type { LayoutContext } from "../layout/AppLayout";
 import { PageHeader } from "../layout/PageHeader";
 import { useOpenTopics } from "../lib/openTopics";
 
-const VIEWS = ["papers", "connections", "gaps", "overview", "ask", "uploads"] as const;
+const VIEWS = ["papers", "connections", "gaps", "overview", "ask", "write", "uploads"] as const;
 type View = (typeof VIEWS)[number];
 
 /** One topic: tabs of open topics, its views (incl. your own uploaded PDFs), and the selected paper in the right panel.
@@ -32,7 +33,7 @@ export function TopicPage() {
   const { open, close } = useOpenTopics();
   const topic = useTopic(id);
   const report = topic.data;
-  const uploads = useUploads(id);
+  const uploads = useUploads(id, { follow: true });     // the ONE live stream of this topic's PDFs being read
 
   useEffect(() => { if (report) open({ id: report.topic_id, title: report.topic }); }, [report, open]);
 
@@ -97,8 +98,9 @@ export function TopicPage() {
             {view === "connections" && <ConnectionsView report={report} onOpen={openPaper} />}
             {view === "gaps" && <GapsView report={report} />}
             {view === "overview" && <OverviewView report={report} />}
-            {view === "ask" && <AskView topicId={id} onOpen={openPaper} />}
-            {view === "uploads" && <UploadsView topicId={id} />}
+            {view === "ask" && <AskView key={id} topicId={id} onOpen={openPaper} />}
+            {view === "write" && <WriteView key={id} topicId={id} onOpen={openPaper} />}
+            {view === "uploads" && <UploadsView key={id} topicId={id} />}
           </div>
         </>
       )}

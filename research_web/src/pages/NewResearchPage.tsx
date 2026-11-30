@@ -1,10 +1,10 @@
 import { ArrowRight, BookOpen, ChevronDown, Filter, Loader2, Plus, RotateCcw, Route, Search, Sparkles } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useOutletContext, useSearchParams } from "react-router-dom";
-import { ApiError } from "../api/client";
 import { isActive, useJob, useJobs, useRetryJob, useStartResearch, useUsage, type PaperCount } from "../api/queries";
 import type { JobInfo } from "../api/types";
 import { Composer } from "../components/Composer";
+import { ErrorNotice } from "../components/ErrorNotice";
 import { JobSteps } from "../components/JobSteps";
 import { Menu } from "../components/Menu";
 import { OptionCard } from "../components/OptionCard";
@@ -151,14 +151,10 @@ function StartForm() {
   );
 }
 
+/** 429: "budget used up: resets at 00:00 UTC"; 409: a research is already running (with a link to it). */
 function StartError({ error, runningId }: { error: Error; runningId?: number }) {
-  if (error instanceof ApiError && error.status === 429) {
-    return <p className="error dock-error">{error.message}</p>;              // "budget used up: resets at 00:00 UTC"
-  }
-  if (error instanceof ApiError && error.status === 409 && runningId) {
-    return <p className="error dock-error">{error.message} · <Link className="link-button" to={`/app/new?job=${runningId}`}>follow it</Link></p>;
-  }
-  return <p className="error dock-error">{error.message}</p>;
+  return <ErrorNotice inline error={error} conflictAction={runningId
+    ? <Link className="link-button" to={`/app/new?job=${runningId}`}>Follow it</Link> : undefined} />;
 }
 
 function RunStatus({ job }: { job: JobInfo }) {

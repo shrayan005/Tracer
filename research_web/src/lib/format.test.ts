@@ -40,9 +40,9 @@ describe("papers", () => {
   });
 
   it("shows when the quality check changed the trust", () => {
-    expect(trustText(paper(1, "x", {}, 4, 3))).toBe("moderate → high");
-    expect(trustText(paper(1, "x", {}, 3, 3))).toBe("moderate");
-    expect(trustText(paper(1, "x", {}, 3))).toBe("moderate");
+    expect(trustText(paper(1, "x", {}, 4, 3))).toBe("moderate (3) → high (4)");
+    expect(trustText(paper(1, "x", {}, 3, 3))).toBe("moderate (3)");
+    expect(trustText(paper(1, "x", {}, 3))).toBe("moderate (3)");
   });
 
   it("links to the DOI first", () => {
@@ -103,6 +103,8 @@ describe("small helpers (7.8)", () => {
     expect(jobTitle({ kind: "analyze", params: { topic_id: 7 } })).toBe("Analyse topic #7");
     expect(jobTitle({ kind: "upload", params: { topic_id: 7, filename: "study.pdf" } })).toBe("Read uploaded PDF “study.pdf”");
     expect(jobTitle({ kind: "upload", params: { topic_id: 7 } })).toBe("Read uploaded PDF");
+    expect(jobTitle({ kind: "draft", params: { draft_id: 1, stage: "outline" } })).toBe("Outline the draft");
+    expect(jobTitle({ kind: "draft", params: { draft_id: 1, stage: "write" } })).toBe("Write the draft");
   });
 
   it("checks a file before uploading it", () => {
