@@ -253,6 +253,12 @@ async def search_recall(cases: list[EvalCase], services: Services) -> SuiteResul
                            f"new={r['new_queries']} (+{r.get('new_papers', 0)} papers) · gaps: {r['gaps']}")
         kept = prefilter(outcome.candidates, outcome.queries, keep=s.prefilter_keep)
         papers = [c.paper for c in kept]
+        if services.abstracts is not None:         # as research does: missing abstracts from PubMed (nothing saved)
+            filled = await services.abstracts.fill(papers)
+            details.append(f"{case.name} · abstracts: {filled.summary()}")
+            per_case.update({f"{case.name}_no_abstract": float(filled.missing),
+                             f"{case.name}_abstract_pubmed": float(filled.fetched)})
+            totals.update(no_abstract=filled.missing, abstract_pubmed=filled.fetched, pubmed_requests=filled.requests)
         screenings, screened = await screen_adaptive(
             services.screener, outcome.plan.research_brief, papers, first=s.screen_first, step=s.screen_step,
             enough=shortlist_size * s.screen_enough_factor, min_yield=s.screen_min_yield)
@@ -291,6 +297,10 @@ async def search_recall(cases: list[EvalCase], services: Services) -> SuiteResul
                     "screen_precision_labelled": share(totals["tp"], totals["tp"] + totals["fp"]),
                     "screen_recall_labelled": share(totals["tp"], totals["tp"] + totals["fn"]),
                     "source_errors": float(totals["source_errors"]), "agent_queries": float(totals["agent_queries"])})
+    if services.abstracts is not None:
+        metrics.update({"kept_without_abstract": float(totals["no_abstract"]),
+                        "abstracts_from_pubmed": float(totals["abstract_pubmed"]),
+                        "pubmed_requests": float(totals["pubmed_requests"])})
     for key in ("gate_included", "gate_excluded", "sent_to_llm"):      # screening's embedding gate (30 Nov 2026)
         metrics[key] = float(getattr(services.screener, "gate_counts", {}).get(key, 0) - gate_before.get(key, 0))
     metrics.update(per_case)

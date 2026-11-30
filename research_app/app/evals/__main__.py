@@ -38,7 +38,7 @@ from pathlib import Path
 from app.common.logging import setup_logging
 from app.config import get_settings
 from app.dependencies import (close_resources, get_analysis_service, get_ask_service, get_connection_service, get_current_user_id,
-                              get_reading_service, get_summary_service,
+                              get_reading_service, get_summary_service, get_abstract_filler,
                               get_discovery_service, get_judge_gateway, get_research_service, get_screening_service,
                               get_source_clients)
 from app.domain.errors import NotFoundError
@@ -125,7 +125,8 @@ async def run(args: argparse.Namespace) -> None:
                                 runs=max(1, args.runs), judge=get_judge_gateway(),
                                 screener=get_screening_service(), discovery=get_discovery_service(),
                                 replan=args.replan, asker=get_ask_service(),
-                                summarizer=get_summary_service(), reader=get_reading_service())
+                                summarizer=get_summary_service(), reader=get_reading_service(),
+                                abstracts=get_abstract_filler(store=False))
             try:
                 card = await run_suite(args.suite, cases, services)
             except (FileNotFoundError, ValueError) as e:      # e.g. labels missing or unfinished

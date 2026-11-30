@@ -185,6 +185,19 @@ class Settings(BaseSettings):
     screen_enough_factor: int = 3
     screen_min_yield: float = 0.3
 
+    # --- Missing abstracts from PubMed (30 Nov 2026) ---
+    # After the prefilter, kept papers without an abstract (or one shorter than pubmed_min_abstract_chars) get
+    # PubMed's abstract and publication types ("Randomized Controlled Trial" ...): one efetch per 200 PMIDs; papers
+    # without a PMID but with a DOI look it up first (one esearch per 20 DOIs, at most pubmed_doi_lookup_max DOIs).
+    # Stored on the paper, so later runs reuse it. Never fatal: a failure leaves the papers as they were.
+    pubmed_abstracts_enabled: bool = True
+    pubmed_min_abstract_chars: int = 200          # shorter "abstracts" (a sentence, a journal blurb) count as missing
+    pubmed_doi_lookup: bool = True
+    pubmed_doi_lookup_max: int = 60
+    pubmed_timeout_seconds: float = 20
+    pubmed_miss_ttl_days: float = 30              # "PubMed has no abstract for this PMID / no PMID for this DOI"
+    ncbi_api_key: str | None = None               # optional: 10 NCBI requests a second instead of 3
+
 
 @lru_cache
 def get_settings() -> Settings:

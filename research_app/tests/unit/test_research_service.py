@@ -363,3 +363,38 @@ async def test_reused_readings_are_counted_and_said(saved):
     assert reader.refresh is False
     assert saved["run"][1]["run_stats"]["counts"]["readings_reused"] == 2
     assert any("2 of 5 papers were already read for an earlier topic" in m for m in messages)
+
+
+async def test_missing_abstracts_are_filled_after_the_prefilter_and_before_screening(saved):
+    """The filler gets the kept papers with their database ids, and screening sees what it filled in."""
+    from app.services.abstract_service import AbstractFill
+
+    class FakeFiller:
+        def __init__(self):
+            self.calls = []
+
+        async def fill(self, papers, paper_ids=None):
+            self.calls.append(sorted(paper_ids))
+            papers[0].abstract = "FILLED FROM PUBMED"
+            return AbstractFill(missing=2, fetched=1)
+
+    seen = []
+
+    class SeeingScreener(FakeScreener):
+        async def screen(self, brief, papers):
+            seen.extend(p.abstract for p in papers)
+            return await super().screen(brief, papers)
+
+    filler = FakeFiller()
+    service = ResearchService(FakeDiscovery(), SeeingScreener(), FakeSummarizer(), fake_unit_of_work,
+                              prefilter_keep=40, select_max=10, select_min=3, abstracts=filler)
+    service.load = lambda topic_id, user_id=None: _report()
+    await service.research("triceps", 3)
+    assert filler.calls == [list(range(100, 106))]
+    assert "FILLED FROM PUBMED" in seen
+    counts = saved["run"][1]["run_stats"]["counts"]
+    assert (counts["no_abstract"], counts["abstracts_pubmed"]) == (2, 1)
+
+
+async def _report():
+    return "report"

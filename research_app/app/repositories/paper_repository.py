@@ -79,6 +79,27 @@ class PaperRepository:
         await self.session.flush()
         return paper
 
+    async def fill_abstract(self, paper_id: int, *, abstract: str | None, pub_types: list[str],
+                            pmid: str | None = None) -> bool:
+        """Store an abstract fetched later (PubMed) if it is longer than the stored one, add new index tags, and
+        set the PMID if the paper has none and no other paper owns it. True if anything changed."""
+        paper = await self.get(paper_id)
+        if paper is None:
+            return False
+        changed = False
+        if abstract and len(abstract) > len(paper.abstract or ""):
+            paper.abstract, changed = abstract, True
+        new_tags = [t for t in pub_types if t not in (paper.pub_types or [])]
+        if new_tags:
+            paper.pub_types, changed = list(paper.pub_types or []) + new_tags, True   # JSONB: assign a new list
+        if pmid and paper.pmid is None:
+            owner = await self.find_by_any_id(pmid=pmid)
+            if owner is None:
+                paper.pmid, changed = pmid, True
+        if changed:
+            await self.session.flush()
+        return changed
+
     async def _find_existing(self, record: PaperRecord) -> Paper | None:
         """
         Look ids up ONE AT A TIME in priority order (DOI is the most reliable).

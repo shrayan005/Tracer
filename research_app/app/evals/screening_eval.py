@@ -9,6 +9,8 @@ The worst screening error is a missed relevant paper (it never reaches the repor
 `relevant_recall` is the headline metric.
 """
 
+from collections import Counter
+
 from app.domain.schemas import PaperRecord
 from app.evals.cases import EvalCase
 from app.evals.labels import BUCKETS, SCREENING, load_screening_gold, write_yaml
@@ -70,12 +72,18 @@ async def screening(cases: list[EvalCase], services: Services) -> SuiteResult:
     gold = load_screening_gold()
     before = dict(getattr(services.screener, "gate_counts", {}))
     rows, details = [], []                      # (gold bucket, ai bucket, gold type, checked type, LLM's type)
+    abstract_counts: Counter = Counter()
     for case in cases:
         labels = gold.get(case.name)
         if not labels:
             continue
         candidates = [c for c in case.candidates if c.key in labels]
-        results = await services.screener.screen(case.brief, [c.paper for c in candidates])
+        papers = [c.paper.model_copy(deep=True) for c in candidates]     # the frozen case stays as it was
+        if services.abstracts is not None:         # as research does: missing abstracts from PubMed
+            filled = await services.abstracts.fill(papers)
+            details.append(f"{case.name} · abstracts: {filled.summary()}")
+            abstract_counts.update(no_abstract=filled.missing, pubmed=filled.fetched)
+        results = await services.screener.screen(case.brief, papers)
         for i, c in enumerate(candidates):
             label = labels[c.key]
             s = results.get(i)
@@ -84,7 +92,7 @@ async def screening(cases: list[EvalCase], services: Services) -> SuiteResult:
                 continue
             ai = bucket(s.relevance)
             llm_type = s.study_type
-            s = with_official_type(s, c.paper)                 # the pipeline's check against index tags
+            s = with_official_type(s, papers[i])               # the pipeline's check against index tags
             rows.append((label["gold"], ai, label["study_type"], s.study_type, llm_type))
             if label["gold"] == "relevant" and ai != "relevant":
                 details.append(f"MISSED · {case.name} · {c.paper.title[:80]} → AI {s.relevance}/10: {s.reason}")
@@ -108,6 +116,9 @@ async def screening(cases: list[EvalCase], services: Services) -> SuiteResult:
     }
     for key in ("gate_included", "gate_excluded", "sent_to_llm"):   # the embedding gate's share (30 Nov 2026)
         metrics[key] = float(getattr(services.screener, "gate_counts", {}).get(key, 0) - before.get(key, 0))
+    if services.abstracts is not None:
+        metrics.update({"without_abstract": float(abstract_counts["no_abstract"]),
+                        "abstracts_from_pubmed": float(abstract_counts["pubmed"])})
     if typed:
         metrics["study_type_accuracy"] = share(sum(r[2] == r[3] for r in typed), len(typed))
         metrics["study_type_accuracy_llm_only"] = share(sum(r[2] == r[4] for r in typed), len(typed))

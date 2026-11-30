@@ -33,6 +33,7 @@ from app.repositories.models import Paper, TopicPaper
 from app.repositories.paper_repository import to_record
 from app.repositories.session import UnitOfWork
 from app.repositories.topic_repository import TopicRepository
+from app.services.abstract_service import AbstractFill, AbstractFiller
 from app.services.citations import apa, bibtex, in_text, unique_bibtex_keys
 from app.services.discovery_service import DiscoveryService
 from app.services.fulltext_context import PaperText, paper_text
@@ -53,7 +54,8 @@ class ResearchService:
                  unit_of_work: UnitOfWork, *, prefilter_keep: int = 40, screen_first: int = 20,
                  screen_step: int = 20, select_max: int = 10, select_min: int = 5, fulltext_shortlist: int = 12,
                  fulltext: FullTextService | None = None, synthesis: SynthesisService | None = None,
-                 indexer: IndexService | None = None, screen_enough_factor: int = 1, screen_min_yield: float = 0.0):
+                 indexer: IndexService | None = None, screen_enough_factor: int = 1, screen_min_yield: float = 0.0,
+                 abstracts: AbstractFiller | None = None):
         self.discovery = discovery
         self.screener = screener
         self.reader = reader                     # summary + analysis of each paper, one call, stored per paper
@@ -61,6 +63,7 @@ class ResearchService:
         self.fulltext = fulltext                 # None: summaries from abstracts only (as in milestone 3)
         self.synthesis = synthesis               # None: no claims, quality, connections or gaps (milestone 5)
         self.indexer = indexer                   # None: no passages for questions (step 7.6)
+        self.abstracts = abstracts               # None: papers without an abstract are screened on the title
         self.prefilter_keep = prefilter_keep     # most papers that MAY be screened
         self.screen_first = screen_first         # papers screened in the first round
         self.screen_step = screen_step           # papers per extra round, if not enough were relevant
@@ -114,6 +117,9 @@ class ResearchService:
         kept = prefilter(found.candidates, plan.queries + found.agent_queries, keep=size.prefilter_keep)
         papers = [c.paper for c in kept]
         paper_ids = [id_of[id(c)] for c in kept]
+        filled = await self._fill_abstracts(papers, paper_ids, say)
+        if self.abstracts is not None:
+            lap("abstracts")
 
         screenings, attempted = await self._screen_adaptive(brief, papers, say, enough=size.shortlist)
         lap("screening")
@@ -175,7 +181,9 @@ class ResearchService:
                 "counts": {"found": found.unique_papers, "prefiltered": len(papers),
                            "screened": len(screenings), "skipped": len(papers) - attempted,
                            "shortlisted": len(shortlist.picked), "selected": len(picked),
-                           "full_text": len(texts), "readings_reused": len(read.reused)},
+                           "full_text": len(texts), "readings_reused": len(read.reused),
+                           **({"no_abstract": filled.missing, "abstracts_stored": filled.from_db,
+                               "abstracts_pubmed": filled.fetched} if self.abstracts is not None else {})},
                 "timings_s": timings,
                 "warnings": warnings,
             })
@@ -378,6 +386,16 @@ class ResearchService:
             connections=[c for c in report.connections if any(m.paper == paper.paper_id for m in c.members)],
             labels={p.paper_id: p.in_text for p in report.papers},
             ranks={p.paper_id: p.rank for p in report.papers}, document=document)
+
+    async def _fill_abstracts(self, papers: list[PaperRecord], paper_ids: list[int], say: Progress) -> AbstractFill:
+        """Missing abstracts from PubMed (or stored by an earlier run), before screening reads them. Never fails."""
+        if self.abstracts is None:
+            return AbstractFill()
+        filled = await self.abstracts.fill(papers, paper_ids)
+        if filled.missing:
+            await say(f"{filled.missing} of {len(papers)} papers had no abstract: "
+                      f"{filled.from_db + filled.fetched} filled in ({filled.fetched} from PubMed)")
+        return filled
 
     async def _screen_adaptive(self, brief: str, papers: list[PaperRecord], say: Progress,
                                enough: int | None = None) -> tuple[dict[int, PaperScreening], int]:

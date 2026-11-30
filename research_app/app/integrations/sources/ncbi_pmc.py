@@ -24,17 +24,34 @@ IDCONV_URL = "https://pmc.ncbi.nlm.nih.gov/tools/idconv/api/v1/articles/"
 EFETCH_URL = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi"
 TOOL = "research_app"                 # NCBI asks callers to name their tool (no contact details are sent)
 MIN_INTERVAL_S = 0.34                 # 3 requests a second at most
+MIN_INTERVAL_WITH_KEY_S = 0.11        # 10 a second with an NCBI API key (NCBI_API_KEY)
 PMCID = re.compile(r"PMC(\d+)")
+
+
+class NcbiRateLimit:
+    """Spaces NCBI requests out. ONE instance is shared by every NCBI client of the process (dependencies.py):
+    NCBI counts requests per caller, not per endpoint (idconv, efetch db=pmc and efetch db=pubmed together)."""
+
+    def __init__(self, min_interval_s: float = MIN_INTERVAL_S):
+        self.min_interval_s = min_interval_s
+        self._lock = asyncio.Lock()
+        self._last = 0.0
+
+    async def wait(self) -> None:
+        async with self._lock:
+            wait = self._last + self.min_interval_s - time.monotonic()
+            if wait > 0:
+                await asyncio.sleep(wait)
+            self._last = time.monotonic()
 
 
 class NcbiPmcClient:
     name = "ncbi_pmc"
 
-    def __init__(self, client: httpx.AsyncClient, timeout: float = 30):
+    def __init__(self, client: httpx.AsyncClient, timeout: float = 30, limiter: NcbiRateLimit | None = None):
         self.client = client                     # the SHARED async HTTP client
         self.timeout = timeout
-        self._lock = asyncio.Lock()
-        self._last = 0.0
+        self.limiter = limiter or NcbiRateLimit()
 
     async def find_pmcid(self, *, pmid: str | None = None, doi: str | None = None) -> str | None:
         """'PMC8893218' if PubMed Central has this paper, else None. The PMID is tried first (exact), then the DOI."""
@@ -56,11 +73,7 @@ class NcbiPmcClient:
 
     async def _throttle(self) -> None:
         """Space requests out (the finder looks up ~10 papers at once; NCBI answers 429 above 3/s)."""
-        async with self._lock:
-            wait = self._last + MIN_INTERVAL_S - time.monotonic()
-            if wait > 0:
-                await asyncio.sleep(wait)
-            self._last = time.monotonic()
+        await self.limiter.wait()
 
 
 def json_object(response: httpx.Response, source: str) -> dict:

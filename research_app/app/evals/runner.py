@@ -23,6 +23,7 @@ from app.services.discovery_service import DiscoveryService
 from app.services.reading_service import ReadingService
 from app.services.screening_service import ScreeningService
 from app.services.summary_service import SummaryService
+from app.services.abstract_service import AbstractFiller
 
 from app.evals.cases import EvalCase
 from app.evals.scorecard import Scorecard, StageCost
@@ -42,6 +43,7 @@ class Services:
     asker: AskService | None = None                # ask suite (7.7): retrieval + checked answers
     summarizer: SummaryService | None = None       # reading suite: the OLD way (summary + analysis, 2 calls)
     reader: ReadingService | None = None           # reading suite: the NEW way (1 call)
+    abstracts: AbstractFiller | None = None        # screening + search-recall: missing abstracts from PubMed
 
 
 SuiteResult = tuple[dict[str, float], list[str]]

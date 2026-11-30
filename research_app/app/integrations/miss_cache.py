@@ -24,27 +24,31 @@ def is_permanent(failures: list[str]) -> bool:
 
 
 class MissCache:
-    def __init__(self, redis: aioredis.Redis, ttl_seconds: int = 24 * 3600):
+    """`key` names what is remembered: KEY (no full text, per paper id) by default; the PubMed abstract filler uses
+    its own keys ("no abstract on PubMed" per PMID, "not in PubMed" per DOI)."""
+
+    def __init__(self, redis: aioredis.Redis, ttl_seconds: int = 24 * 3600, key: str = KEY):
         self.redis = redis
         self.ttl_seconds = ttl_seconds
+        self.key = key
 
-    async def get(self, paper_id: int) -> str | None:
+    async def get(self, paper_id: int | str) -> str | None:
         """Why this paper had no full text recently, or None if it should be tried."""
         try:
-            value = await self.redis.get(KEY.format(paper_id=paper_id))
+            value = await self.redis.get(self.key.format(paper_id=paper_id))
         except aioredis.RedisError as e:
             log.warning("miss cache unavailable (get): %s", e)
             return None
         return value.decode() if isinstance(value, bytes) else value
 
-    async def remember(self, paper_id: int, reason: str) -> None:
+    async def remember(self, paper_id: int | str, reason: str) -> None:
         try:
-            await self.redis.set(KEY.format(paper_id=paper_id), reason[:500], ex=self.ttl_seconds)
+            await self.redis.set(self.key.format(paper_id=paper_id), reason[:500], ex=self.ttl_seconds)
         except aioredis.RedisError as e:
             log.warning("miss cache unavailable (set): %s", e)
 
-    async def forget(self, paper_id: int) -> None:
+    async def forget(self, paper_id: int | str) -> None:
         try:
-            await self.redis.delete(KEY.format(paper_id=paper_id))
+            await self.redis.delete(self.key.format(paper_id=paper_id))
         except aioredis.RedisError as e:
             log.warning("miss cache unavailable (delete): %s", e)

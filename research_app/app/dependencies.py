@@ -26,7 +26,8 @@ from app.integrations.llm.providers import build_providers
 from app.integrations.sources.arxiv import ArxivClient
 from app.integrations.sources.base import SourceClient
 from app.integrations.sources.europepmc import EuropePmcClient
-from app.integrations.sources.ncbi_pmc import NcbiPmcClient
+from app.integrations.sources.ncbi_pmc import MIN_INTERVAL_S, MIN_INTERVAL_WITH_KEY_S, NcbiPmcClient, NcbiRateLimit
+from app.integrations.sources.pubmed import PubMedClient
 from app.integrations.sources.openalex import OpenAlexClient
 from app.integrations.sources.semantic_scholar import SemanticScholarClient
 from app.integrations.sources.unpaywall import UnpaywallClient
@@ -40,6 +41,7 @@ from app.repositories.llm_call_repository import LlmCallRepository
 from app.repositories.models import EMBEDDING_DIMENSIONS
 from app.repositories.session import get_engine, get_session_factory, session_scope
 from app.repositories.user_repository import UserRepository
+from app.services.abstract_service import NO_ABSTRACT_KEY, NO_PMID_KEY, AbstractFiller
 from app.services.analysis_service import AnalysisService
 from app.services.ask_service import AskService
 from app.services.auth_service import AuthService, AuthSettings
@@ -176,6 +178,29 @@ def get_source_clients() -> dict[str, SourceClient]:
     return clients
 
 
+@lru_cache
+def get_ncbi_limit() -> NcbiRateLimit:
+    """ONE rate limit for every NCBI client (PMC full texts, PubMed abstracts): NCBI counts requests per caller."""
+    key = get_settings().ncbi_api_key
+    return NcbiRateLimit(MIN_INTERVAL_WITH_KEY_S if key else MIN_INTERVAL_S)
+
+
+def get_abstract_filler(store: bool = True) -> AbstractFiller | None:
+    """Missing abstracts from PubMed after the prefilter (None when PUBMED_ABSTRACTS_ENABLED=false).
+    store=False (evals): nothing read from or saved in the papers table, as for a brand-new topic."""
+    s = get_settings()
+    if not s.pubmed_abstracts_enabled:
+        return None
+    pubmed = PubMedClient(get_http_client(), timeout=s.pubmed_timeout_seconds, api_key=s.ncbi_api_key,
+                          limiter=get_ncbi_limit())
+    ttl = int(s.pubmed_miss_ttl_days * 24 * 3600)
+    return AbstractFiller(pubmed, session_scope if store else None,
+                          no_abstract=MissCache(get_redis(), ttl_seconds=ttl, key=NO_ABSTRACT_KEY),
+                          no_pmid=MissCache(get_redis(), ttl_seconds=ttl, key=NO_PMID_KEY),
+                          min_chars=s.pubmed_min_abstract_chars, doi_lookup=s.pubmed_doi_lookup,
+                          doi_lookup_max=s.pubmed_doi_lookup_max)
+
+
 def get_planning_service() -> PlanningService:
     return PlanningService(get_llm_gateway())
 
@@ -226,7 +251,7 @@ def get_research_service() -> ResearchService:
                            synthesis=get_synthesis_service() if settings.analysis_enabled else None,
                            indexer=get_index_service() if settings.index_enabled else None,
                            screen_enough_factor=settings.screen_enough_factor,
-                           screen_min_yield=settings.screen_min_yield)
+                           screen_min_yield=settings.screen_min_yield, abstracts=get_abstract_filler())
 
 
 def get_api_embedder() -> GeminiEmbedder:
@@ -273,7 +298,7 @@ def get_fulltext_finder() -> FullTextFinder:
     timeout = settings.fulltext_lookup_timeout_seconds
     unpaywall = UnpaywallClient(http, settings.unpaywall_email, timeout=timeout) if settings.unpaywall_email else None
     europepmc = EuropePmcClient(http, timeout=timeout) if settings.europepmc_fulltext else None
-    ncbi = NcbiPmcClient(http, timeout=timeout) if settings.ncbi_pmc_fulltext else None
+    ncbi = NcbiPmcClient(http, timeout=timeout, limiter=get_ncbi_limit()) if settings.ncbi_pmc_fulltext else None
     return FullTextFinder(europepmc, unpaywall, lookup_timeout_s=timeout, pmc_xml=settings.europepmc_fulltext,
                           ncbi=ncbi)
 
