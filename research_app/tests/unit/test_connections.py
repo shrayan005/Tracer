@@ -189,3 +189,123 @@ async def test_service_names_papers_in_finding_and_explanation():
     assert connections[0].finding == "(Roberts et al., 2026) and (Stasinaki et al., 2018) both found gains"
     assert connections[0].why_differ is None                      # agree: no "why they differ"
     assert connections[0].members[0].claim_snapshot.outcome == "peak torque"
+
+
+# ---------- code check: wording from the claims, not the topic ----------
+
+async def test_a_topic_acronym_no_claim_mentions_is_reworded_from_the_claims():
+    # topic 702 as measured: "LLM and CNN" topic, claims that never mention a CNN or an LLM
+    reply = json.dumps({"groups": [{"question": "Does integrating LLMs with CNNs improve strength?",
+                                    "finding": "LLM-CNN hybrids gain strength",
+                                    "members": [{"claim_id": "P1.C1", "stance": "supports"},
+                                                {"claim_id": "P2.C1", "stance": "supports"}]}]})
+    connections, flags = await ConnectionService(LlmGateway([FakeProvider("a", [reply])], sleep=no_sleep)).connect(
+        "Combining an LLM and a CNN for strength", PAPERS)
+    assert connections[0].question == "What do the papers find for peak torque?"     # shortest member outcome
+    assert connections[0].finding == "2 papers report results on peak torque: they point the same way."
+    assert len(flags) == 2 and "'cnn, llm' is from the topic" in flags[0]
+
+
+def test_plain_topic_words_and_terms_the_claims_use_are_kept():
+    from app.domain.schemas import Claim, Connection, ConnectionMember
+    from app.services.connection_service import neutral_wording
+
+    def member(paper, factor, outcome):
+        return ConnectionMember(paper=paper, claim=0, stance="supports", claim_snapshot=Claim(
+            factor=factor, outcome=outcome, direction="increase", population="adults", quote="q"))
+    c = Connection(question="Does EMG feedback improve muscle strength?", relation="agree",
+                   finding="Both found more muscle strength with EMG feedback.",
+                   members=[member(1, "EMG feedback (before vs after)", "1-RM"), member(2, "EMG biofeedback", "torque")])
+    assert neutral_wording([c], "EMG feedback for muscle strength in older adults") == []
+    assert c.question == "Does EMG feedback improve muscle strength?"                # 'muscle': plain topic word
+
+
+def test_a_finding_that_contradicts_the_computed_verdict_is_reworded():
+    from app.domain.schemas import Claim, Connection, ConnectionMember
+    from app.services.connection_service import match_findings
+
+    def member(paper, outcome):
+        return ConnectionMember(paper=paper, claim=0, stance="supports", claim_snapshot=Claim(
+            factor="frequency", outcome=outcome, direction="increase", population="adults", quote="q"))
+    members = [member(1, "muscle hypertrophy"), member(2, "muscle cross-sectional area")]
+    stale = Connection(question="Does frequency increase hypertrophy?", relation="agree", members=members,
+                       finding="Higher frequency shows mixed evidence, while others find no difference.")
+    fine = Connection(question="Q?", relation="agree", members=members, finding="Both report more hypertrophy.")
+    mixed = Connection(question="Q2?", relation="mixed", members=members, finding="All studies found gains.")
+    flags = match_findings([stale, fine, mixed])
+    assert stale.finding == "2 papers report results on muscle hypertrophy: they point the same way."
+    assert fine.finding == "Both report more hypertrophy."
+    assert mixed.finding == "2 papers report results on muscle hypertrophy: some find an effect, others do not."
+    assert len(flags) == 2 and "did not match the verdict (agree)" in flags[0]
+
+
+def test_an_agreement_on_no_effect_says_none_finds_a_difference():
+    from app.domain.schemas import Claim, Connection, ConnectionMember
+    from app.services.connection_service import neutral_finding
+    members = [ConnectionMember(paper=p, claim=0, stance="no effect", claim_snapshot=Claim(
+        factor="frequency", outcome="muscle size", direction="no difference", population="adults", quote="q"))
+        for p in (1, 2, 3)]
+    c = Connection(question="Q?", relation="agree", finding="f", members=members)
+    assert neutral_finding(c, "muscle size") == "3 papers report results on muscle size: none finds a difference."
+
+
+# ---------- opposite directions on the same outcome, and "one study found no difference" (topic 3965) ----------
+
+def caffeine_claims():
+    def claim(direction, outcome="10-km cycling time"):
+        return {"paper": 0, "claim": 0, "direction": direction, "factor": "caffeine vs placebo", "outcome": outcome}
+    return {"P1.C1": {**claim("decrease"), "paper": 1}, "P1.C2": {**claim("decrease"), "paper": 1},
+            "P1.C3": {**claim("increase"), "paper": 1}, "P2.C1": {**claim("increase"), "paper": 2},
+            "P3.C1": {**claim("decrease"), "paper": 3},
+            "P4.C1": {**claim("increase", "time to exhaustion"), "paper": 4}}
+
+
+def test_the_minority_direction_on_the_same_outcome_cannot_share_the_stance():
+    from app.services.connection_service import _fix_opposite_directions
+    members = [{"claim_id": c, "stance": "supports", "paper": p} for c, p in
+               [("P1.C1", 1), ("P1.C2", 1), ("P3.C1", 3), ("P1.C3", 1), ("P2.C1", 2)]]
+    flags = []
+    _fix_opposite_directions(members, caffeine_claims(), flags, "Does caffeine improve 10-km cycling time?")
+    assert [m["stance"] for m in members] == ["supports"] * 3 + ["opposes"] * 2      # 3 faster vs 2 slower
+    assert "P1.C3, P2.C1" in flags[0] and "check it" in flags[0]
+
+
+def test_a_flipped_stance_is_not_flipped_back_by_the_opposes_pass():
+    """The 'supports' pass flips the 2 slower claims to 'opposes'; the 'opposes' pass must only look at the
+    claims the LLM marked 'opposes' (3 faster ones here), or it sees 2 ups vs 3 downs and flips them back."""
+    from app.services.connection_service import _fix_opposite_directions
+    claims = {**caffeine_claims(), **{f"P{p}.C1": {"paper": p, "claim": 0, "direction": "decrease",
+                                                    "factor": "caffeine vs placebo", "outcome": "10-km cycling time"}
+                                      for p in (5, 6, 7)}}
+    members = ([{"claim_id": c, "stance": "supports", "paper": p} for c, p in
+                [("P1.C1", 1), ("P1.C2", 1), ("P3.C1", 3), ("P1.C3", 1), ("P2.C1", 2)]]
+               + [{"claim_id": f"P{p}.C1", "stance": "opposes", "paper": p} for p in (5, 6, 7)])
+    flags = []
+    _fix_opposite_directions(members, claims, flags, "Does caffeine improve 10-km cycling time?")
+    assert [m["stance"] for m in members] == ["supports"] * 3 + ["opposes"] * 2 + ["opposes"] * 3
+    assert len(flags) == 1 and "P1.C3, P2.C1" in flags[0]
+
+
+def test_opposite_directions_on_different_outcomes_are_left_alone():
+    from app.services.connection_service import _fix_opposite_directions
+    members = [{"claim_id": "P3.C1", "stance": "supports", "paper": 3},         # time trial time DOWN = better
+               {"claim_id": "P4.C1", "stance": "supports", "paper": 4}]         # time to exhaustion UP = better
+    flags = []
+    _fix_opposite_directions(members, caffeine_claims(), flags, "Does caffeine improve endurance?")
+    assert [m["stance"] for m in members] == ["supports", "supports"] and flags == []
+
+
+def test_one_study_without_an_effect_contradicts_an_agree_verdict():
+    from app.services.connection_service import finding_contradicts
+    text = "The majority of studies report that caffeine enhances performance, though one study observed no significant difference."
+    assert finding_contradicts(text, "agree")
+    assert finding_contradicts("Most show gains, but another trial did not find one.", "agree")
+    assert not finding_contradicts("Neither study found a difference, though no significant difference is a result too.",
+                                   "agree", all_no_effect=True)            # agreeing on no effect may say so
+    assert not finding_contradicts("Both studies report faster cycling with caffeine.", "agree")
+
+
+def test_all_examined_studies_contradicts_a_contradict_verdict():
+    from app.services.connection_service import finding_contradicts
+    assert finding_contradicts("All examined studies report that caffeine reduces 10-km cycling time.", "contradict")
+    assert not finding_contradicts("All examined studies differ: some faster, while others slower.", "contradict")

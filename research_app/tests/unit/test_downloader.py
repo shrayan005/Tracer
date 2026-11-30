@@ -11,7 +11,7 @@ from app.domain.errors import DownloadError
 from app.integrations.downloader import SafeDownloader, sniff
 
 PDF = b"%PDF-1.7\n" + b"x" * 1000 + b"\n%%EOF"
-XML = b'<?xml version="1.0"?>\n<!DOCTYPE article PUBLIC "-//NLM//DTD JATS">\n<article></article>'
+XML = b'<?xml version="1.0"?>\n<!DOCTYPE article PUBLIC "-//NLM//DTD JATS">\n<article><body><p>Text.</p></body></article>'
 HTML = b"<!DOCTYPE html><html><body>Please log in</body></html>"
 
 # fake DNS: host -> addresses
@@ -123,6 +123,14 @@ async def test_http_error_status():
         await downloader(routes).download("https://papers.example.org/a.pdf", "pdf")
 
 
+async def test_xml_without_the_article_body_is_refused():
+    # PubMed Central's answer for an article it may not share as XML: metadata only, no <body>
+    metadata_only = b'<?xml version="1.0"?><pmc-articleset><article><front><title>T</title></front></article>'
+    routes = {"https://papers.example.org/a.xml": httpx.Response(200, content=metadata_only + b"</pmc-articleset>")}
+    with pytest.raises(DownloadError, match="XML without the article body"):
+        await downloader(routes).download("https://papers.example.org/a.xml", "xml")
+
+
 async def test_html_login_page_instead_of_pdf_is_refused():
     routes = {"https://papers.example.org/a.pdf":
               httpx.Response(200, headers={"content-type": "application/pdf"}, content=HTML)}   # lying header
@@ -137,3 +145,63 @@ def test_sniff():
     assert sniff(b"\xef\xbb\xbf<article>x</article>") == "xml"
     assert sniff(HTML) is None
     assert sniff(b"PK\x03\x04 zip file") is None
+
+
+# ---------- open-access landing pages: the page's own citation_pdf_url tag (26 Nov 2026) ----------
+
+LANDING = (b'<!doctype html><html><head><meta content="/bitstreams/42/download" name="citation_pdf_url">'
+           b'<title>Item</title></head><body>An author copy</body></html>')
+
+
+async def test_a_landing_page_leads_to_the_pdf_it_names():
+    calls = []
+    routes = {"https://papers.example.org/items/42": httpx.Response(200, content=LANDING),
+              "https://papers.example.org/bitstreams/42/download": httpx.Response(200, content=PDF)}
+    result = await downloader(routes, calls=calls).download_via_landing("https://papers.example.org/items/42")
+    assert result.kind == "pdf" and result.final_url == "https://papers.example.org/bitstreams/42/download"
+    assert calls == ["https://papers.example.org/items/42", "https://papers.example.org/bitstreams/42/download"]
+
+
+async def test_a_landing_page_without_the_tag_or_with_a_private_pdf_is_refused():
+    plain = {"https://papers.example.org/a": httpx.Response(200, content=b"<html><body>Login</body></html>")}
+    with pytest.raises(DownloadError, match="names no PDF"):
+        await downloader(plain).download_via_landing("https://papers.example.org/a")
+    sneaky = {"https://papers.example.org/b": httpx.Response(200, content=(
+        b'<html><meta name="citation_pdf_url" content="http://169.254.169.254/latest/meta-data"></html>'))}
+    with pytest.raises(DownloadError, match="non-public"):          # the SSRF guard covers the named PDF too
+        await downloader(sneaky).download_via_landing("https://papers.example.org/b")
+
+
+def test_citation_pdf_url_reads_the_tag_in_any_attribute_order():
+    from app.integrations.downloader import citation_pdf_url
+    page = b'<meta name="citation_pdf_url" content="https://efsupit.ro/download/1330/1330?a=1&amp;b=2"/>'
+    assert citation_pdf_url(page, "https://efsupit.ro/view/1330") == "https://efsupit.ro/download/1330/1330?a=1&b=2"
+    assert citation_pdf_url(LANDING, "https://repo.ac.uk/items/42") == "https://repo.ac.uk/bitstreams/42/download"
+    assert citation_pdf_url(b'<meta name="citation_title" content="x">', "https://a.org/") is None
+
+
+async def test_a_landing_url_that_redirects_to_a_big_pdf_gets_the_full_file_limit():
+    # 30 Nov 2026: read with the 3 MB page cap, a 5 MB PDF behind a landing URL failed as "too large",
+    # and that was remembered as a permanent miss for 24 h
+    import app.integrations.downloader as dl
+    big = PDF + b"y" * 9_000
+    routes = {"https://papers.example.org/items/7": httpx.Response(302, headers={"location": "/files/7.pdf"}),
+              "https://papers.example.org/files/7.pdf": httpx.Response(200, content=big)}
+    original, dl.PAGE_MAX_BYTES = dl.PAGE_MAX_BYTES, 4_000                     # the PDF is over the page cap
+    try:
+        result = await downloader(routes, max_bytes=50_000).download_via_landing("https://papers.example.org/items/7")
+    finally:
+        dl.PAGE_MAX_BYTES = original
+    assert result.kind == "pdf" and result.data == big
+
+
+async def test_a_landing_page_over_the_page_cap_is_still_refused():
+    import app.integrations.downloader as dl
+    page = LANDING + b"<!-- padding -->" * 1_000
+    routes = {"https://papers.example.org/items/8": httpx.Response(200, content=page)}
+    original, dl.PAGE_MAX_BYTES = dl.PAGE_MAX_BYTES, 4_000
+    try:
+        with pytest.raises(DownloadError, match="landing page too large"):
+            await downloader(routes, max_bytes=50_000).download_via_landing("https://papers.example.org/items/8")
+    finally:
+        dl.PAGE_MAX_BYTES = original

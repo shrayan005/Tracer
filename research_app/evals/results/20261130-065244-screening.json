@@ -1,0 +1,61 @@
+{
+ "suite": "screening",
+ "run_id": 1796021564,
+ "started_at": "2026-11-30T06:52:44.343095Z",
+ "seconds": 14.8,
+ "cases": [
+  "creatine",
+  "triceps"
+ ],
+ "settings": {
+  "analysis_version": "r1-fa3beafcb6",
+  "judge": "groq",
+  "provider_order": "groq,gemini,openrouter",
+  "routes": "analyze->gemini,chat->gemini,connect->groq,draft->gemini,gaps->gemini,read->gemini,summarize->gemini",
+  "groq_model": "openai/gpt-oss-120b",
+  "gemini_model": "gemini-3.5-flash-lite",
+  "results_per_query": "15",
+  "prefilter_keep": "40"
+ },
+ "metrics": {
+  "papers": 60.0,
+  "relevant_recall": 0.7741935483870968,
+  "relevant_precision": 0.9230769230769231,
+  "bucket_accuracy": 0.7,
+  "gold_relevant": 31.0,
+  "gate_included": 0.0,
+  "gate_excluded": 0.0,
+  "sent_to_llm": 60.0,
+  "study_type_accuracy": 0.875,
+  "study_type_accuracy_llm_only": 0.875
+ },
+ "details": [
+  "STUDY TYPE · creatine · Muscle Mass and Fat Reduction: Do Creatine and Whey Protein Supplement: AI randomized_trial, you narrative_review",
+  "FALSE RELEVANT · creatine · Comparative Effects of Guanidinoacetic Acid and Creatine on Body Composition, Mu → AI 8/10, you: partly",
+  "MISSED · creatine · The power of creatine plus resistance training for healthy aging: enhancing phys → AI 5/10: Broad review of creatine plus resistance training for aging, includes strength but also other outcomes, less focused on dosage mechanisms.",
+  "MISSED · triceps · Muscle Fatigue in the Three Heads of Triceps Brachii During Intensity and Speed  → AI 5/10: Examines fatigue and endurance of TB heads during push‑down exercise, offering limited insight into mechanical behavior and force generation.",
+  "MISSED · triceps · Voluntary activation of biceps-to-triceps and deltoid-to-triceps transfers in qu → AI 4/10: Focuses on voluntary activation of transferred muscles in quadriplegia, only tangentially related to normal TB mechanics.",
+  "MISSED · triceps · Early Phase Adaptations in Strength, Muscle Size, and Co-activation Following Re → AI 4/10: Looks at early strength and EMG changes after training, with limited focus on TB force generation mechanisms.",
+  "MISSED · triceps · Changes in Strength, Endurance, and Fatigue During a Resistance-Training Program → AI 4/10: Tracks endurance and fatigue during resistance training of elbow extensors, offering indirect relevance to mechanical behavior.",
+  "MISSED · triceps · Triceps Brachii Muscle Strength and Architectural Adaptations with Resistance Tr → AI 3/10: Investigates strength and architectural changes with different fascicle lengths, only loosely connected to TB force mechanics.",
+  "MISSED · triceps · Strategies for muscle activation during isometric torque generation at the human → AI 5/10: It investigates muscle activation and isometric torque generation at the elbow, including elbow extension.",
+  "FALSE RELEVANT · triceps · Biomechanics of the Elbow During Baseball Pitching → AI 6/10, you: partly"
+ ],
+ "cost": {
+  "embed · gemini": {
+   "calls": 1,
+   "tokens": 43,
+   "seconds": 0.496
+  },
+  "screen · gemini": {
+   "calls": 3,
+   "tokens": 7693,
+   "seconds": 7.068
+  },
+  "screen · groq": {
+   "calls": 3,
+   "tokens": 8369,
+   "seconds": 6.086
+  }
+ }
+}

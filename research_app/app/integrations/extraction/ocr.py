@@ -6,7 +6,8 @@ Tesseract) and returns the same PDF with an invisible text layer behind each pag
 extractor (pdf.py) can then read it like any other PDF.
 
     free + private  runs on this machine: uploads never leave it
-    slow            about 1-3 s per page on a CPU, so ONLY used when a PDF has no text (never for normal PDFs)
+    slow            about 1-3 s per page on a CPU, so ONLY used when a PDF has no text, or text so garbled
+                    (an old publisher's OCR) it can't be quoted (text_quality.py); never for normal PDFs
     safe            a separate process with a time limit: a huge or broken scan is killed, the worker lives on
 
 Install it in WSL once:   sudo apt install -y ocrmypdf        (brings Tesseract + English)
@@ -26,7 +27,7 @@ log = get_logger(__name__)
 
 
 class Ocr(Protocol):
-    async def ocr(self, data: bytes) -> bytes: ...
+    async def ocr(self, data: bytes, *, replace_text: bool = False) -> bytes: ...
 
 
 class OcrMyPdf:
@@ -36,10 +37,12 @@ class OcrMyPdf:
         self.language = language         # Tesseract language(s), e.g. "eng" or "eng+deu" (needs the language pack)
         self.jobs = jobs                 # pages recognised at the same time (CPU cores)
 
-    async def ocr(self, data: bytes) -> bytes:
-        """The PDF with a text layer added. '-' '-' = read the PDF from stdin, write the result to stdout."""
+    async def ocr(self, data: bytes, *, replace_text: bool = False) -> bytes:
+        """The PDF with a text layer added. '-' '-' = read the PDF from stdin, write the result to stdout.
+        replace_text=True: the PDF HAS a text layer but it is garbled (old OCR): every page is recognised
+        again and the old layer is thrown away (--force-ocr). Otherwise pages with text are kept (--skip-text)."""
         process = await asyncio.create_subprocess_exec(
-            self.binary, "--skip-text",              # pages that already have text are left as they are
+            self.binary, "--force-ocr" if replace_text else "--skip-text",
             "--output-type", "pdf", "--optimize", "0",   # no PDF/A conversion, no image optimising: faster
             "-l", self.language, "--jobs", str(self.jobs), "--quiet", "-", "-",
             stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,

@@ -1,10 +1,12 @@
 """Data access for paper_chunks: the passages questions are answered from (step 7.6)."""
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.repositories.models import PaperChunk
 from app.services.chunking import Passage
+
+LOCK_SPACE = 7601            # first key of this table's advisory locks (the second is the paper id)
 
 
 class ChunkRepository:
@@ -21,7 +23,11 @@ class ChunkRepository:
         return {paper_id: version for paper_id, version in rows}
 
     async def replace(self, paper_id: int, passages: list[Passage], vectors: list[list[float]], version: str) -> None:
-        """A paper's passages, all new: old ones (another version) are removed in the same transaction."""
+        """A paper's passages, all new: old ones (another version) are removed in the same transaction.
+        One writer per paper at a time (a transaction-scoped advisory lock): two jobs indexing the same paper
+        would otherwise both delete, then both insert, and the paper's passages would be doubled."""
+        await self.session.execute(text("SELECT pg_advisory_xact_lock(:space, :paper_id)"),
+                                   {"space": LOCK_SPACE, "paper_id": paper_id})
         await self.session.execute(delete(PaperChunk).where(PaperChunk.paper_id == paper_id))
         self.session.add_all(PaperChunk(paper_id=paper_id, position=p.position, kind=p.kind, title=p.title,
                                         text=p.text, embedding=v, index_version=version)

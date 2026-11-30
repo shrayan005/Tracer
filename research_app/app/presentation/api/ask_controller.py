@@ -10,7 +10,9 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from app.dependencies import get_ask_service, get_job_service, require_user_id
-from app.domain.errors import AppError, LlmError
+from app.domain.errors import (AllProvidersFailed, AppError, AuthError, ConflictError, FileTooLargeError,
+                               ForbiddenError, InvalidInputError, LlmError, NotFoundError, NotReadyError,
+                               ProviderRateLimited, TooManyAttemptsError)
 from app.domain.schemas import AskResult, ChatInfo, JobInfo, Readiness, SearchHit
 from app.integrations.llm.run_context import user_scope
 from app.presentation.api.sse import sse, stream
@@ -44,7 +46,8 @@ async def ask(topic_id: int, body: AskRequest, asking: AskService = Depends(get_
                                              "writing: text ({index, text}: a sentence so far), sentence "
                                              "({index, part}: finished and checked; part null = dropped), "
                                              "reset (forget the preview); then done (the AskResult) or "
-                                             "error ({detail})"}})
+                                             "error ({detail, status, retry_after?}: status is the HTTP "
+                                             "status it would have had, e.g. 429 = the AI is busy)"}})
 async def ask_stream(topic_id: int, body: AskRequest, asking: AskService = Depends(get_ask_service),
                      jobs: JobService = Depends(get_job_service),
                      user_id: int = Depends(require_user_id)) -> StreamingResponse:
@@ -61,16 +64,43 @@ async def ask_stream(topic_id: int, body: AskRequest, asking: AskService = Depen
             try:
                 async for event, data in steps:
                     yield sse(event, data)
-            except LlmError:                         # raw provider messages are not for users
+            except LlmError as e:                    # raw provider messages are not for users
                 log.exception("answer stream: the LLM failed")
-                yield sse("error", {"detail": "the AI service is busy or unavailable right now; please try again in a minute"})
+                yield sse("error", {"detail": "the AI service is busy or unavailable right now; please try again in a minute",
+                                    "status": llm_error_status(e)})
             except AppError as e:                    # our other errors have messages meant for the user
-                yield sse("error", {"detail": str(e)})
+                yield sse("error", stream_error(e))
             except Exception:
                 log.exception("answer stream failed")
-                yield sse("error", {"detail": "something went wrong while answering; please try again"})
+                yield sse("error", {"detail": "something went wrong while answering; please try again",
+                                    "status": status.HTTP_500_INTERNAL_SERVER_ERROR})
 
     return stream(events())
+
+
+def llm_error_status(error: LlmError) -> int:
+    """429 when the AI is busy or out of quota (rate-limited, or every provider failed), 503 when it is down
+    or broke off: in an SSE `error` event, so the UI shows "wait and try again" instead of a generic failure."""
+    limited = isinstance(error, ProviderRateLimited) or (
+        isinstance(error, AllProvidersFailed) and any(isinstance(e, ProviderRateLimited) for e in error.errors))
+    return status.HTTP_429_TOO_MANY_REQUESTS if limited else status.HTTP_503_SERVICE_UNAVAILABLE
+
+
+def stream_error(error: AppError) -> dict:
+    """An error raised mid-stream as the `error` event's data: its message, and the HTTP status it would have had
+    before the stream started (the same mapping as main.add_error_handlers; the stream itself is already 200)."""
+    data: dict = {"detail": str(error), "status": status.HTTP_500_INTERNAL_SERVER_ERROR}
+    for kind, code in ((NotReadyError, status.HTTP_409_CONFLICT), (NotFoundError, status.HTTP_404_NOT_FOUND),
+                       (ConflictError, status.HTTP_409_CONFLICT), (AuthError, status.HTTP_401_UNAUTHORIZED),
+                       (ForbiddenError, status.HTTP_403_FORBIDDEN), (FileTooLargeError, status.HTTP_413_CONTENT_TOO_LARGE),
+                       (InvalidInputError, status.HTTP_400_BAD_REQUEST),
+                       (TooManyAttemptsError, status.HTTP_429_TOO_MANY_REQUESTS)):
+        if isinstance(error, kind):
+            data["status"] = code
+            break
+    if isinstance(error, TooManyAttemptsError):
+        data["retry_after"] = error.retry_after
+    return data
 
 
 @router.get("/topics/{topic_id}/readiness", response_model=Readiness)

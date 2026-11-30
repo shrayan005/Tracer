@@ -23,6 +23,7 @@ Eval command line (milestone 6).
     python -m app.evals run ask-agent             the same questions, answered by the research agent (compare)
     python -m app.evals run ask-multi             multi-part questions (gold/ask_multipart.yaml): every part covered?
     python -m app.evals run ask-agent-multi       the same, answered by the research agent
+    python -m app.evals run reading               summary + analysis (2 calls) vs one reading (1 call), same texts
     python -m app.evals compare A.json B.json     what changed between two runs
 
 Evals cost tokens and take minutes, so they are run on purpose (before and after a change),
@@ -37,10 +38,11 @@ from pathlib import Path
 from app.common.logging import setup_logging
 from app.config import get_settings
 from app.dependencies import (close_resources, get_analysis_service, get_ask_service, get_connection_service, get_current_user_id,
+                              get_reading_service, get_summary_service,
                               get_discovery_service, get_judge_gateway, get_research_service, get_screening_service,
                               get_source_clients)
 from app.domain.errors import NotFoundError
-from app.evals import (appraisal, ask_eval, connections_eval, grounding, recall, screening_eval,  # noqa: F401
+from app.evals import (appraisal, ask_eval, connections_eval, grounding, reading_eval, recall, screening_eval,  # noqa: F401
                        stability)
 from app.evals.connections_eval import prefill_connections
 from app.evals.appraisal import prefill as prefill_appraisal
@@ -122,7 +124,8 @@ async def run(args: argparse.Namespace) -> None:
             services = Services(analysis=get_analysis_service(), connection=get_connection_service(),
                                 runs=max(1, args.runs), judge=get_judge_gateway(),
                                 screener=get_screening_service(), discovery=get_discovery_service(),
-                                replan=args.replan, asker=get_ask_service())
+                                replan=args.replan, asker=get_ask_service(),
+                                summarizer=get_summary_service(), reader=get_reading_service())
             try:
                 card = await run_suite(args.suite, cases, services)
             except (FileNotFoundError, ValueError) as e:      # e.g. labels missing or unfinished

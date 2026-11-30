@@ -68,6 +68,7 @@ async def screening(cases: list[EvalCase], services: Services) -> SuiteResult:
     if services.screener is None:
         raise ValueError("the screening suite needs a screener")
     gold = load_screening_gold()
+    before = dict(getattr(services.screener, "gate_counts", {}))
     rows, details = [], []                      # (gold bucket, ai bucket, gold type, checked type, LLM's type)
     for case in cases:
         labels = gold.get(case.name)
@@ -105,6 +106,8 @@ async def screening(cases: list[EvalCase], services: Services) -> SuiteResult:
         "bucket_accuracy": share(sum(r[0] == r[1] for r in rows), len(rows)),
         "gold_relevant": float(len(gold_relevant)),
     }
+    for key in ("gate_included", "gate_excluded", "sent_to_llm"):   # the embedding gate's share (30 Nov 2026)
+        metrics[key] = float(getattr(services.screener, "gate_counts", {}).get(key, 0) - before.get(key, 0))
     if typed:
         metrics["study_type_accuracy"] = share(sum(r[2] == r[3] for r in typed), len(typed))
         metrics["study_type_accuracy_llm_only"] = share(sum(r[2] == r[4] for r in typed), len(typed))

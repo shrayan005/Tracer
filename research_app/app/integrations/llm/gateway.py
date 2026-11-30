@@ -27,6 +27,7 @@ over several free-tier rate limits (e.g. screening on groq, summaries on gemini)
 """
 
 import asyncio
+import hashlib
 import json
 import random
 import time
@@ -44,6 +45,9 @@ from app.integrations.llm.run_context import current_run_id, current_user_id
 
 log = get_logger(__name__)
 T = TypeVar("T", bound=BaseModel)
+# an ok call's note in llm_calls.error when the provider served part of the prompt from its cache:
+# "cached_tokens=1234" (query: error LIKE 'cached_tokens=%')
+CACHED_NOTE = "cached_tokens="
 UsageSink = Callable[[LlmCallRecord], Awaitable[None]]   # async: saving to the DB is awaited
 # one try against one provider: (provider, attempt number, start time) -> a result, or raises ProviderError
 Attempt = Callable[[ChatProvider, int, float], Awaitable[Any]]
@@ -235,8 +239,15 @@ class LlmGateway:
         latency = time.perf_counter() - start
         billed_output = response.output_tokens + response.thinking_tokens
         cost = provider.cost(response.input_tokens, billed_output)
+        cached = getattr(response, "cached_tokens", 0) or 0
+        note = None
+        if cached:
+            # llm_calls has no column for it (yet): the count goes in the note, as "cached_tokens=N", and the log
+            note = f"{CACHED_NOTE}{cached}"
+            log.info("%s on %s: %d of %d input tokens served from the provider's prompt cache",
+                     call.purpose, provider.name, cached, response.input_tokens)
         await self._record(call.purpose, provider, attempt, start, call.run_id, response=response, cost=cost,
-                           messages=call.messages)
+                           messages=call.messages, note=note)
         return LlmResult(
             text=response.text, provider=provider.name, model=provider.model,
             finish_reason=response.finish_reason, input_tokens=response.input_tokens,
@@ -322,6 +333,15 @@ class LlmGateway:
 def render_messages(messages: list[dict]) -> str:
     """A chat as plain text: '### system' / '### user' headers followed by each message."""
     return "\n\n".join(f"### {m.get('role', '?')}\n{m.get('content', '')}" for m in messages)
+
+
+def cache_key(version: str, provider: str, model: str, messages: list[dict], schema: type[BaseModel]) -> str:
+    """A fingerprint of one structured request exactly as complete_structured() would send it (the prompt with its
+    schema instruction), plus the caller's prompt version and the model that would answer it. Two requests with the
+    same key get the same question: a stored answer to the first may stand in for the second."""
+    payload = json.dumps([version, provider, model, _with_schema_instruction(messages, schema)],
+                         ensure_ascii=False, sort_keys=True)
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
 def extract_json(text: str) -> str:

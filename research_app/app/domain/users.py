@@ -1,0 +1,34 @@
+"""Users and their LLM usage."""
+
+from datetime import datetime
+
+from pydantic import BaseModel
+
+
+# ---------- Users (step 7.3) ----------
+
+class UserInfo(BaseModel):
+    """Who is logged in (never the password hash)."""
+    id: int
+    email: str
+    display_name: str | None = None
+
+
+class ProviderUsage(BaseModel):
+    """One LLM provider's share of a user's calls today: which provider did the work, and which one fails."""
+    provider: str                    # groq / gemini / openrouter
+    ok_calls: int
+    failed_calls: int                # 429s, timeouts, 5xx... (each attempt counts; the gateway may have recovered)
+    tokens: int                      # successful calls, embeddings left out (as in the budget)
+    last_error: str | None = None
+    last_error_at: datetime | None = None
+
+
+class UsageInfo(BaseModel):
+    """A user's LLM use today (UTC) against their daily budget (step 7.4)."""
+    tokens_today: int
+    cost_today_usd: float
+    daily_budget: int                # 0 = no limit
+    remaining: int | None            # None = no limit
+    resets_at: datetime              # next midnight UTC
+    providers: list[ProviderUsage] = []

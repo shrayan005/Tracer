@@ -32,8 +32,8 @@ from app.integrations.llm.gateway import LlmGateway
 from app.repositories.document_repository import DocumentRepository
 from app.repositories.models import DocumentSection, Paper
 from app.repositories.paper_repository import PaperRepository
+from app.repositories.session import UnitOfWork
 from app.repositories.topic_repository import TopicRepository
-from app.services.discovery_service import UnitOfWork
 from app.services.extraction_service import ExtractionService
 from app.services.index_service import IndexService
 
@@ -74,10 +74,12 @@ class UploadProcessor:
         result = await self.extractor.extract(document_id)
         if result.status == "failed" and result.scanned:
             if self.ocr is None:
-                raise ExtractionError("this PDF is scanned (its pages are pictures, with no text) and OCR is not "
-                                      "set up on the server, so it can't be read")
-            await say("this PDF is scanned: recognising its text with OCR (about 1-3 s per page)...")
-            result = await self.extractor.extract_with_ocr(document_id, self.ocr)
+                why = ("its text is garbled (an old, broken OCR)" if result.garbled
+                       else "this PDF is scanned (its pages are pictures, with no text)")
+                raise ExtractionError(f"{why} and OCR is not set up on the server, so it can't be read")
+            what = "its text is garbled (an old OCR)" if result.garbled else "this PDF is scanned"
+            await say(f"{what}: recognising its text with OCR (about 1-3 s per page)...")
+            result = await self.extractor.extract_with_ocr(document_id, self.ocr, replace_text=result.garbled)
         if result.status == "failed":
             raise ExtractionError(f"could not read this PDF: {result.error}")
         await say(f"read {result.sections} sections ({result.characters:,} characters)")

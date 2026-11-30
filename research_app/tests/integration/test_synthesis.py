@@ -57,10 +57,16 @@ class FakeConnector:
         return [Connection(question="Does training increase strength?", relation="agree", finding="yes",
                            members=members)], ["a connection flag"]
 
+    async def connect_reusing(self, brief, papers, reuse):
+        return *(await self.connect(brief, papers)), None
+
 
 class FakeGaps:
     async def find(self, brief, papers, field="general"):
         return EvidenceGaps(n_papers=len(papers), gaps=["No study reports blinding."])
+
+    async def find_reusing(self, brief, papers, field="general", reuse=None):
+        return await self.find(brief, papers, field), None
 
 
 @pytest.fixture
@@ -189,3 +195,37 @@ async def test_analyze_topic_runs_synthesis_for_an_existing_topic(session):
     report = await research.analyze_topic(topic.id, topic.user_id)
     assert report.gaps is not None and len(report.connections) == 1
     assert analyzer.asked == [sorted(p.id for p in papers)]
+
+
+# ---------- connections + gap write-up: no LLM call when nothing changed (30 Nov 2026) ----------
+
+async def test_unchanged_papers_reuse_the_connections_and_the_write_up(session):
+    import json
+
+    from app.integrations.llm.gateway import LlmGateway
+    from app.services.connection_service import ConnectionService
+    from app.services.gap_service import GapService
+    from tests.fakes import FakeProvider
+
+    async def no_sleep(_s):
+        pass
+    grouping = json.dumps({"groups": [{"question": "Does training increase strength?", "finding": "both gained",
+                                       "members": [{"claim_id": "P1.C1", "stance": "supports"},
+                                                   {"claim_id": "P2.C1", "stance": "supports"}]}]})
+    write_up = json.dumps({"summary": "No study reports blinding.", "next_studies": ["A blinded trial."]})
+    connect_llm, gaps_llm = FakeProvider("a", [grouping] * 3), FakeProvider("a", [write_up] * 3)
+    topic, papers = await make_topic(session)
+    service = SynthesisService(FakeAnalyzer({papers[0].id: 25, papers[1].id: 7}),
+                               ConnectionService(LlmGateway([connect_llm], sleep=no_sleep)),
+                               GapService(LlmGateway([gaps_llm], sleep=no_sleep)), uow_for(session))
+    await service.run(topic.id, "brief", "sport_biomechanics", inputs(papers))
+    first = await ResearchService(None, None, None, uow_for(session)).load(topic.id)
+    await service.run(topic.id, "brief", "sport_biomechanics", inputs(papers))
+    assert (connect_llm.calls, gaps_llm.calls) == (1, 1)                    # 2nd run: same input, no LLM call
+    second = await ResearchService(None, None, None, uow_for(session)).load(topic.id)
+    assert second.connections == first.connections and second.gaps == first.gaps
+
+    await service.run(topic.id, "another brief", "sport_biomechanics", inputs(papers))
+    assert (connect_llm.calls, gaps_llm.calls) == (2, 2)                    # the prompt changed: asked again
+    await service.run(topic.id, "another brief", "sport_biomechanics", inputs(papers), refresh=True)
+    assert (connect_llm.calls, gaps_llm.calls) == (3, 3)                    # refresh: always asked again

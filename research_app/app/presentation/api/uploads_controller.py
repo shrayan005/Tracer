@@ -7,11 +7,16 @@ library, and we can stop reading the moment it passes the size limit. The browse
           {method: "POST", body: file, headers: {"Content-Type": "application/pdf"}})
 """
 
-from fastapi import APIRouter, Depends, Query, Request, status
+from collections.abc import AsyncIterator
 
-from app.dependencies import get_upload_service, require_user_id
+from fastapi import APIRouter, Depends, Query, Request, status
+from fastapi.responses import StreamingResponse
+
+from app.dependencies import get_job_service, get_upload_service, require_user_id
 from app.domain.errors import FileTooLargeError
 from app.domain.schemas import JobInfo, UploadInfo
+from app.presentation.api.sse import keep_alive, retry_after, sse, stream
+from app.services.job_service import ACTIVE, JobService
 from app.services.upload_service import UploadService
 
 router = APIRouter(prefix="/api/topics", tags=["uploads"])
@@ -51,6 +56,37 @@ async def list_uploads(topic_id: int, uploads: UploadService = Depends(get_uploa
                        user_id: int = Depends(require_user_id)) -> list[UploadInfo]:
     """The topic's uploaded PDFs, newest first: queued / running / failed (with why) / ready."""
     return await uploads.list(user_id, topic_id)
+
+
+@router.get("/{topic_id}/uploads/events", response_class=StreamingResponse,
+            responses={200: {"content": {"text/event-stream": {}},
+                             "description": "event `job` (a JobInfo) for each of the topic's upload jobs that is "
+                                            "queued or running, now and after every change; event `idle` when "
+                                            "none is left (the stream then ends: close it); keep-alive comments "
+                                            "in between"}})
+async def upload_events(topic_id: int, uploads: UploadService = Depends(get_upload_service),
+                        jobs: JobService = Depends(get_job_service),
+                        user_id: int = Depends(require_user_id)) -> StreamingResponse:
+    """Follow ALL of the topic's PDFs being read over ONE stream (Server-Sent Events), instead of asking
+    GET /uploads again and again, or one stream per file (a browser allows only ~6 connections per server).
+    404 before the stream starts if the topic is not yours; only your own jobs are ever sent. Ends with
+    `idle` when nothing is being read, or after a minute (the browser then reconnects by itself)."""
+    await uploads.list(user_id, topic_id)                       # the same ownership check as GET /uploads: 404
+    updates = jobs.follow_uploads(user_id, topic_id)
+
+    async def events() -> AsyncIterator[str]:
+        yield retry_after(1000)
+        latest: dict[int, JobInfo] = {}
+        async for info in updates:
+            if info is None:
+                yield keep_alive()
+                continue
+            latest[info.id] = info
+            yield sse("job", info)
+        if not any(i.status in ACTIVE for i in latest.values()):
+            yield sse("idle", {})                               # nothing left to follow: the browser closes
+
+    return stream(events())
 
 
 @router.delete("/{topic_id}/uploads/{document_id}", status_code=status.HTTP_204_NO_CONTENT)

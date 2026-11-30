@@ -11,6 +11,8 @@ Rules (in order):
   3. otherwise the LLM's type stays (most papers have no specific tag)
 """
 
+from app.domain.schemas import AnalyzedPaper
+
 SPECIFIC = (  # (study type, tags that mean it), most specific first
     ("meta_analysis", {"meta-analysis", "metaanalysis"}),
     ("systematic_review", {"systematic review", "systematicreview"}),
@@ -38,3 +40,32 @@ def reconcile(llm_type: str, pub_types: list[str]) -> tuple[str, str | None]:
     if official is None and tags & GENERIC_REVIEW and llm_type in PRIMARY_DESIGNS:
         return "narrative_review", f"indexed as a review, not the AI's guess ({llm_type})"
     return llm_type, None
+
+
+# ---------- the design label checked against the FULL TEXT (after the analysis) ----------
+# Screening labels the design from the title and abstract only. Measured 26 Nov 2026 (topic 3149): Gabel et al. 2018,
+# a single-arm pilot (23 adults, no randomisation, no control group), was labelled "randomized_trial", so its trust
+# started at 4 (+1 well cited = 5) and a 2/7 quality score could only lower it one step: "High -> high".
+
+CODE_SET_DESIGNS = {"non_randomized_trial", "single_arm_trial"}     # only checked_design() gives these
+
+
+def checked_design(study_type: str, pub_types: list[str], analyzed: AnalyzedPaper | None
+                   ) -> tuple[str, str | None]:
+    """(design to use, note) once the full text was analysed. A "randomized_trial" whose full text quotes no
+    randomisation becomes a non-randomised trial (with a quoted control group) or a single-arm trial (without).
+    An official PubMed tag still wins, and an abstract-only analysis changes nothing (an abstract may simply not
+    mention randomisation)."""
+    if study_type in CODE_SET_DESIGNS:      # already relabelled by an earlier check (e.g. the report loader):
+        study_type = "randomized_trial"     # judge again from the screening label, so the check is repeatable
+    if (study_type != "randomized_trial" or analyzed is None or analyzed.based_on != "full text"
+            or official_type(pub_types) == "randomized_trial"):
+        return study_type, None
+    appraisal = analyzed.analysis.appraisal
+    if appraisal.randomized.value == "yes":
+        return study_type, None
+    if appraisal.control_group.value == "yes":
+        return "non_randomized_trial", ("labelled a randomised trial, but the full text reports no randomisation: "
+                                        "non-randomised controlled trial")
+    return "single_arm_trial", ("labelled a randomised trial, but the full text reports no randomisation and no "
+                                "control group: single-arm trial")

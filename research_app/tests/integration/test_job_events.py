@@ -26,3 +26,17 @@ async def test_a_listener_gets_a_published_signal_and_only_for_its_job():
             assert asyncio.get_running_loop().time() - started >= 3.5
     finally:
         await close_resources()
+
+
+async def test_a_user_listener_hears_all_of_that_users_jobs_and_no_one_elses():
+    events = JobEvents(get_events_redis())
+    try:
+        async with events.listen_user(987001) as changed:
+            await events.publish(987660, user_id=987002)         # another user's job: not heard
+            assert await changed(0.3) is False
+            await events.publish(987661)                         # no user given: only the job's channel
+            assert await changed(0.3) is False
+            await events.publish(987662, user_id=987001)
+            assert await changed(2.0) is True
+    finally:
+        await close_resources()

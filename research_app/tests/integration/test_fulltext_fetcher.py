@@ -177,3 +177,31 @@ async def test_temporary_failure_is_not_remembered(session, tmp_path):
                                   FakeDownloader({"https://epmc/x.xml": "timed out after 60s"}), misses)
     await fetcher.fetch(paper.id, PaperRecord(source="x", title="T"))
     assert misses.data == {}                                              # will be tried again next run
+
+
+# ---------- an unreadable stored file is not downloaded (and OCR'd) again every run (30 Nov 2026) ----------
+
+async def test_a_paper_whose_stored_file_failed_is_skipped_for_good(session, tmp_path):
+    paper = await PaperRepository(session).add(Paper(title="Scanned 1987"))
+    links = [FullTextLink(kind="pdf", url="https://repo/a.pdf", via="unpaywall")]
+    finder, downloader = FakeFinder(links), FakeDownloader({"https://repo/a.pdf": PDF})
+    fetcher = make_fetcher(session, tmp_path, finder, downloader)
+    first = await fetcher.fetch(paper.id, PaperRecord(source="x", title="T"))
+    document = await DocumentRepository(session).get(first.document_id)
+    document.status, document.error = "failed", "no text layer (scanned PDF): would need OCR"
+
+    again = await fetcher.fetch(paper.id, PaperRecord(source="x", title="T"))
+    assert again.document_id is None and "scanned PDF" in again.failures[0]
+    assert finder.calls == 1 and len(downloader.calls) == 1             # no new lookup, no new download
+
+    retried = await fetcher.fetch(paper.id, PaperRecord(source="x", title="T"), retry_failed=True)
+    assert retried.document_id == first.document_id and finder.calls == 2   # `fetch --retry` tries anyway
+
+
+async def test_add_or_get_never_inserts_the_same_bytes_twice(session):
+    values = dict(sha256="ab" * 32, storage_key="ab/x.pdf", content_type="application/pdf", size_bytes=3,
+                  origin="open_access", status="stored")
+    first, created = await DocumentRepository(session).add_or_get(**values)
+    second, created_again = await DocumentRepository(session).add_or_get(**{**values, "storage_key": "other"})
+    assert created and not created_again
+    assert second.id == first.id and second.storage_key == "ab/x.pdf"        # ON CONFLICT DO NOTHING: no error

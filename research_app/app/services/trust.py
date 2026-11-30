@@ -17,7 +17,7 @@ from app.domain.schemas import FieldFamily, PaperRecord, ResearchPlan, StudyType
 
 LEVELS_BY_FIELD: dict[str, dict[str, int]] = {
     "biomedical": {        # medicine, clinical biology: the classic evidence hierarchy
-        "meta_analysis": 5, "systematic_review": 5, "randomized_trial": 4, "cohort": 3, "case_control": 3,
+        "meta_analysis": 5, "systematic_review": 5, "non_randomized_trial": 3, "single_arm_trial": 2, "randomized_trial": 4, "cohort": 3, "case_control": 3,
         "cross_sectional": 2, "lab_experiment": 2, "computational": 2, "narrative_review": 2,
         "case_report": 1, "theoretical": 1, "other": 1,
     },
@@ -25,22 +25,22 @@ LEVELS_BY_FIELD: dict[str, dict[str, int]] = {
     # in the lab (EMG, force plates, motion capture) and with musculoskeletal models, so controlled
     # lab experiments and models are normal, solid evidence there (unlike for "does treatment X work?").
     "sport_biomechanics": {
-        "meta_analysis": 5, "systematic_review": 5, "randomized_trial": 4, "lab_experiment": 3,
+        "meta_analysis": 5, "systematic_review": 5, "non_randomized_trial": 3, "single_arm_trial": 2, "randomized_trial": 4, "lab_experiment": 3,
         "computational": 3, "cohort": 3, "case_control": 3, "cross_sectional": 3, "narrative_review": 2,
         "theoretical": 2, "case_report": 1, "other": 1,
     },
     "cs": {                # computer science / AI: benchmarks and experiments are the main evidence
-        "meta_analysis": 4, "systematic_review": 4, "computational": 4, "randomized_trial": 4,
+        "meta_analysis": 4, "systematic_review": 4, "computational": 4, "non_randomized_trial": 3, "single_arm_trial": 2, "randomized_trial": 4,
         "lab_experiment": 3, "theoretical": 3, "narrative_review": 3, "cohort": 3, "case_control": 3,
         "cross_sectional": 2, "case_report": 1, "other": 2,
     },
     "physics_math": {      # physics, maths, statistics: proofs and experiments are the evidence
         "theoretical": 4, "lab_experiment": 4, "meta_analysis": 4, "systematic_review": 4,
-        "computational": 3, "narrative_review": 3, "randomized_trial": 3, "cohort": 2, "case_control": 2,
+        "computational": 3, "narrative_review": 3, "non_randomized_trial": 2, "single_arm_trial": 2, "randomized_trial": 3, "cohort": 2, "case_control": 2,
         "cross_sectional": 2, "case_report": 1, "other": 2,
     },
     "general": {           # social sciences, economics, everything else
-        "meta_analysis": 5, "systematic_review": 5, "randomized_trial": 4, "cohort": 3, "case_control": 3,
+        "meta_analysis": 5, "systematic_review": 5, "non_randomized_trial": 3, "single_arm_trial": 2, "randomized_trial": 4, "cohort": 3, "case_control": 3,
         "cross_sectional": 3, "lab_experiment": 3, "computational": 3, "narrative_review": 2,
         "theoretical": 2, "case_report": 1, "other": 1,
     },

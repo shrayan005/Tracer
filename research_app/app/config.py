@@ -21,12 +21,16 @@ class Settings(BaseSettings):
     redis_url: str = "redis://localhost:6379/0"
 
     # --- Login (step 7.3) ---
-    session_days: int = 14                       # a session lasts this long after its LAST use
+    session_days: int = 14                       # a session lasts this long after its LAST use ...
+    session_max_days: int = 30                   # ... but never longer than this after the login
     session_cookie_name: str = "rpa_session"
     cookie_secure: bool = False                  # True in production (HTTPS only); False for http://localhost
     registration_open: bool = True              # False: only the admin creates accounts (CLI: users add)
-    login_max_failures_per_email: int = 5        # then that email is blocked for the window below
-    login_max_failures_per_ip: int = 20
+    register_max_per_ip_per_hour: int = 5        # sign-up attempts per client IP per hour (0 = no limit)
+    login_max_failures_per_email: int = 5        # then that email is locked for login_lock_base_seconds,
+    login_lock_base_seconds: int = 30            # doubling with each further failure, up to
+    login_lock_max_minutes: int = 15             # this; the lock always expires by itself
+    login_max_failures_per_ip: int = 20          # per IP in the window below (the REAL IP: README, proxies)
     login_failure_window_minutes: int = 15
 
     # --- Background jobs (milestone 7) ---
@@ -35,6 +39,9 @@ class Settings(BaseSettings):
     # LLM tokens one user may use per day (UTC), checked when a job is submitted; 0 = no limit.
     # Measured: a research ~40-60k tokens, an analysis ~60k (7.1). The free tiers are shared by all users.
     daily_token_budget: int = 250_000
+    # ...and ALL users together (CLI and evals included): open sign-up must not drain the shared keys. 0 = no limit
+    global_daily_token_budget: int = 2_000_000
+    max_active_uploads_per_user: int = 2         # uploaded PDFs queued/being read at once per user (409 above it)
     log_level: str = "INFO"
 
     # --- LLM providers (a provider without a key is simply skipped) ---
@@ -52,8 +59,9 @@ class Settings(BaseSettings):
     # Spreads work over several free-tier limits. In .env as JSON, e.g.
     #   LLM_ROUTES={"summarize":["gemini"],"screen":["groq"]}
     # "connect" reasons across ~30 claims at once: the bigger reasoning model (groq) does it far better
-    llm_routes: dict[str, list[str]] = {"summarize": ["gemini"], "analyze": ["gemini"], "connect": ["groq"],
-                                        "gaps": ["gemini"], "chat": ["gemini"]}
+    llm_routes: dict[str, list[str]] = {"summarize": ["gemini"], "analyze": ["gemini"], "read": ["gemini"],
+                                        "connect": ["groq"], "gaps": ["gemini"], "chat": ["gemini"],
+                                        "draft": ["gemini"]}
 
     # --- LLM reliability ---
     llm_timeout_seconds: float = 60
@@ -84,12 +92,16 @@ class Settings(BaseSettings):
     results_per_query: int = 15                  # papers requested per query, per source
     search_timeout_seconds: float = 20          # time budget for ONE search; slower ones are skipped
     search_total_budget_seconds: float = 30      # deadline for ALL searches of one round together
-    search_agent_rounds: int = 0                # extra search rounds the search agent may add (0 = off)
+    search_agent_rounds: int = 2                # extra search rounds the search agent may add (0 = off)
+                                                # 2 (30 Nov 2026): creatine gold found 7 -> 14 of 29, triceps 12 -> 12
+                                                # of 15; code agent = no LLM call, ~6 more OpenAlex queries
 
     # --- Selection (milestone 3) ---
-    prefilter_keep: int = 40                     # most candidates that MAY be screened by the LLM
+    prefilter_keep: int = 60                     # most candidates that MAY be screened by the LLM (40 -> 60, 30 Nov
+                                                 # 2026: 40 kept 10 of the 14 creatine gold papers found, 60 kept 13)
     screen_first: int = 20                       # adaptive screening: first round; stop if enough are relevant
-    screen_step: int = 20                        # papers per extra round when the first wasn't enough
+    screen_step: int = 10                        # papers per extra round when the first wasn't enough (10: the
+                                                 # yield stop below can end a thin topic one batch earlier)
     reports_dir: str = "reports"                 # where `research` writes the Markdown reports
     select_max: int = 10                         # most papers in the final selection
     fulltext_shortlist: int = 12                 # best papers whose full text is tried; the final pick
@@ -104,6 +116,7 @@ class Settings(BaseSettings):
     files_dir: str = str(ROOT_DIR / "data" / "files")   # original PDFs/XML, named by SHA-256
     unpaywall_email: str | None = None            # required by Unpaywall; without it, Unpaywall is skipped
     fulltext_lookup_timeout_seconds: float = 10   # per source, per paper; slow sources are skipped
+    ncbi_pmc_fulltext: bool = True                # NCBI PubMed Central XML full texts (free, no key, reliable)
     europepmc_fulltext: bool = False              # Europe PMC XML full texts: best quality, but the service was
                                                   # often down (only 3 of 29 stored full texts came from it)
     download_max_mb: int = 50                     # bigger files are refused while streaming
@@ -123,6 +136,11 @@ class Settings(BaseSettings):
     index_enabled: bool = True                    # research/analyze also prepare passages for questions
     embedding_model: str = "gemini-embedding-001" # Gemini's embedding API (uses GEMINI_API_KEY)
     # the vector size is fixed by the database column (EMBEDDING_DIMENSIONS in models.py): 768
+    # Embedding cache (30 Nov 2026): vectors kept in embedding_cache, so the same text (a paper for the screening
+    # gate, a question for Ask) is embedded once, not once per run. Chunk indexing doesn't use it (paper_chunks
+    # already keeps those vectors). memory_items: an in-process LRU in front of the database (~3 KB each).
+    embedding_cache_enabled: bool = True
+    embedding_cache_memory_items: int = 5000
 
     # --- Evaluation (milestone 6) ---
     # The judge must not be the model whose work it judges (analysis runs on gemini), and it must not
@@ -132,6 +150,40 @@ class Settings(BaseSettings):
 
     # --- Other APIs ---
     tavily_api_key: str | None = None
+
+    # --- Worker queues + PDF parsing limits ---
+    # Uploads (extract + OCR, slow and CPU-heavy) run on their OWN queue with their own concurrency, so one
+    # user's long OCR never holds up other users' research/analyze/draft/prepare jobs (worker.py).
+    upload_queue_name: str = "arq:queue:uploads"   # the main queue keeps arq's default name, "arq:queue"
+    upload_worker_max_jobs: int = 2                 # upload/OCR jobs at the same time (OCR itself uses several cores)
+    # Each PDF parse (PyMuPDF) runs in a child process that is killed after this long / above this memory
+    # (Linux rlimit on address space): a malformed PDF or a PDF bomb fails its job instead of hanging the worker.
+    pdf_parse_timeout_seconds: float = 120
+    pdf_parse_memory_mb: int = 2048
+
+    # --- Fewer LLM calls in search + screening (30 Nov 2026) ---
+    # "code": the search agent's new queries + stop decision are made by rules (no LLM call); "llm": the old
+    # LLM review. Only used when SEARCH_AGENT_ROUNDS > 0.
+    search_agent_mode: str = "code"
+    search_agent_min_new: int = 3                 # code agent: stop after a round with fewer new on-topic papers
+    # Screening embedding gate: cosine similarity (gemini-embedding-001, 768 dims) of a paper's title + abstract
+    # to the brief. Set from the screening eval's 60 labelled papers (30 Nov 2026): no relevant paper scored
+    # below 0.644, no "not relevant" one above 0.715. >= include: relevant without an LLM call (needs an abstract
+    # and a design code can name); < exclude: not relevant without an LLM call. They belong to THIS embedding
+    # model: re-measure (scratch sweep on the screening gold) before changing EMBEDDING_MODEL.
+    screen_gate_enabled: bool = True
+    screen_include_at: float = 0.75
+    screen_exclude_below: float = 0.62
+
+    # --- Screening budget (search quality, 30 Nov 2026) ---
+    # Adaptive screening stops at screen_enough_factor x the shortlist relevant papers (was 1x: on a rich topic
+    # it stopped after 20 papers, and "marked relevant" recall never passed 0.207), or when a round after the
+    # first finds fewer than screen_min_yield of its papers relevant (a thin topic stops where the relevant
+    # papers run out). Measured on saved verdicts: creatine 20 -> 50 papers screened, gold marked relevant
+    # 7 -> 12 of 29; triceps 40 -> 40 papers (unchanged cost). The embedding gate decides most papers of a rich
+    # topic without an LLM call (creatine: 16 of 20 labelled papers scored >= screen_include_at).
+    screen_enough_factor: int = 3
+    screen_min_yield: float = 0.3
 
 
 @lru_cache

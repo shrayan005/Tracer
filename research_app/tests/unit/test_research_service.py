@@ -12,6 +12,7 @@ from app.domain.schemas import (Candidate, DiscoveryResult, FoundBy, PaperRecord
                                 PaperSummary, ResearchPlan, SummarizedPaper)
 from app.services import research_service
 from app.services.fulltext_context import PaperText
+from app.services.reading_service import ReadOutcome, Reading
 from app.services.research_service import ResearchService
 
 PLAN = ResearchPlan(field="sports science", is_biomedical=True, is_cs_math_physics=False,
@@ -50,20 +51,25 @@ class FakeScreener:
 
 
 class FakeSummarizer:
-    """Summarises every paper except the 'nerve transfer' one, which 'fails'. Remembers the texts it got."""
+    """A PaperReader: reads every paper except the 'nerve transfer' one, which 'fails'; papers whose id is in
+    `stored` are 'reused' (no call). Remembers the full texts it got (by paper id) and the refresh flag."""
 
-    def __init__(self):
-        self.texts = None
+    def __init__(self, stored=()):
+        self.texts, self.refresh, self.stored = None, None, set(stored)
 
-    async def summarize(self, brief, papers, texts=None):
-        self.texts = texts
-        out = {}
-        for key, p in papers.items():
+    async def read(self, papers, *, refresh=False):
+        self.texts = {pid: text for pid, (_, text) in papers.items() if text is not None}
+        self.refresh = refresh
+        out = ReadOutcome(readings={})
+        for pid, (p, _) in papers.items():
             if "nerve" in p.title:
+                out.warnings.append("could not read: Elbow extension after nerve transfer")
                 continue
-            out[key] = SummarizedPaper(based_on="abstract", summary=PaperSummary(
-                tldr=p.title, objective="o", methods="m", key_findings=["f"], why_relevant="w"))
-        return out, ["could not summarise: Elbow extension after nerve transfer"]
+            out.readings[pid] = Reading(SummarizedPaper(based_on="abstract", summary=PaperSummary(
+                tldr=p.title, objective="o", methods="m", key_findings=["f"], why_relevant="")), None)
+            if pid in self.stored and not refresh:
+                out.reused.add(pid)
+        return out
 
 
 class FakeTopicRepository:
@@ -138,10 +144,10 @@ async def test_failures_become_warnings_not_crashes(saved):
     assert saved_run["plan"]["research_brief"] == PLAN.research_brief
     run = saved_run["run_stats"]
     assert "europepmc / 'q': timed out after 20s" in run["warnings"]
-    assert "could not summarise: Elbow extension after nerve transfer" in run["warnings"]
+    assert "could not read: Elbow extension after nerve transfer" in run["warnings"]
     assert run["counts"] == {"found": 6, "prefiltered": 6, "screened": 6, "skipped": 0,
                              "shortlisted": len(saved["selection"]), "selected": len(saved["selection"]),
-                             "full_text": 0}
+                             "full_text": 0, "readings_reused": 0}
     assert set(run["timings_s"]) == {"discovery", "screening", "selection", "summaries"}
     assert run["field_family"] == "sport_biomechanics"
     assert messages and messages[-1] == "saved"
@@ -217,8 +223,8 @@ async def test_full_texts_reach_the_summarizer_for_the_right_papers(saved):
     service, messages = await run_pipeline(fulltext)
 
     assert fulltext.asked == set(saved["selection"])                 # 5 relevant papers: all shortlisted + kept
-    received = service.summarizer.texts                              # keyed by index, holding the right text
-    assert sorted(t.source for t in received.values()) == sorted(f"paper {pid}" for pid in with_text)
+    received = service.reader.texts                                  # keyed by paper id, holding the right text
+    assert {pid: t.source for pid, t in received.items()} == {pid: f"paper {pid}" for pid in with_text}
     counts = saved["run"][1]["run_stats"]["counts"]
     assert counts["full_text"] == 2 and counts["shortlisted"] == 5 and counts["selected"] == 5
     assert "full text" in saved["run"][1]["run_stats"]["timings_s"]
@@ -304,6 +310,7 @@ async def test_resummarize_saves_new_summaries_and_keeps_the_old_one_of_a_failed
     class Paper:
         def __init__(self, pid, title):
             self.paper_id, self.paper = pid, PaperRecord(source="x", title=title, abstract=f"{title}. " * 10)
+            self.relevance_reason, self.summary = "torque matters", None
 
     class Report:
         plan = PLAN
@@ -313,15 +320,46 @@ async def test_resummarize_saves_new_summaries_and_keeps_the_old_one_of_a_failed
         async def texts_for(self, papers):
             return {1: PaperText(context="## Results\nForce rose.", source="Force rose.")}
 
-    summarizer = FakeSummarizer()
+    summarizer = FakeSummarizer(stored={1, 2})
     service = ResearchService(FakeDiscovery(), FakeScreener(), summarizer, fake_unit_of_work, fulltext=FakeFullText())
 
     async def fake_load(topic_id, user_id=None):
         return Report()
     service.load = fake_load
     report, warnings = await service.resummarize(7, 3)
+    assert summarizer.refresh is True                       # read again even though a current reading is stored
     assert set(saved["summary"]) == {1}                     # the failed paper (2) is not overwritten
     assert saved["summary"][1]["summary"]["tldr"] == "Triceps elbow extension torque"
-    assert set(summarizer.texts) == {1}                      # full text reached the summarizer for paper 1
-    assert warnings == ["could not summarise: Elbow extension after nerve transfer"]
+    assert saved["summary"][1]["summary"]["why_relevant"] == "torque matters"    # this topic's screening reason
+    assert set(summarizer.texts) == {1}                      # full text reached the reader for paper 1
+    assert warnings == ["could not read: Elbow extension after nerve transfer"]
     assert "selection" not in saved and "screening" not in saved     # rank, score, screening untouched
+
+
+# ---------- one reading per paper, reused across topics (30 Nov 2026) ----------
+
+async def test_summaries_come_from_the_reading_with_this_topics_screening_reason(saved):
+    await run_pipeline()
+    ids = {title: 100 + i for i, title in enumerate(RELEVANCE)}
+    summary = saved["selection"][ids["Triceps elbow extension torque"]]["summary"]
+    assert summary["summary"]["tldr"] == "Triceps elbow extension torque"
+    assert summary["summary"]["why_relevant"] == "r"            # the screening reason, not an LLM sentence
+
+
+async def test_reused_readings_are_counted_and_said(saved):
+    ids = {title: 100 + i for i, title in enumerate(RELEVANCE)}
+    reader = FakeSummarizer(stored={ids["Triceps elbow extension torque"], ids["Triceps muscle architecture ultrasound"]})
+    service = ResearchService(FakeDiscovery(), FakeScreener(), reader, fake_unit_of_work, prefilter_keep=40,
+                              select_max=10, select_min=3)
+
+    async def fake_load(topic_id, user_id=None):
+        return "report"
+    service.load = fake_load
+    messages = []
+
+    async def collect(message):
+        messages.append(message)
+    await service.research("triceps", 3, progress=collect)
+    assert reader.refresh is False
+    assert saved["run"][1]["run_stats"]["counts"]["readings_reused"] == 2
+    assert any("2 of 5 papers were already read for an earlier topic" in m for m in messages)

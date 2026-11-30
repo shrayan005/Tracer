@@ -49,6 +49,16 @@ def test_rules_stay_silent_when_the_evidence_is_strong():
     assert gaps_of(papers) == []
 
 
+def test_a_randomised_controlled_study_counts_even_if_labelled_a_lab_experiment():
+    # topic 2259: Pasula et al. labelled "lab_experiment", but quoted as randomised AND controlled
+    others = [paper(f"(P{i}, 2020)", n=40) for i in range(3)]
+    assert "No randomised controlled trial among the selected papers." in gaps_of(others)
+    pasula = paper("(Pasula, 2018)", n=64, randomized="yes", control_group="yes")
+    assert "No randomised controlled trial among the selected papers." not in gaps_of(others + [pasula])
+    randomised_only = paper("(R, 2018)", n=64, randomized="yes")             # no control: not enough
+    assert "No randomised controlled trial among the selected papers." in gaps_of(others + [randomised_only])
+
+
 def test_cs_papers_get_reproducibility_gaps_not_participant_gaps():
     # topic 702 as measured: ML benchmark papers, sex "not reported" (the LLM did not say "not applicable")
     papers = [paper(f"(P{i}, 2026)", study_type="computational", n=None, sex="not reported",

@@ -1,6 +1,7 @@
 """Data access for documents (stored files) and who may see them."""
 
 from sqlalchemy import delete, func, select
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.repositories.models import Document, DocumentSection, UserDocument
@@ -15,6 +16,22 @@ class DocumentRepository:
 
     async def get_by_sha256(self, sha256: str) -> Document | None:
         return await self.session.scalar(select(Document).where(Document.sha256 == sha256))
+
+    async def lock(self, document_id: int) -> Document | None:
+        """The row, locked until this transaction ends (SELECT ... FOR UPDATE): two jobs extracting the same
+        file take turns, so one's delete + insert of its sections can't collide with the other's."""
+        return await self.session.get(Document, document_id, with_for_update=True, populate_existing=True)
+
+    async def add_or_get(self, **values) -> tuple[Document, bool]:
+        """(the row for these bytes, True if this call created it). INSERT ... ON CONFLICT (sha256) DO NOTHING,
+        then read it back: two jobs storing the same paper at once both get the one row, never an
+        IntegrityError (a plain "look it up, else add" lets both miss, then both insert)."""
+        created = await self.session.scalar(
+            insert(Document).values(**values).on_conflict_do_nothing(index_elements=[Document.sha256])
+            .returning(Document.id))
+        document = await self.session.scalar(
+            select(Document).where(Document.sha256 == values["sha256"]).execution_options(populate_existing=True))
+        return document, created is not None
 
     async def add(self, document: Document) -> Document:
         self.session.add(document)
@@ -41,11 +58,11 @@ class DocumentRepository:
         return await self.session.get(UserDocument, (user_id, document_id))
 
     async def link_user(self, user_id: int, document_id: int, original_filename: str | None = None) -> None:
-        """Record that this user uploaded this file (does nothing if already linked)."""
-        if await self.session.get(UserDocument, (user_id, document_id)) is None:
-            self.session.add(UserDocument(user_id=user_id, document_id=document_id,
-                                          original_filename=original_filename))
-            await self.session.flush()
+        """Record that this user uploaded this file (does nothing if already linked). INSERT ... ON CONFLICT
+        DO NOTHING: the same user sending the same file twice at once can't hit an IntegrityError."""
+        await self.session.execute(
+            insert(UserDocument).values(user_id=user_id, document_id=document_id, original_filename=original_filename)
+            .on_conflict_do_nothing(index_elements=[UserDocument.user_id, UserDocument.document_id]))
 
     async def count_for_user(self, user_id: int) -> int:
         """How many files this user has uploaded (the per-user upload limit)."""

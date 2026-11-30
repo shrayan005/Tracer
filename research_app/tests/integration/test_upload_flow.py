@@ -50,8 +50,9 @@ class FakeOcr:
     def __init__(self, fail=False):
         self.fail, self.calls = fail, 0
 
-    async def ocr(self, data):
+    async def ocr(self, data, *, replace_text=False):
         self.calls += 1
+        self.replace_text = replace_text
         if self.fail:
             raise ExtractionError("OCR failed: tesseract crashed")
         return make_pdf()

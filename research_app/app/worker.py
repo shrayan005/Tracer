@@ -1,8 +1,13 @@
 """
-The background worker (step 7.1): runs research / analyze jobs from the Redis queue (arq).
+The background workers (step 7.1): run jobs from two Redis queues (arq), each with its own concurrency.
 
-Run it (in WSL, from research_app/), next to the web server:
-    arq app.worker.WorkerSettings
+    main      research, analyze, index ("prepare for questions"), draft    WORKER_MAX_JOBS (2) at a time
+    uploads   upload: read an uploaded PDF, OCR it if scanned (slow)       UPLOAD_WORKER_MAX_JOBS (2) at a time
+
+So one user's long OCR never holds up another user's research run. JobService.queue_for() picks the queue.
+Run BOTH (in WSL, from research_app/), next to the web server (start.sh does this):
+    arq app.worker.WorkerSettings              # the main queue
+    arq app.worker.UploadWorkerSettings        # the uploads queue (without it, uploads stay 'queued')
 
 Each job's state lives in the jobs table (see job_service.py); Redis only carries "please run job 42".
 """
@@ -13,7 +18,8 @@ from arq.connections import RedisSettings
 
 from app.common.logging import get_logger, setup_logging
 from app.config import get_settings
-from app.dependencies import close_resources, get_job_service, get_research_service, get_upload_processor
+from app.dependencies import (close_resources, get_draft_service, get_job_service, get_research_service,
+                              get_upload_processor)
 from app.repositories.job_repository import JobRepository
 from app.repositories.session import session_scope
 
@@ -22,7 +28,8 @@ settings = get_settings()
 
 
 async def run_job(ctx: dict, job_id: int) -> None:
-    await get_job_service().run(job_id, get_research_service(), uploads=get_upload_processor())
+    await get_job_service().run(job_id, get_research_service(), uploads=get_upload_processor(),
+                                drafts=get_draft_service())
 
 
 async def startup(ctx: dict) -> None:
@@ -32,7 +39,14 @@ async def startup(ctx: dict) -> None:
         stuck = await JobRepository(session).fail_stuck(timedelta(minutes=settings.job_timeout_minutes + 1))
     if stuck:
         log.warning("marked %d stuck job(s) as failed", stuck)
-    log.info("worker ready: up to %d jobs at a time", settings.worker_max_jobs)
+    queue = ctx.get("queue_label", "main")
+    limit = settings.upload_worker_max_jobs if queue == "uploads" else settings.worker_max_jobs
+    log.info("worker ready (%s queue): up to %d jobs at a time", queue, limit)
+
+
+async def startup_uploads(ctx: dict) -> None:
+    ctx["queue_label"] = "uploads"
+    await startup(ctx)
 
 
 async def shutdown(ctx: dict) -> None:
@@ -40,6 +54,7 @@ async def shutdown(ctx: dict) -> None:
 
 
 class WorkerSettings:
+    """The main queue (arq's default name, so jobs queued before the split still run here)."""
     functions = [run_job]
     on_startup = startup
     on_shutdown = shutdown
@@ -48,3 +63,17 @@ class WorkerSettings:
     job_timeout = settings.job_timeout_minutes * 60
     max_tries = 1                                # never retried automatically (see job_service.py)
     keep_result = 3600                           # arq's own result record; OUR state is in the jobs table
+
+
+class UploadWorkerSettings:
+    """The uploads queue: extract + OCR of uploaded PDFs, with its own concurrency. (Every setting is written
+    out: arq reads only a settings class's OWN attributes, not inherited ones.)"""
+    functions = [run_job]
+    on_startup = startup_uploads
+    on_shutdown = shutdown
+    redis_settings = RedisSettings.from_dsn(settings.redis_url)
+    queue_name = settings.upload_queue_name
+    max_jobs = settings.upload_worker_max_jobs
+    job_timeout = settings.job_timeout_minutes * 60
+    max_tries = 1
+    keep_result = 3600

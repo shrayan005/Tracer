@@ -1,0 +1,84 @@
+{
+ "suite": "stability",
+ "run_id": 1795675932,
+ "started_at": "2026-11-26T06:52:12.846327Z",
+ "seconds": 265.4,
+ "cases": [
+  "creatine",
+  "triceps"
+ ],
+ "settings": {
+  "analysis_version": "6.7",
+  "judge": "groq",
+  "provider_order": "groq,gemini,openrouter",
+  "routes": "analyze->gemini,chat->gemini,connect->groq,gaps->gemini,summarize->gemini",
+  "groq_model": "openai/gpt-oss-120b",
+  "gemini_model": "gemini-3.5-flash-lite",
+  "results_per_query": "15",
+  "prefilter_keep": "40"
+ },
+ "metrics": {
+  "facts_identical_share": 0.895,
+  "trust_identical_share": 0.95,
+  "claim_count_identical_share": 0.6,
+  "claim_overlap_mean": 0.8845833333333334,
+  "papers": 20.0,
+  "runs": 3.0,
+  "connection_overlap_mean": 0.49488304093567254,
+  "connection_groups_mean": 2.8333333333333335
+ },
+ "details": [
+  "most unstable facts: duration (4), statistics_reported (3), effect_sizes (3), blinded (3), randomized (3), control_group (3), sex (1), data_available (1)",
+  "creatine · (Chilibeck et al., 2017) · duration: 3 months or more / 3 months or more / not reported",
+  "creatine · (Chilibeck et al., 2017) · statistics_reported: yes / yes / not reported",
+  "creatine · (Chilibeck et al., 2017) · effect_sizes: yes / yes / not reported",
+  "creatine · (Yao et al., 2026) · blinded: not reported / yes / not reported",
+  "creatine · (Brose et al., 2003) · randomized: yes / not reported / yes",
+  "creatine · (Stares & Bains, 2019) · duration: 3 months or more / not applicable / not applicable",
+  "creatine · (Devries & Phillips, 2014) · sex: not reported / mixed / not reported",
+  "creatine · (Michalak et al., 2026) · statistics_reported: not reported / not applicable / not applicable",
+  "creatine · (Michalak et al., 2026) · effect_sizes: not reported / not applicable / not applicable",
+  "creatine · (Michalak et al., 2026) · data_available: not reported / not applicable / not reported",
+  "creatine · (Michalak et al., 2026) · trust level: 1 / 2 / 2",
+  "creatine · (Bodrick & Zakariya, 2025) · effect_sizes: not applicable / not reported / not applicable",
+  "creatine · connection groups per run: 4 / 4 / 4",
+  "triceps · (Akima et al., 2021) · control_group: not applicable / not reported / no",
+  "triceps · (Mansour et al., 2025) · control_group: not applicable / not reported / not applicable",
+  "triceps · (Mansour et al., 2025) · randomized: not reported / not reported / not applicable",
+  "triceps · (Mansour et al., 2025) · blinded: not reported / not reported / not applicable",
+  "triceps · (Stasinaki et al., 2018) · statistics_reported: yes / not reported / not reported",
+  "triceps · (Werner et al., 1993) · duration: single session / single session / not reported",
+  "triceps · (Werner et al., 1993) · control_group: not reported / not reported / not applicable",
+  "triceps · (Werner et al., 1993) · randomized: not reported / not reported / not applicable",
+  "triceps · (Werner et al., 1993) · blinded: not reported / not reported / not applicable",
+  "triceps · (Günzkofer et al., 2011) · duration: single session / single session / not reported",
+  "triceps · connection groups per run: 2 / 2 / 1"
+ ],
+ "cost": {
+  "analyze · gemini": {
+   "calls": 56,
+   "tokens": 278602,
+   "seconds": 222.836
+  },
+  "analyze · groq": {
+   "calls": 4,
+   "tokens": 14228,
+   "seconds": 9.687
+  },
+  "analyze · openrouter": {
+   "calls": 1,
+   "tokens": 10618,
+   "seconds": 20.589
+  },
+  "connect · gemini": {
+   "calls": 1,
+   "tokens": 2831,
+   "seconds": 5.239
+  },
+  "connect · groq": {
+   "calls": 5,
+   "tokens": 18681,
+   "seconds": 13.79
+  }
+ }
+}

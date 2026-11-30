@@ -40,6 +40,7 @@ class ProviderResponse:
     input_tokens: int
     output_tokens: int      # visible answer
     thinking_tokens: int    # hidden reasoning
+    cached_tokens: int = 0  # part of input_tokens the provider served from its prompt cache (if it says so)
 
 
 class ChatProvider(Protocol):
@@ -72,6 +73,28 @@ def normalize_usage(usage) -> tuple[int, int, int]:
         return usage.prompt_tokens, usage.completion_tokens - reasoning, reasoning
     hidden = max((usage.total_tokens or 0) - usage.prompt_tokens - usage.completion_tokens, 0)
     return usage.prompt_tokens, usage.completion_tokens, hidden
+
+
+def cached_tokens(usage) -> int:
+    """Input tokens served from the provider's prompt cache (0 if it doesn't say).
+    OpenAI format: usage.prompt_tokens_details.cached_tokens (Groq, OpenRouter). Gemini's native API calls it
+    cachedContentTokenCount; its OpenAI endpoint may pass it on under another name, so those are read too.
+    Measured 30 Nov 2026: neither Gemini (OpenAI endpoint nor native) nor Groq reported any cached tokens for
+    5 calls with the same 3,000-token prefix, so on today's free tiers this is usually 0."""
+    if usage is None:
+        return 0
+    details = getattr(usage, "prompt_tokens_details", None)
+    found = getattr(details, "cached_tokens", None) if details is not None else None
+    if found is None and isinstance(details, dict):
+        found = details.get("cached_tokens")
+    if found is None:
+        extra = getattr(usage, "model_extra", None) or {}
+        found = next((extra[k] for k in ("cached_tokens", "cached_content_token_count", "cachedContentTokenCount")
+                      if extra.get(k) is not None), None)
+    try:
+        return max(int(found or 0), 0)
+    except (TypeError, ValueError):
+        return 0
 
 
 def translate(name: str, error: openai.OpenAIError) -> ProviderError:
@@ -129,6 +152,7 @@ class OpenAICompatibleProvider:
             text=(choice.message.content or "").strip(),
             finish_reason=choice.finish_reason,
             input_tokens=input_t, output_tokens=output_t, thinking_tokens=thinking_t,
+            cached_tokens=cached_tokens(response.usage),
         )
 
     async def stream(self, messages, *, max_tokens, temperature, json_mode) -> AsyncIterator[str | ProviderResponse]:
@@ -159,7 +183,8 @@ class OpenAICompatibleProvider:
             raise ProviderUnavailable(self.name, f"stream broke off: {_short(e)}") from e
         input_t, output_t, thinking_t = normalize_usage(usage)
         yield ProviderResponse(text="".join(pieces).strip(), finish_reason=finish_reason,
-                               input_tokens=input_t, output_tokens=output_t, thinking_tokens=thinking_t)
+                               input_tokens=input_t, output_tokens=output_t, thinking_tokens=thinking_t,
+                               cached_tokens=cached_tokens(usage))
 
     async def aclose(self) -> None:
         """Close the HTTP connections this client keeps open (they belong to one event loop)."""

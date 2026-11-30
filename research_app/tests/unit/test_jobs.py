@@ -9,13 +9,15 @@ import pytest
 
 from sqlalchemy.exc import IntegrityError
 
-from app.domain.errors import ConflictError, NotFoundError, QuotaExceededError
+from app.domain.errors import (AllProvidersFailed, ConflictError, ExtractionError, NotFoundError,
+                               ProviderRateLimited, ProviderUnavailable, QuotaExceededError, StructuredOutputError)
 from app.integrations.llm.run_context import current_run_id, current_user_id
 from app.services import job_service as js
 from app.services.job_service import JobService
 
 ROWS: dict[int, SimpleNamespace] = {}
 EVENTS: list[str] = []
+QUEUES: dict[int, str] = {}
 
 
 class FakeJobRepository:
@@ -54,6 +56,10 @@ class FakeJobRepository:
 
     async def fail(self, job_id, error, topic_id=None):
         ROWS[job_id].status, ROWS[job_id].error = "failed", error
+
+    async def uploads(self, user_id, topic_id):
+        return [j for j in reversed(ROWS.values()) if j.user_id == user_id and j.kind == "upload"
+                and j.params.get("topic_id") == topic_id]
 
 
 class FakeUsage:
@@ -96,6 +102,7 @@ async def fake_unit_of_work():
 def fakes(monkeypatch):
     ROWS.clear()
     EVENTS.clear()
+    QUEUES.clear()
     FakeUsage.TODAY = 0
     FakeUsage.PROVIDER_QUERIES = 0
     monkeypatch.setattr(js, "JobRepository", FakeJobRepository)
@@ -103,9 +110,10 @@ def fakes(monkeypatch):
 
 
 def service(fail_enqueue=False, budget=0) -> JobService:
-    async def enqueue(job_id, defer_s=0):
+    async def enqueue(job_id, defer_s=0, queue="main"):
         if fail_enqueue:
             raise ConnectionError("redis is down")
+        QUEUES[job_id] = queue
         EVENTS.append(f"queued {job_id}" + (f" in {defer_s:.0f}s" if defer_s else ""))
     return JobService(fake_unit_of_work, enqueue, daily_token_budget=budget)
 
@@ -137,6 +145,19 @@ class FakeResearch:
 async def test_the_row_is_saved_before_the_job_is_queued():
     job = await service().submit("research", {"topic": "creatine"}, user_id=1)
     assert EVENTS == ["row 1", "queued 1"] and job.status == "queued" and job.tokens == 1234
+
+
+async def test_uploads_go_to_their_own_queue_and_everything_else_to_main():
+    jobs = service()
+    upload = await jobs.submit("upload", {"topic_id": 1, "document_id": 2}, user_id=1)
+    research = await jobs.submit("research", {"topic": "creatine"}, user_id=2)
+    analyze = await jobs.submit("analyze", {"topic_id": 119}, user_id=3)
+    index = await jobs.submit("index", {"topic_id": 119}, user_id=3, defer_s=30)     # "prepare for questions"
+    draft = await jobs.submit("draft", {"topic_id": 119, "draft_id": 1, "stage": "outline"}, user_id=3)
+    assert QUEUES == {upload.id: "uploads", research.id: "main", analyze.id: "main", index.id: "main",
+                      draft.id: "main"}
+    assert {k: js.queue_for(k) for k in js.KINDS} == {"research": "main", "analyze": "main", "index": "main",
+                                                      "upload": "uploads", "draft": "main"}
 
 
 async def test_a_queue_failure_marks_the_job_failed_instead_of_queued_forever():
@@ -174,10 +195,39 @@ async def test_analyze_jobs_pass_the_topic_and_refresh():
 async def test_a_crash_is_saved_on_the_job_and_does_not_stop_the_worker():
     s = service()
     job = await s.submit("research", {"topic": "x"}, user_id=1)
-    await s.run(job.id, FakeResearch(error=RuntimeError("all LLM providers failed")))   # no exception escapes
+    await s.run(job.id, FakeResearch(error=RuntimeError("password=hunter2 at /srv/app.py")))   # no exception escapes
     failed = await s.get(job.id, user_id=1)
-    assert failed.status == "failed" and failed.error == "RuntimeError: all LLM providers failed"
+    assert failed.status == "failed" and failed.error == f"Something went wrong (ref job {job.id})"   # no raw text
     assert len(failed.progress) == 2                      # what happened before the crash is kept
+
+
+@pytest.mark.parametrize("error, shown", [
+    (ConflictError("this topic has no papers yet"), "this topic has no papers yet"),     # our own words: as is
+    (ExtractionError("PDF is password-protected"), "PDF is password-protected"),
+    (AllProvidersFailed([ProviderRateLimited("groq", "429 {\"key\": \"gsk_...\"}")]), js.LLM_BUSY),
+    (ProviderUnavailable("gemini", "503 upstream"), js.LLM_BUSY),
+    (StructuredOutputError("bad json: {...}"), "the AI model kept giving answers that could not be used: try again"),
+    (KeyError("topic_id"), "Something went wrong (ref job 1)"),
+])
+async def test_a_failed_job_shows_only_a_message_meant_for_its_user(error, shown):
+    s = service()
+    job = await s.submit("research", {"topic": "x"}, user_id=1)
+    await s.run(job.id, FakeResearch(error=error))
+    assert (await s.get(job.id, user_id=1)).error == shown
+
+
+async def test_an_unknown_kind_in_a_row_fails_instead_of_running_an_analysis():
+    s, research = service(), FakeResearch()
+    job = await s.submit("analyze", {"topic_id": 119}, user_id=1)
+    ROWS[job.id].kind = "mystery"                         # e.g. a row written by a newer version of the app
+    called = []
+
+    async def analyze_topic(*args, **kwargs):
+        called.append(args)
+    research.analyze_topic = analyze_topic                # it used to fall through to this
+    await s.run(job.id, research)
+    assert ROWS[job.id].status == "failed" and called == []
+    assert ROWS[job.id].error == f"Something went wrong (ref job {job.id})"
 
 
 async def test_the_time_limit_marks_the_job_failed_and_still_stops_it():
@@ -229,6 +279,21 @@ async def test_a_job_over_the_daily_budget_is_refused_with_the_reset_time():
     assert 0 < error.value.retry_after <= 24 * 3600 and ROWS == {}          # nothing was created
 
 
+async def test_the_global_daily_budget_stops_everyone_once_used_up(monkeypatch):
+    s = JobService(fake_unit_of_work, lambda job_id, **_: None, daily_token_budget=250_000,
+                   global_daily_token_budget=1_000_000)
+    used = {"all": 999_999}
+
+    async def all_users():
+        return used["all"]
+    monkeypatch.setattr(s, "_tokens_today_all_users", all_users)
+    await s.check_budget(user_id=1)                       # under both budgets
+    used["all"] = 1_000_000                               # many users, each under their own budget
+    with pytest.raises(QuotaExceededError, match="shared daily LLM budget") as error:
+        await s.check_budget(user_id=1)
+    assert 0 < error.value.retry_after <= 24 * 3600
+
+
 async def test_usage_and_an_unlimited_budget():
     FakeUsage.TODAY = 40_000
     usage = await service(budget=250_000).usage(user_id=1)
@@ -267,12 +332,16 @@ class MemoryJobEvents:
 
     def __init__(self):
         self.published: list[int] = []
-        self.waiting: dict[int, asyncio.Event] = {}
+        self.waiting: dict = {}
 
-    async def publish(self, job_id):
+    async def publish(self, job_id, user_id=None):
         self.published.append(job_id)
-        if job_id in self.waiting:
-            self.waiting[job_id].set()
+        for key in (job_id, ("user", user_id)):
+            if key in self.waiting:
+                self.waiting[key].set()
+
+    def listen_user(self, user_id):
+        return self.listen(("user", user_id))
 
     @asynccontextmanager
     async def listen(self, job_id):
@@ -302,7 +371,7 @@ class SlowResearch(FakeResearch):
 
 async def test_a_follower_sees_each_change_as_the_worker_publishes_it():
     events = MemoryJobEvents()
-    jobs = JobService(fake_unit_of_work, lambda _id: asyncio.sleep(0), events=events,
+    jobs = JobService(fake_unit_of_work, lambda _id, **_: asyncio.sleep(0), events=events,
                       follow_check_s=30, follow_max_s=30)          # long timer: only signals can explain updates
     job = await jobs.submit("research", {"topic": "creatine"}, user_id=1)
     updates = await jobs.follow(job.id, user_id=1)
@@ -314,11 +383,11 @@ async def test_a_follower_sees_each_change_as_the_worker_publishes_it():
     counts = [len(i.progress) for i in seen]
     assert counts == sorted(counts) and len(set(counts)) >= 3      # the steps arrived one after another ...
     assert counts[-1] == 3                                         # ... and changes close together merge:
-    assert events.published == [job.id] * 5                       # 5 signals (running, 3 messages, done)
+    assert events.published == [job.id] * 6               # 6 signals (queued, running, 3 messages, done)
 
 
 async def test_without_signals_a_follower_still_catches_up_on_its_timer():
-    jobs = JobService(fake_unit_of_work, lambda _id: asyncio.sleep(0), follow_check_s=0.02, follow_max_s=5)
+    jobs = JobService(fake_unit_of_work, lambda _id, **_: asyncio.sleep(0), follow_check_s=0.02, follow_max_s=5)
     job = await jobs.submit("research", {"topic": "creatine"}, user_id=1)
     updates = await jobs.follow(job.id, user_id=1)
     assert (await anext(updates)).status == "queued"
@@ -329,7 +398,7 @@ async def test_without_signals_a_follower_still_catches_up_on_its_timer():
 
 async def test_a_quiet_job_gets_keep_alives_and_the_stream_ends_after_its_time():
     # (a follower waits at least 0.1 s per round, so it can never spin)
-    jobs = JobService(fake_unit_of_work, lambda _id: asyncio.sleep(0), follow_check_s=0.1, follow_max_s=0.35)
+    jobs = JobService(fake_unit_of_work, lambda _id, **_: asyncio.sleep(0), follow_check_s=0.1, follow_max_s=0.35)
     job = await jobs.submit("research", {"topic": "creatine"}, user_id=1)
     rest = [i async for i in await jobs.follow(job.id, user_id=1)]
     assert rest[0].status == "queued" and len(rest) > 2 and all(i is None for i in rest[1:])
@@ -351,7 +420,7 @@ async def test_a_redis_failure_never_fails_the_job():
         async def publish(self, *_):
             raise RedisDown("redis is down")
 
-    jobs = JobService(fake_unit_of_work, lambda _id: asyncio.sleep(0), events=JobEvents(DeadRedis()))
+    jobs = JobService(fake_unit_of_work, lambda _id, **_: asyncio.sleep(0), events=JobEvents(DeadRedis()))
     job = await jobs.submit("research", {"topic": "creatine"}, user_id=1)
     await jobs.run(job.id, FakeResearch())
     assert ROWS[job.id].status == "done"
@@ -363,7 +432,7 @@ async def test_the_events_endpoint_streams_the_job_until_it_ends():
     from app.dependencies import get_job_service, require_user_id
     from app.main import app
 
-    jobs = JobService(fake_unit_of_work, lambda _id: asyncio.sleep(0), follow_check_s=0.01)
+    jobs = JobService(fake_unit_of_work, lambda _id, **_: asyncio.sleep(0), follow_check_s=0.01)
     job = await jobs.submit("research", {"topic": "creatine"}, user_id=1)
     ROWS[job.id].status = "done"
     app.dependency_overrides.update({get_job_service: lambda: jobs, require_user_id: lambda: 1})
@@ -373,6 +442,68 @@ async def test_the_events_endpoint_streams_the_job_until_it_ends():
             assert r.status_code == 200 and r.headers["content-type"].startswith("text/event-stream")
             assert r.text.startswith("retry: 1000") and r.text.count("event: job") == 1 and '"status": "done"' in r.text
             assert (await client.get("/api/jobs/999/events")).status_code == 404
+    finally:
+        app.dependency_overrides.clear()
+
+
+# ---------- following ALL of a topic's uploads over one stream ----------
+
+async def test_one_upload_stream_follows_every_pdf_of_the_topic_and_only_yours():
+    events = MemoryJobEvents()
+    jobs = JobService(fake_unit_of_work, lambda _id, **_: asyncio.sleep(0), events=events,
+                      follow_check_s=30, follow_max_s=30, max_active_uploads=0)   # only signals explain updates
+    first =await jobs.submit("upload", {"topic_id": 7, "document_id": 1}, user_id=1)
+    await jobs.submit("upload", {"topic_id": 7, "document_id": 9}, user_id=2)     # someone else's: never sent
+    await jobs.submit("upload", {"topic_id": 8, "document_id": 3}, user_id=1)     # another topic: not sent
+    updates = jobs.follow_uploads(user_id=1, topic_id=7)
+    assert [(i.id, i.status) for i in [await anext(updates)]] == [(first.id, "queued")]
+
+    second = await jobs.submit("upload", {"topic_id": 7, "document_id": 2}, user_id=1)   # joins the stream
+    assert (await anext(updates)).id == second.id
+    ROWS[first.id].status = "running"
+    await jobs._progress(first.id, 1)("reading page 1 of 3")      # what the worker does: save, then signal
+    seen = await anext(updates)
+    assert seen.id == first.id and seen.status == "running" and seen.progress[-1].message == "reading page 1 of 3"
+
+    ROWS[first.id].status = ROWS[second.id].status = "done"
+    await events.publish(second.id, 1)
+    finished = [await anext(updates), await anext(updates)]
+    assert {(i.id, i.status) for i in finished} == {(first.id, "done"), (second.id, "done")}
+    assert [i async for i in updates] == []                       # nothing left to read: the stream ends
+    assert {p for p in events.published} == {1, 2, 3, 4}         # every change signalled (user channel too)
+
+
+async def test_upload_events_endpoint_checks_the_topic_first_and_ends_idle():
+    import httpx
+
+    from app.dependencies import get_job_service, get_upload_service, require_user_id
+    from app.main import app
+
+    class FakeUploadService:                                      # topic 7 is user 1's
+        async def list(self, user_id, topic_id):
+            if (user_id, topic_id) != (1, 7):
+                raise NotFoundError(f"topic {topic_id} does not exist")
+            return []
+
+    jobs = JobService(fake_unit_of_work, lambda _id, **_: asyncio.sleep(0), follow_check_s=0.1, follow_max_s=0.3)
+    job = await jobs.submit("upload", {"topic_id": 7, "document_id": 1}, user_id=1)
+    ROWS[job.id].status = "done"
+    user = {"id": 1}
+    app.dependency_overrides.update({get_job_service: lambda: jobs, get_upload_service: FakeUploadService,
+                                     require_user_id: lambda: user["id"]})
+    try:
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+            r = await client.get("/api/topics/7/uploads/events")
+            assert r.status_code == 200 and r.headers["content-type"].startswith("text/event-stream")
+            assert r.text.startswith("retry: 1000") and "event: job" not in r.text     # nothing active
+            assert r.text.rstrip().endswith('event: idle\ndata: {}')
+            ROWS[job.id].status = "running"
+            r = await client.get("/api/topics/7/uploads/events")
+            assert f'"id": {job.id}' in r.text and '"status": "running"' in r.text
+            assert "event: idle" not in r.text                     # still reading: ended by time, browser reconnects
+            user["id"] = 2                                         # another user: 404 before any stream
+            r = await client.get("/api/topics/7/uploads/events")
+            assert r.status_code == 404 and "event:" not in r.text
     finally:
         app.dependency_overrides.clear()
 
@@ -492,9 +623,22 @@ async def test_upload_job_runs_the_processor_and_skips_topic_preparing():
 async def test_upload_job_failure_is_saved_on_the_job():
     s = service()
     job = await s.submit("upload", {"topic_id": 119, "document_id": 4}, user_id=1)
-    await s.run(job.id, FakeResearch(), uploads=FakeUploads(RuntimeError("could not read this PDF: scanned")))
+    await s.run(job.id, FakeResearch(), uploads=FakeUploads(ExtractionError("could not read this PDF: scanned")))
     failed = await s.get(job.id, user_id=1)
-    assert failed.status == "failed" and "scanned" in failed.error
+    assert failed.status == "failed" and failed.error == "could not read this PDF: scanned"
+
+
+async def test_at_most_two_uploads_are_read_at_once_per_user():
+    s = service()
+    for document_id in (1, 2):
+        await s.submit("upload", {"topic_id": 119, "document_id": document_id}, user_id=1)
+    with pytest.raises(ConflictError, match="already have 2 PDFs being read"):
+        await s.check_can_upload(user_id=1)              # the endpoint asks BEFORE storing the file
+    with pytest.raises(ConflictError, match="already have 2 PDFs being read"):
+        await s.submit("upload", {"topic_id": 119, "document_id": 3}, user_id=1)
+    await s.check_can_upload(user_id=2)                  # other users: fine
+    ROWS[1].status = "done"
+    assert (await s.submit("upload", {"topic_id": 119, "document_id": 3}, user_id=1)).status == "queued"
 
 
 async def test_upload_job_without_a_processor_fails_clearly():

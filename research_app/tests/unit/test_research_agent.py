@@ -56,11 +56,11 @@ class FakeAsker:
         self.searches.append((query, paper_ids))
         return self.search_results.get(query, [])
 
-    async def _draft(self, question, hits, papers, history, length):
+    async def draft_answer(self, question, hits, papers, history, length):
         self.answer_passages = [h.chunk_id for h in hits]
         return self.drafts.pop(0)
 
-    _excerpts = staticmethod(AskService._excerpts)
+    excerpts = staticmethod(AskService.excerpts)
 
     @asynccontextmanager
     async def unit_of_work(self):

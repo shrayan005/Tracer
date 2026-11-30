@@ -29,7 +29,9 @@ Research brief: {brief}
 
 Use ONLY the paper text inside the <paper> tags: {what}. Do not add facts, numbers or conclusions
 that are not in that text; if something is not stated, write "not reported".
-- tldr: one plain-English sentence with the main result.
+- tldr: one plain-English sentence with the main result. Describe the paper in ITS OWN terms: name
+  methods, models and architectures only as the paper does, never with the research brief's words
+  (e.g. do not call an encoder "convolutional" or a model "CNN-based" unless the paper says so).
 - objective: what the study set out to find.
 - methods: design, participants (how many, who), what was measured and how.
 - key_findings: the 1-4 main results. For EACH: a short statement, and a quote that supports it,
@@ -59,9 +61,7 @@ def check(summary: PaperSummary, source: str) -> list[str]:
     for finding in summary.key_findings:
         if not finding.quote:
             flags.append(f"no quote given for: {finding.statement[:80]}")
-        elif "[...]" in finding.quote:                       # stitched from separate passages
-            flags.append(f'quote joins separate passages: "{finding.quote[:100]}"')
-        elif not quote_found(finding.quote, source):
+        elif not quote_found(finding.quote, source):        # a "[...]" / "..." trim must stay in ONE passage
             flags.append(f'quote not found in the paper: "{finding.quote[:100]}"')
     flags += [f"number not found in the paper: {n}" for n in ungrounded_numbers(summary, source)]
     return flags

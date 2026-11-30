@@ -20,11 +20,7 @@ for their own lock hold the slots, so fast OpenAlex queries queued behind them.
 
 import asyncio
 from collections import Counter
-from collections.abc import Callable
-from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, field
-
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.common.logging import get_logger
 from app.common.progress import Progress, quiet
@@ -32,13 +28,13 @@ from app.domain.errors import LlmError, QuotaExceededError, SourceError
 from app.domain.schemas import Candidate, DiscoveryResult, PaperRecord, ResearchPlan
 from app.integrations.sources.base import SourceClient
 from app.repositories.paper_repository import PaperRepository
+from app.repositories.session import UnitOfWork
 from app.repositories.topic_repository import TopicRepository
 from app.services.dedupe import merge_records
 from app.services.planning_service import PlanningService
-from app.services.search_agent import SearchAgent, new_finds, round_summary
+from app.services.search_agent import CodeSearchAgent, SearchAgent, new_finds, round_summary
 
 log = get_logger(__name__)
-UnitOfWork = Callable[[], AbstractAsyncContextManager[AsyncSession]]   # e.g. session_scope
 
 # How many searches each source may run at the same time.
 # arXiv and Semantic Scholar allow ~1 request at a time (their clients also space calls).
@@ -67,14 +63,14 @@ class DiscoveryService:
     def __init__(self, sources: dict[str, SourceClient], planner: PlanningService,
                  unit_of_work: UnitOfWork, results_per_query: int = 15,
                  search_timeout_s: float = 20.0, total_budget_s: float = 30.0,
-                 agent: SearchAgent | None = None, agent_rounds: int = 2):
+                 agent: SearchAgent | CodeSearchAgent | None = None, agent_rounds: int = 2):
         self.sources = sources            # {"openalex": OpenAlexClient(...), ...}
         self.planner = planner
         self.unit_of_work = unit_of_work  # opens ONE database transaction
         self.results_per_query = results_per_query
         self.search_timeout_s = search_timeout_s   # time budget for ONE search (one source, one query)
         self.total_budget_s = total_budget_s       # time budget for the WHOLE search phase (per round)
-        self.agent = agent                         # None = one round only (the old behaviour)
+        self.agent = agent                         # None = one round only; CodeSearchAgent = no LLM calls
         self.agent_rounds = agent_rounds           # extra rounds the agent may add at most
 
     async def search_only(self, topic: str, plan: ResearchPlan | None = None,
@@ -102,7 +98,8 @@ class DiscoveryService:
             try:
                 review = await self.agent.review(outcome.plan.research_brief, summary, titles,
                                                  limit=self.results_per_query,
-                                                 finds=new_finds(outcome.candidates, last_round))
+                                                 finds=new_finds(outcome.candidates, last_round),
+                                                 candidates=outcome.candidates)
             except (LlmError, QuotaExceededError) as e:          # the agent is an extra: never fatal
                 log.warning("search agent failed, keeping the results so far: %s", e)
                 outcome.errors.append(f"search agent: {e}")

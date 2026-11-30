@@ -5,7 +5,8 @@ Research pipeline (step 3.6): one call runs every step of milestone 3.
       -> prefilter (cheap, code)          -> screen (LLM, batched)       -> shortlist (code: trust, score, MMR)
       -> full text for the SHORTLIST (find, download, extract; milestone 4, optional)
       -> final pick (code): papers with a readable full text first, abstract-only ones only fill gaps
-      -> summarize (LLM, one per paper: full text or abstract)
+      -> read (LLM, ONE call per paper for summary + claims + appraisal; a paper read for an earlier topic
+         with the current prompt is reused, no call)
       -> synthesis (milestone 5, optional: analyse, quality, connect, gaps)
       -> save results -> load the report from the DB
 
@@ -30,31 +31,32 @@ from app.repositories.analysis_repository import AnalysisRepository
 from app.repositories.document_repository import DocumentRepository
 from app.repositories.models import Paper, TopicPaper
 from app.repositories.paper_repository import to_record
+from app.repositories.session import UnitOfWork
 from app.repositories.topic_repository import TopicRepository
 from app.services.citations import apa, bibtex, in_text, unique_bibtex_keys
-from app.services.discovery_service import DiscoveryService, UnitOfWork
+from app.services.discovery_service import DiscoveryService
 from app.services.fulltext_context import PaperText, paper_text
 from app.services.fulltext_service import FullTextService
 from app.services.index_service import IndexService
 from app.services.prefilter import prefilter
 from app.services.screening_service import ScreeningService
 from app.services.selection import MIN_RELEVANCE, prefer_full_text, score_paper, select_best
-from app.services.study_type import reconcile
-from app.services.summary_service import SummaryService
+from app.services.study_type import checked_design, reconcile
+from app.services.reading_service import PaperReader, topic_summary
 from app.services.synthesis_service import SynthesisInput, SynthesisService
 from app.services.trust import assess_trust, field_family
 
 
 
 class ResearchService:
-    def __init__(self, discovery: DiscoveryService, screener: ScreeningService, summarizer: SummaryService,
+    def __init__(self, discovery: DiscoveryService, screener: ScreeningService, reader: PaperReader,
                  unit_of_work: UnitOfWork, *, prefilter_keep: int = 40, screen_first: int = 20,
                  screen_step: int = 20, select_max: int = 10, select_min: int = 5, fulltext_shortlist: int = 12,
                  fulltext: FullTextService | None = None, synthesis: SynthesisService | None = None,
-                 indexer: IndexService | None = None):
+                 indexer: IndexService | None = None, screen_enough_factor: int = 1, screen_min_yield: float = 0.0):
         self.discovery = discovery
         self.screener = screener
-        self.summarizer = summarizer
+        self.reader = reader                     # summary + analysis of each paper, one call, stored per paper
         self.unit_of_work = unit_of_work
         self.fulltext = fulltext                 # None: summaries from abstracts only (as in milestone 3)
         self.synthesis = synthesis               # None: no claims, quality, connections or gaps (milestone 5)
@@ -65,6 +67,8 @@ class ResearchService:
         self.select_max = select_max
         self.select_min = select_min
         self.fulltext_shortlist = fulltext_shortlist   # papers whose full text is tried before the final pick
+        self.screen_enough_factor = screen_enough_factor   # stop screening at this many x the shortlist relevant
+        self.screen_min_yield = screen_min_yield           # ...or when a later round's share relevant falls below
 
     @property
     def shortlist_size(self) -> int:
@@ -133,10 +137,14 @@ class ResearchService:
             lap("full text")
             await say(f"full text for {len(texts)} of {len(picked)} selected papers")
 
-        await say(f"summarising {len(picked)} selected papers...")
-        summaries, summary_warnings = await self.summarizer.summarize(
-            brief, {sp.index: sp.paper for sp in picked}, texts)
-        warnings += summary_warnings
+        await say(f"reading {len(picked)} selected papers (summary, claims and study quality)...")
+        read = await self.reader.read({paper_ids[sp.index]: (sp.paper, texts.get(sp.index)) for sp in picked})
+        warnings += read.warnings
+        # the reading belongs to the paper; why it is relevant HERE is this topic's screening reason (no LLM call)
+        summaries = {sp.index: topic_summary(read.readings[paper_ids[sp.index]].summary, sp.screening.reason)
+                     for sp in picked if paper_ids[sp.index] in read.readings}
+        if read.reused:
+            await say(f"{len(read.reused)} of {len(picked)} papers were already read for an earlier topic: reused")
         lap("summaries")
 
         if self.synthesis is not None and picked:
@@ -167,7 +175,7 @@ class ResearchService:
                 "counts": {"found": found.unique_papers, "prefiltered": len(papers),
                            "screened": len(screenings), "skipped": len(papers) - attempted,
                            "shortlisted": len(shortlist.picked), "selected": len(picked),
-                           "full_text": len(texts)},
+                           "full_text": len(texts), "readings_reused": len(read.reused)},
                 "timings_s": timings,
                 "warnings": warnings,
             })
@@ -184,9 +192,18 @@ class ResearchService:
         texts = {}
         if self.fulltext is not None:
             texts = await self.fulltext.texts_for({p.paper_id: p.paper for p in report.papers})
+        # the per-paper part: one reading call for each paper without a current stored reading (all with refresh).
+        # Synthesis then reuses those analyses, so the refresh is done here and not again there.
+        summaries: dict[int, SummarizedPaper] = {}
+        if self.reader is not None:
+            read = await self.reader.read({p.paper_id: (p.paper, texts.get(p.paper_id)) for p in report.papers},
+                                          refresh=refresh)
+            summaries = await self._save_topic_summaries(topic_id, report, read, only_missing=True)
+            refresh = False
         inputs = [SynthesisInput(
             paper_id=p.paper_id, label=p.in_text, study_type=p.study_type, paper=p.paper,
-            base_trust=p.base_trust or p.trust, text=texts.get(p.paper_id), limitations=_limitations(p.summary))
+            base_trust=p.base_trust or p.trust, text=texts.get(p.paper_id),
+            limitations=_limitations(summaries.get(p.paper_id, p.summary)))
             for p in report.papers]
         await self.synthesis.run(topic_id, report.plan.research_brief, report.field_family, inputs,
                                  refresh=refresh, progress=progress)
@@ -203,14 +220,34 @@ class ResearchService:
         report = await self.load(topic_id, user_id)
         papers = {p.paper_id: p.paper for p in report.papers}
         texts = await self.fulltext.texts_for(papers) if self.fulltext is not None and papers else {}
-        await say(f"summarising {len(papers)} papers again ({len(texts)} from full text)...")
-        summaries, warnings = await self.summarizer.summarize(report.plan.research_brief, papers, texts)
-        async with self.unit_of_work() as session:
-            topics = TopicRepository(session)
-            for paper_id, summary in summaries.items():
-                await topics.save_summary(topic_id, paper_id, summary.model_dump(mode="json"))
+        await say(f"reading {len(papers)} papers again ({len(texts)} from full text)...")
+        # ONE call per paper gives the summary AND the analysis: both are stored (paper_analyses) for every topic
+        read = await self.reader.read({pid: (paper, texts.get(pid)) for pid, paper in papers.items()}, refresh=True)
+        summaries = await self._save_topic_summaries(topic_id, report, read, only=_fresh(read))   # failed: keeps old
         await say(f"saved {len(summaries)} of {len(papers)} summaries")
-        return await self.load(topic_id, user_id), warnings
+        return await self.load(topic_id, user_id), read.warnings
+
+    async def _save_topic_summaries(self, topic_id: int, report: ResearchReport, read, *, only_missing: bool = False,
+                                    only: set[int] | None = None) -> dict[int, SummarizedPaper]:
+        """Save the readings' summaries as this topic's paper summaries (why_relevant = the topic's screening
+        reason). only_missing: a fresh reading, or a paper that has no summary in this topic yet. Returns them."""
+        fresh = _fresh(read)
+        out: dict[int, SummarizedPaper] = {}
+        for p in report.papers:
+            reading = read.readings.get(p.paper_id)
+            if reading is None or (only is not None and p.paper_id not in only):
+                continue
+            if only_missing and p.summary is not None and p.paper_id not in fresh:
+                continue
+            summary = topic_summary(reading.summary, p.relevance_reason)
+            if summary is not None and summary.summary is not None:
+                out[p.paper_id] = summary
+        if out:
+            async with self.unit_of_work() as session:
+                topics = TopicRepository(session)
+                for paper_id, summary in out.items():
+                    await topics.save_summary(topic_id, paper_id, summary.model_dump(mode="json"))
+        return out
 
     async def prepare(self, topic_id: int, user_id: int, progress: Progress | None = None,
                       time_budget_s: float | None = None) -> "PrepareOutcome":
@@ -285,10 +322,11 @@ class ResearchService:
         trust = assess_trust(record, screening.study_type, field)
         score, parts = score_paper(record, screening, trust)
 
-        await say("summarising it from its full text...")
-        summaries, summary_warnings = await self.summarizer.summarize(brief, {0: record}, {0: text} if text else {})
-        warnings += summary_warnings
-        summary = summaries.get(0)
+        await say("reading it: summary, claims and study quality...")
+        read = await self.reader.read({paper_id: (record, text)})
+        warnings += read.warnings
+        reading = read.readings.get(paper_id)
+        summary = topic_summary(reading.summary, screening.reason) if reading else None
 
         async with self.unit_of_work() as session:             # saved BEFORE the analysis: it's usable now
             topics = TopicRepository(session)
@@ -299,8 +337,8 @@ class ResearchService:
                                         summary=summary.model_dump(mode="json") if summary else None)
         await say(f"added as paper #{next_rank} (relevance {screening.relevance}/10)")
 
-        if self.synthesis is not None:
-            await say("analysing its claims and study quality...")
+        if self.synthesis is not None:            # the reading above is stored: no second LLM call here
+            await say("rating its study quality...")
             one = SynthesisInput(paper_id=paper_id, label=in_text(record), study_type=screening.study_type,
                                  paper=record, base_trust=trust, text=text, limitations=_limitations(summary))
             _, analysis_warnings = await self.synthesis.analyse(topic_id, field, [one])
@@ -351,7 +389,8 @@ class ResearchService:
         Returns ({index in papers: screening}, how many papers were sent to the LLM).
         """
         return await screen_adaptive(self.screener, brief, papers, first=self.screen_first, step=self.screen_step,
-                                     enough=enough or self.shortlist_size, say=say)
+                                     enough=(enough or self.shortlist_size) * self.screen_enough_factor,
+                                     min_yield=self.screen_min_yield, say=say)
 
     async def load(self, topic_id: int, user_id: int | None = None) -> ResearchReport:
         """
@@ -378,15 +417,17 @@ class ResearchService:
             for (link, paper), record, key in zip(rows, records, keys):
                 base = TrustAssessment.model_validate(link.trust)
                 stored = analyses.get(paper.id)
+                analyzed = AnalyzedPaper.model_validate(stored.analysis) if stored else None
                 papers.append(ReportPaper(
                     rank=link.rank, paper_id=paper.id, paper=record,
                     relevance=link.relevance, relevance_reason=link.relevance_reason or "",
-                    study_type=link.study_type or "other",
+                    # the design label after the full-text check (study_type.checked_design), like the trust
+                    study_type=checked_design(link.study_type or "other", record.pub_types, analyzed)[0],
                     trust=TrustAssessment.model_validate(link.adjusted_trust) if link.adjusted_trust else base,
                     base_trust=base, score=link.score, score_parts=link.score_parts or {},
                     summary=SummarizedPaper.model_validate(link.summary) if link.summary else None,
                     apa=apa(record), in_text=in_text(record), bibtex_key=key, bibtex=bibtex(record, key),
-                    analysis=AnalyzedPaper.model_validate(stored.analysis) if stored else None,
+                    analysis=analyzed,
                     uploaded=paper.id in files, filename=files.get(paper.id),
                 ))
             stats = topic.run_stats
@@ -418,9 +459,15 @@ class PrepareOutcome:
 
 
 async def screen_adaptive(screener: ScreeningService, brief: str, papers: list[PaperRecord], *, first: int,
-                          step: int, enough: int, say: Progress | None = None
+                          step: int, enough: int, min_yield: float = 0.0, say: Progress | None = None
                           ) -> tuple[dict[int, PaperScreening], int]:
-    """The adaptive screening loop (shared by the pipeline and the search-recall eval)."""
+    """The adaptive screening loop (shared by the pipeline and the search-recall eval).
+    Stops when `enough` papers are relevant, or when a round AFTER the first found fewer than `min_yield`
+    (a share) of its papers relevant: the prefilter ranks best first, so a thin round means the rest is thinner.
+    Measured (30 Nov 2026, search-recall trace, saved LLM verdicts): with enough = 1x the shortlist, the
+    creatine run stopped after 20 papers with 17 relevant and only 6 of the 29 gold studies screened ("marked
+    relevant" stuck at 0.207); the papers ranked 21-60 were still 55-75% relevant (gold 6-14 of 29). On
+    triceps the share fell to 2 of 10 after 40 papers and 0 of 20 after that: the yield stop ends it there."""
     say = say or quiet
     results: dict[int, PaperScreening] = {}
     start = 0
@@ -430,11 +477,17 @@ async def screen_adaptive(screener: ScreeningService, brief: str, papers: list[P
         found = await screener.screen(brief, papers[start:end])
         for i, s in found.items():                                  # batch index -> index in papers
             results[start + i] = with_official_type(s, papers[start + i])
-        start = end
+        later_round, start = start > 0, end
         relevant = sum(s.relevance >= MIN_RELEVANCE for s in results.values())
         if relevant >= enough:
             if start < len(papers):
                 await say(f"{relevant} relevant papers already: skipped screening the other {len(papers) - start}")
+            break
+        new = sum(s.relevance >= MIN_RELEVANCE for s in found.values())
+        if later_round and found and new < min_yield * len(found):     # a failed batch (no verdicts) never stops it
+            if start < len(papers):
+                await say(f"only {new} of {len(found)} papers in the last round were relevant: "
+                          f"skipped screening the other {len(papers) - start}")
             break
     return results, start
 
@@ -445,6 +498,11 @@ def with_official_type(screening: PaperScreening, paper: PaperRecord) -> PaperSc
     if note is None:
         return screening
     return screening.model_copy(update={"study_type": study_type, "reason": f"{screening.reason} [{note}]"})
+
+
+def _fresh(read) -> set[int]:
+    """paper_ids READ in this call (not reused from paper_analyses, not an old reading kept after a failed call)."""
+    return set(read.readings) - read.reused - read.failed
 
 
 def _limitations(summary: SummarizedPaper | None) -> list[str]:

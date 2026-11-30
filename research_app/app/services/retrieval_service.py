@@ -20,7 +20,7 @@ from app.common.timing import Timings
 from app.domain.errors import ProviderError
 from app.integrations.embeddings.gemini import Embedder
 from app.repositories.models import PaperChunk
-from app.services.discovery_service import UnitOfWork
+from app.repositories.session import UnitOfWork
 from app.services.prefilter import keywords
 
 log = get_logger(__name__)

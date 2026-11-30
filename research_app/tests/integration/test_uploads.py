@@ -36,8 +36,12 @@ async def session():
 
 
 class FakeJobs:
-    def __init__(self, over_budget=False):
-        self.submitted, self.over_budget = [], over_budget
+    def __init__(self, over_budget=False, busy=False):
+        self.submitted, self.over_budget, self.busy = [], over_budget, busy
+
+    async def check_can_upload(self, user_id):
+        if self.busy:
+            raise ConflictError("you already have 2 PDFs being read")
 
     async def check_budget(self, user_id):
         if self.over_budget:
@@ -116,4 +120,11 @@ async def test_over_budget_stores_nothing(setup):
     ana, _, topic, _, service, folder = setup
     with pytest.raises(QuotaExceededError):
         await service(FakeJobs(over_budget=True)).upload(ana.id, topic.id, PDF)
+    assert not any(folder.iterdir())
+
+
+async def test_too_many_uploads_being_read_stores_nothing(setup):
+    ana, _, topic, _, service, folder = setup
+    with pytest.raises(ConflictError, match="being read"):
+        await service(FakeJobs(busy=True)).upload(ana.id, topic.id, PDF)
     assert not any(folder.iterdir())

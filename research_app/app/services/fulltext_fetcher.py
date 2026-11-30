@@ -2,6 +2,7 @@
 Full-text fetcher (step 4.3): get ONE stored copy of a paper's full text.
 
     already stored for this paper?  -> reuse it (no download at all)
+    stored but unreadable?          -> skip it for good (abstract only; `fetch --retry` tries again)
     failed permanently recently?    -> skip it (remembered in Redis for 24 h, step 4.7)
     else: links = finder.find_links(paper)            (step 4.2, best first)
           try each link with the SafeDownloader       (first one that works wins)
@@ -13,11 +14,7 @@ the next attempt reuses (same name). The other order could leave a row pointing 
 """
 
 import asyncio
-from collections.abc import Callable
-from contextlib import AbstractAsyncContextManager
 from typing import Protocol
-
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.common.logging import get_logger
 from app.domain.errors import DownloadError
@@ -26,10 +23,9 @@ from app.integrations.downloader import Downloaded, Kind
 from app.integrations.miss_cache import is_permanent
 from app.integrations.storage.file_storage import FileStorage, make_key, sha256_of
 from app.repositories.document_repository import DocumentRepository
-from app.repositories.models import Document
+from app.repositories.session import UnitOfWork
 
 log = get_logger(__name__)
-UnitOfWork = Callable[[], AbstractAsyncContextManager[AsyncSession]]
 
 
 class LinkFinder(Protocol):
@@ -38,6 +34,7 @@ class LinkFinder(Protocol):
 
 class Downloader(Protocol):
     async def download(self, url: str, expect: Kind) -> Downloaded: ...
+    async def download_via_landing(self, url: str) -> Downloaded: ...
 
 
 class Misses(Protocol):                        # MissCache (Redis) or a fake in tests
@@ -56,7 +53,7 @@ class FullTextFetcher:
         self.misses = misses                      # remembers papers with no full text (step 4.7)
 
     async def fetch(self, paper_id: int, paper: PaperRecord, *, retry_failed: bool = False) -> FetchResult:
-        existing = await self._existing(paper_id)
+        existing = await self._existing(paper_id, retry_failed=retry_failed)
         if existing is not None:
             return existing
         if self.misses is not None and not retry_failed:
@@ -67,7 +64,8 @@ class FullTextFetcher:
         failures: list[str] = []
         for link in await self.finder.find_links(paper):
             try:
-                downloaded = await self.downloader.download(link.url, link.kind)
+                downloaded = (await self.downloader.download_via_landing(link.url) if link.kind == "landing"
+                              else await self.downloader.download(link.url, link.kind))
             except DownloadError as e:
                 failures.append(f"{link.via}: {e.reason}")
                 continue
@@ -91,10 +89,16 @@ class FullTextFetcher:
 
         return dict(await asyncio.gather(*(one(pid, p) for pid, p in papers.items())))
 
-    async def _existing(self, paper_id: int) -> FetchResult | None:
-        """A stored, usable document for this paper (XML preferred over PDF), or None."""
+    async def _existing(self, paper_id: int, *, retry_failed: bool = False) -> FetchResult | None:
+        """A stored, usable document for this paper (XML preferred over PDF), or None.
+        Only UNREADABLE stored files (a scan needing OCR, a garbled PDF, a broken file): the paper is skipped
+        for good, as abstract only. Downloading again would fetch the same bytes, find the same failed row by
+        its fingerprint and fail (or OCR) again every run. retry_failed=True (cli `fetch --retry`) tries anyway."""
         async with self.unit_of_work() as session:
-            documents = [d for d in await DocumentRepository(session).for_paper(paper_id) if d.status != "failed"]
+            stored = await DocumentRepository(session).for_paper(paper_id)
+        documents = [d for d in stored if d.status != "failed"]
+        if stored and not documents and not retry_failed:
+            return FetchResult(paper_id=paper_id, failures=[f"stored copy unreadable: {stored[-1].error or 'failed'}"])
         if not documents:
             return None
         best = min(documents, key=lambda d: 0 if d.content_type == "application/xml" else 1)
@@ -107,14 +111,12 @@ class FullTextFetcher:
         key = make_key(sha, downloaded.kind)
         await self.storage.save(key, downloaded.data)               # file first (see module docstring)
         async with self.unit_of_work() as session:
-            documents = DocumentRepository(session)
-            document = await documents.get_by_sha256(sha)
-            if document is None:
-                document = await documents.add(Document(
-                    sha256=sha, storage_key=key, content_type=downloaded.content_type,
-                    size_bytes=len(downloaded.data), origin="open_access", source_url=downloaded.final_url,
-                    paper_id=paper_id, status="stored"))
-            else:
+            # insert-or-get in ONE statement: two jobs storing the same paper at once must not both insert
+            document, created = await DocumentRepository(session).add_or_get(
+                sha256=sha, storage_key=key, content_type=downloaded.content_type,
+                size_bytes=len(downloaded.data), origin="open_access", source_url=downloaded.final_url,
+                paper_id=paper_id, status="stored")
+            if not created:
                 if document.paper_id is None:                        # e.g. an upload we can now attach
                     document.paper_id = paper_id
                 if document.origin == "upload":                      # the same bytes are openly available,

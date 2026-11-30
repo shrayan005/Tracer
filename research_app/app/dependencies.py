@@ -21,17 +21,19 @@ from app.domain.errors import AuthError
 from app.domain.schemas import LlmCallRecord
 from app.integrations.job_events import JobEvents
 from app.integrations.llm.gateway import LlmGateway
-from app.services.search_agent import SearchAgent
+from app.services.search_agent import CodeSearchAgent, SearchAgent
 from app.integrations.llm.providers import build_providers
 from app.integrations.sources.arxiv import ArxivClient
 from app.integrations.sources.base import SourceClient
 from app.integrations.sources.europepmc import EuropePmcClient
+from app.integrations.sources.ncbi_pmc import NcbiPmcClient
 from app.integrations.sources.openalex import OpenAlexClient
 from app.integrations.sources.semantic_scholar import SemanticScholarClient
 from app.integrations.sources.unpaywall import UnpaywallClient
 from app.integrations.downloader import SafeDownloader
-from app.integrations.embeddings.gemini import GeminiEmbedder
-from app.integrations.extraction.ocr import find_ocr
+from app.integrations.embeddings.cached import CachedEmbedder, shared_memory
+from app.integrations.embeddings.gemini import Embedder, GeminiEmbedder
+from app.integrations.extraction.ocr import OcrMyPdf, find_ocr
 from app.integrations.miss_cache import MissCache
 from app.integrations.storage.file_storage import FileStorage, LocalFileStorage
 from app.repositories.llm_call_repository import LlmCallRepository
@@ -45,6 +47,8 @@ from app.services.connection_service import ConnectionService
 from app.services.gap_service import GapService
 from app.services.synthesis_service import SynthesisService
 from app.services.discovery_service import DiscoveryService
+from app.services.draft_pipeline import DraftPipeline
+from app.services.draft_service import DraftService
 from app.services.extraction_service import ExtractionService
 from app.services.fulltext_fetcher import FullTextFetcher
 from app.services.fulltext_finder import FullTextFinder
@@ -56,6 +60,7 @@ from app.services.planning_service import PlanningService
 from app.services.research_service import ResearchService
 from app.services.retrieval_service import RetrievalService
 from app.services.screening_service import ScreeningService
+from app.services.reading_service import PaperReader, ReadingService
 from app.services.summary_service import SummaryService
 from app.services.upload_processor import UploadProcessor
 from app.services.upload_service import UploadService
@@ -181,14 +186,28 @@ def get_discovery_service() -> DiscoveryService:
                             results_per_query=settings.results_per_query,
                             search_timeout_s=settings.search_timeout_seconds,
                             total_budget_s=settings.search_total_budget_seconds,
-                            agent=SearchAgent(get_llm_gateway()) if settings.search_agent_rounds > 0 else None,
-                            agent_rounds=settings.search_agent_rounds)
+                            agent=get_search_agent(), agent_rounds=settings.search_agent_rounds)
+
+
+def get_search_agent() -> SearchAgent | CodeSearchAgent | None:
+    """SEARCH_AGENT_MODE=code (default): rules decide the extra rounds, no LLM call; llm: the LLM review."""
+    settings = get_settings()
+    if settings.search_agent_rounds <= 0:
+        return None
+    if settings.search_agent_mode == "llm":
+        return SearchAgent(get_llm_gateway())
+    return CodeSearchAgent(min_new=settings.search_agent_min_new)
 
 
 # ---------- Milestone 3: screening, summaries, research pipeline ----------
 
 def get_screening_service() -> ScreeningService:
-    return ScreeningService(get_llm_gateway())
+    """With the embedding gate (and a Gemini key), clear-cut papers are decided without an LLM call."""
+    s = get_settings()
+    if not (s.screen_gate_enabled and s.gemini_api_key):
+        return ScreeningService(get_llm_gateway())
+    return ScreeningService(get_llm_gateway(), embedder=get_embedder(), include_at=s.screen_include_at,
+                            exclude_below=s.screen_exclude_below)
 
 
 def get_summary_service() -> SummaryService:
@@ -197,17 +216,21 @@ def get_summary_service() -> SummaryService:
 
 def get_research_service() -> ResearchService:
     settings = get_settings()
-    return ResearchService(get_discovery_service(), get_screening_service(), get_summary_service(),
+    return ResearchService(get_discovery_service(), get_screening_service(),
+                           PaperReader(get_reading_service(), session_scope),
                            session_scope, prefilter_keep=settings.prefilter_keep,
                            screen_first=settings.screen_first, screen_step=settings.screen_step,
                            select_max=settings.select_max, select_min=settings.select_min,
                            fulltext_shortlist=settings.fulltext_shortlist,
                            fulltext=get_fulltext_service() if settings.fulltext_enabled else None,
                            synthesis=get_synthesis_service() if settings.analysis_enabled else None,
-                           indexer=get_index_service() if settings.index_enabled else None)
+                           indexer=get_index_service() if settings.index_enabled else None,
+                           screen_enough_factor=settings.screen_enough_factor,
+                           screen_min_yield=settings.screen_min_yield)
 
 
-def get_embedder() -> GeminiEmbedder:
+def get_api_embedder() -> GeminiEmbedder:
+    """The Gemini embedder itself, no cache: every call is an API call."""
     s = get_settings()
     if not s.gemini_api_key:
         raise RuntimeError("questions over papers need GEMINI_API_KEY (Gemini embeddings)")
@@ -215,8 +238,17 @@ def get_embedder() -> GeminiEmbedder:
                           dimensions=EMBEDDING_DIMENSIONS, usage_sink=save_llm_call)
 
 
+def get_embedder() -> Embedder:
+    """Screening gate, Ask/retrieval: behind the persistent embedding cache (unless EMBEDDING_CACHE_ENABLED=false)."""
+    s = get_settings()
+    if not s.embedding_cache_enabled:
+        return get_api_embedder()
+    return CachedEmbedder(get_api_embedder(), session_scope, memory=shared_memory(s.embedding_cache_memory_items))
+
+
 def get_index_service() -> IndexService:
-    return IndexService(session_scope, get_embedder())
+    # no cache: the passages' vectors are stored in paper_chunks, and a paper is embedded once per index version
+    return IndexService(session_scope, get_api_embedder())
 
 
 def get_retrieval_service() -> RetrievalService:
@@ -234,13 +266,16 @@ def get_synthesis_service() -> SynthesisService:
 # ---------- Milestone 4: full text ----------
 
 def get_fulltext_finder() -> FullTextFinder:
-    """Unpaywall (only if UNPAYWALL_EMAIL is set) + Europe PMC (only if EUROPEPMC_FULLTEXT=true)."""
+    """NCBI PubMed Central (unless NCBI_PMC_FULLTEXT=false) + Unpaywall (only if UNPAYWALL_EMAIL is set)
+    + Europe PMC (only if EUROPEPMC_FULLTEXT=true)."""
     settings = get_settings()
     http = get_http_client()
     timeout = settings.fulltext_lookup_timeout_seconds
     unpaywall = UnpaywallClient(http, settings.unpaywall_email, timeout=timeout) if settings.unpaywall_email else None
     europepmc = EuropePmcClient(http, timeout=timeout) if settings.europepmc_fulltext else None
-    return FullTextFinder(europepmc, unpaywall, lookup_timeout_s=timeout, pmc_xml=settings.europepmc_fulltext)
+    ncbi = NcbiPmcClient(http, timeout=timeout) if settings.ncbi_pmc_fulltext else None
+    return FullTextFinder(europepmc, unpaywall, lookup_timeout_s=timeout, pmc_xml=settings.europepmc_fulltext,
+                          ncbi=ncbi)
 
 
 def get_file_storage() -> FileStorage:
@@ -257,8 +292,16 @@ def get_fulltext_fetcher() -> FullTextFetcher:
                            max_parallel=settings.download_max_parallel, misses=misses)
 
 
+def get_ocr() -> OcrMyPdf | None:
+    """OCRmyPDF for scanned or garbled PDFs; None if disabled or not installed."""
+    s = get_settings()
+    return find_ocr(timeout_s=s.ocr_timeout_seconds, language=s.ocr_language) if s.ocr_enabled else None
+
+
 def get_extraction_service() -> ExtractionService:
-    return ExtractionService(get_file_storage(), session_scope, max_pages=get_settings().extract_max_pages)
+    s = get_settings()
+    return ExtractionService(get_file_storage(), session_scope, max_pages=s.extract_max_pages, ocr=get_ocr(),
+                             parse_timeout_s=s.pdf_parse_timeout_seconds, parse_memory_mb=s.pdf_parse_memory_mb)
 
 
 def get_upload_service() -> UploadService:
@@ -271,13 +314,17 @@ def get_upload_processor() -> UploadProcessor:
     """The worker side of uploads: extract, metadata, private paper, index."""
     s = get_settings()
     indexer = get_index_service() if s.index_enabled else None
-    ocr = find_ocr(timeout_s=s.ocr_timeout_seconds, language=s.ocr_language) if s.ocr_enabled else None
-    return UploadProcessor(get_extraction_service(), get_llm_gateway(), indexer, session_scope, ocr=ocr,
+    extractor = get_extraction_service()
+    return UploadProcessor(extractor, get_llm_gateway(), indexer, session_scope, ocr=extractor.ocr,
                            research=get_research_service())
 
 
 def get_analysis_service() -> AnalysisService:
     return AnalysisService(get_llm_gateway(), max_parallel=get_settings().summary_max_parallel)
+
+
+def get_reading_service() -> ReadingService:
+    return ReadingService(get_llm_gateway(), max_parallel=get_settings().summary_max_parallel)
 
 
 def get_connection_service() -> ConnectionService:
@@ -299,7 +346,9 @@ def get_auth_service() -> AuthService:
     return AuthService(session_scope, get_redis(), AuthSettings(
         session_days=s.session_days, max_failures_per_email=s.login_max_failures_per_email,
         max_failures_per_ip=s.login_max_failures_per_ip, failure_window_minutes=s.login_failure_window_minutes,
-        registration_open=s.registration_open))
+        registration_open=s.registration_open, session_max_days=s.session_max_days,
+        lock_base_seconds=s.login_lock_base_seconds, lock_max_minutes=s.login_lock_max_minutes,
+        register_max_per_ip=s.register_max_per_ip_per_hour))
 
 
 async def require_user_id(request: Request, auth: AuthService = Depends(get_auth_service)) -> int:
@@ -324,17 +373,33 @@ async def get_arq_pool() -> ArqRedis:
     return _arq_pool
 
 
-async def enqueue_job(job_id: int, defer_s: float = 0) -> None:
-    """Put a job id on the worker's queue (defer_s: run it no earlier than that many seconds from now).
+async def enqueue_job(job_id: int, defer_s: float = 0, queue: str = "main") -> None:
+    """Put a job id on a worker queue (defer_s: run it no earlier than that many seconds from now).
+    queue: "main" (arq's default queue) or "uploads" (UPLOAD_QUEUE_NAME): JobService picks it by job kind.
     The arq id 'job-<id>' stops the same job being queued twice."""
-    await (await get_arq_pool()).enqueue_job("run_job", job_id, _job_id=f"job-{job_id}",
+    queue_name = get_settings().upload_queue_name if queue == "uploads" else None   # None = arq's default
+    await (await get_arq_pool()).enqueue_job("run_job", job_id, _job_id=f"job-{job_id}", _queue_name=queue_name,
                                              _defer_by=timedelta(seconds=defer_s) if defer_s > 0 else None)
 
 
 def get_job_service() -> JobService:
     return JobService(session_scope, enqueue_job, daily_token_budget=get_settings().daily_token_budget,
                       events=JobEvents(get_events_redis()),     # the worker publishes, the API listens
-                      job_timeout_s=get_settings().job_timeout_minutes * 60)
+                      job_timeout_s=get_settings().job_timeout_minutes * 60,
+                      global_daily_token_budget=get_settings().global_daily_token_budget,
+                      max_active_uploads=get_settings().max_active_uploads_per_user)
+
+
+# ---------- draft writer ----------
+
+def get_draft_pipeline() -> DraftPipeline:
+    """The draft writer's AI stages (run inside a 'draft' job by the worker)."""
+    return DraftPipeline(session_scope, get_ask_service(), get_research_service(), get_llm_gateway())
+
+
+def get_draft_service() -> DraftService:
+    return DraftService(session_scope, get_job_service(), get_research_service(), get_ask_service(),
+                        get_draft_pipeline())
 
 
 async def close_resources() -> None:

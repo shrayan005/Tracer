@@ -200,3 +200,54 @@ def test_a_lost_plus_minus_prefers_mean_and_sd_with_the_same_decimals():
     from app.integrations.extraction.sections import _split_plus_minus
     assert _split_plus_minus("12", "6665.10") == "12.66 ± 5.10"   # not 12.6 ± 65.10 or 12.666 ± 5.10 (no match)
     assert _split_plus_minus("25", "265.12") == "25.2 ± 5.12"     # no same-decimals split: the first one
+
+
+def test_manuscript_line_numbers_are_removed_and_their_headings_found():
+    body = "\n\n".join(f"- {n} line {n} of the methods text" for n in range(50, 75))
+    md = ("# Paper\nSmith J\n\n- 29 **Introduction**\n\n- 30 Fasting is popular in adults with\n\n"
+          "- 31 obesity.\n\n# 49 **Methods**\n\n" + body + "\n\n- 104 **Results**\n\n- 105 Resting metabolic\n\n"
+          "- 106 rate did not change over time.")
+    sections = split_markdown(md)
+    assert [s.kind for s in sections] == ["front", "introduction", "methods", "results"]
+    assert sections[1].text == "Fasting is popular in adults with obesity."           # the broken line joined
+    assert sections[3].text == "Resting metabolic rate did not change over time."
+    assert "- 50" not in sections[2].text
+
+
+def test_a_short_numbered_list_is_not_taken_for_line_numbers():
+    md = "# Paper\nSmith J\n## Methods\n- 1 Warm-up\n- 2 Sprint\n- 3 Rest"
+    assert "- 2 Sprint" in split_markdown(md)[1].text
+
+
+def test_a_numbered_reference_list_is_not_taken_for_line_numbers():
+    from app.integrations.extraction.sections import strip_line_numbers
+    body = "\n\n".join(f"Paragraph {n} of the discussion, with 12 groups and a long sentence." for n in range(60))
+    refs = "\n".join(f"- {n} Smith J, Doe K. A study of things. J Sci. 2020;{n}:1-9." for n in range(1, 41))
+    md = f"# Paper\n\n## Discussion\n\n{body}\n\n## References\n\n{refs}"
+    assert strip_line_numbers(md) == md
+
+
+def test_page_number_footers_are_not_taken_for_line_numbers():
+    from app.integrations.extraction.sections import strip_line_numbers
+    pages = [f"24 participants completed the protocol on page {p}.\n\nThe results were clear.\n\n"
+             f"Another paragraph of text here.\n\n{p}" for p in range(1, 31)]          # footer = the page number
+    md = "# Paper\n\n" + "\n\n".join(pages)
+    assert strip_line_numbers(md) == md
+
+
+def test_body_numbers_that_do_not_fit_the_running_count_are_kept():
+    from app.integrations.extraction.sections import strip_line_numbers
+    lines = [f"- {n} line {n} of the methods text" for n in range(100, 140)]
+    lines.insert(20, "24 participants completed the study.")          # a body line, not a line number
+    lines.insert(30, "- 2 groups were compared.")
+    out = strip_line_numbers("\n\n".join(lines))
+    assert "24 participants completed the study." in out
+    assert "2 groups were compared." in out and "- 2 groups" in out
+    assert "line 100 of the methods text" in out and "- 100" not in out
+
+
+def test_line_numbers_that_restart_on_each_page_are_still_removed():
+    from app.integrations.extraction.sections import strip_line_numbers
+    page = "\n\n".join(f"- {n} line {n} of this page" for n in range(1, 26))
+    out = strip_line_numbers(page + "\n\n" + page)
+    assert out.count("line 1 of this page") == 2 and "- 1" not in out and "- 25" not in out

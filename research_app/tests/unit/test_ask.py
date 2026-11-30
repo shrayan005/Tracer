@@ -7,7 +7,7 @@ import httpx
 import pytest
 
 from app.dependencies import get_ask_service, get_job_service, require_user_id
-from app.domain.errors import AllProvidersFailed, NotFoundError, NotReadyError
+from app.domain.errors import AllProvidersFailed, NotFoundError, NotReadyError, ProviderRateLimited
 from app.domain.schemas import (Answer, AnswerDraft, AnswerPart, AnswerSentence, AskResult, ChatInfo,
                                 ChatMessageInfo, Citation, Readiness, SearchHit)
 from app.main import app
@@ -103,6 +103,8 @@ class FakeAsk:
             yield "stage", {"step": "reading", "passages": 8, "papers": 4}
             if question.startswith("break"):
                 raise AllProvidersFailed(["groq: 503"])
+            if question.startswith("busy"):
+                raise AllProvidersFailed([ProviderRateLimited("groq", "quota")])
             if question.startswith("crash"):
                 raise RuntimeError("secret internal detail")
             yield "stage", {"step": "writing"}
@@ -188,8 +190,8 @@ async def test_short_or_detailed_answers(client):
 def test_each_answer_length_gets_its_own_rule_and_passages():
     from app.services.ask_service import DETAILED, LENGTHS, SHORT, AskService
     asking = AskService(None, None, None)
-    short = asking._messages("q?", [], {}, [], SHORT)[0]["content"]
-    detailed = asking._messages("q?", [], {}, [], DETAILED)[0]["content"]
+    short = "\n".join(m["content"] for m in asking._messages("q?", [], {}, [], SHORT))
+    detailed = "\n".join(m["content"] for m in asking._messages("q?", [], {}, [], DETAILED))
     assert "1-6 short sentences" in short and "4-10 sentences" not in short
     assert "4-10 sentences" in detailed and "disagree" in detailed
     assert "ONE excerpt" in short and "ONE excerpt" in detailed          # the same checkable rules either way
@@ -203,8 +205,12 @@ async def test_stream_errors_before_and_during_the_stream(client):
     assert r.status_code == 200 and events(r.text)[-1][0] == "error"           # during: an error event
     detail = events(r.text)[-1][1]["detail"]
     assert "try again" in detail and "groq" not in detail                     # no raw provider messages
+    assert events(r.text)[-1][1]["status"] == 503                              # the AI is unavailable
+    r = await client.post("/api/topics/119/ask/stream", json={"question": "busy now"})
+    assert events(r.text)[-1][0] == "error" and events(r.text)[-1][1]["status"] == 429   # rate-limited: wait
     r = await client.post("/api/topics/119/ask/stream", json={"question": "crash it"})
     assert "secret" not in r.text and events(r.text)[-1][0] == "error"         # unknown errors: no internals
+    assert events(r.text)[-1][1]["status"] == 500
 
 
 async def test_prepare_checks_the_topic_before_queueing(client):

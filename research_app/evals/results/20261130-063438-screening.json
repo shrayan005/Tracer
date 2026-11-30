@@ -1,0 +1,49 @@
+{
+ "suite": "screening",
+ "run_id": 1796020478,
+ "started_at": "2026-11-30T06:34:38.950167Z",
+ "seconds": 55.6,
+ "cases": [
+  "creatine",
+  "triceps"
+ ],
+ "settings": {
+  "analysis_version": "6.8",
+  "judge": "groq",
+  "provider_order": "groq,gemini,openrouter",
+  "routes": "analyze->gemini,chat->gemini,connect->groq,draft->gemini,gaps->gemini,read->gemini,summarize->gemini",
+  "groq_model": "openai/gpt-oss-120b",
+  "gemini_model": "gemini-3.5-flash-lite",
+  "results_per_query": "15",
+  "prefilter_keep": "40"
+ },
+ "metrics": {
+  "papers": 60.0,
+  "relevant_recall": 0.9354838709677419,
+  "relevant_precision": 0.90625,
+  "bucket_accuracy": 0.7166666666666667,
+  "gold_relevant": 31.0,
+  "study_type_accuracy": 0.875,
+  "study_type_accuracy_llm_only": 0.875
+ },
+ "details": [
+  "STUDY TYPE · creatine · Muscle Mass and Fat Reduction: Do Creatine and Whey Protein Supplement: AI other, you narrative_review",
+  "FALSE RELEVANT · creatine · Comparative Effects of Guanidinoacetic Acid and Creatine on Body Composition, Mu → AI 9/10, you: partly",
+  "MISSED · triceps · Isometric elbow flexion and extension joint torque measurements considering biom → AI 5/10: The paper evaluates isometric elbow extension joint torque curves and biomechanical aspects of torque production.",
+  "MISSED · triceps · Early Phase Adaptations in Strength, Muscle Size, and Co-activation Following Re → AI 5/10: It examines early-phase adaptations in strength and electromyography during forearm extension training involving the triceps brachii.",
+  "FALSE RELEVANT · triceps · Biomechanics of the Elbow During Baseball Pitching → AI 8/10, you: partly",
+  "FALSE RELEVANT · triceps · Spatiotemporal surface EMG characteristics from rat triceps brachii muscle durin → AI 6/10, you: not relevant"
+ ],
+ "cost": {
+  "screen · gemini": {
+   "calls": 4,
+   "tokens": 10557,
+   "seconds": 9.341
+  },
+  "screen · groq": {
+   "calls": 2,
+   "tokens": 5333,
+   "seconds": 3.773
+  }
+ }
+}

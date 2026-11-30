@@ -1,0 +1,57 @@
+{
+ "suite": "screening",
+ "run_id": 1796021491,
+ "started_at": "2026-11-30T06:51:31.357082Z",
+ "seconds": 19.7,
+ "cases": [
+  "creatine",
+  "triceps"
+ ],
+ "settings": {
+  "analysis_version": "r1-fa3beafcb6",
+  "judge": "groq",
+  "provider_order": "groq,gemini,openrouter",
+  "routes": "analyze->gemini,chat->gemini,connect->groq,draft->gemini,gaps->gemini,read->gemini,summarize->gemini",
+  "groq_model": "openai/gpt-oss-120b",
+  "gemini_model": "gemini-3.5-flash-lite",
+  "results_per_query": "15",
+  "prefilter_keep": "40"
+ },
+ "metrics": {
+  "papers": 60.0,
+  "relevant_recall": 0.8709677419354839,
+  "relevant_precision": 0.9310344827586207,
+  "bucket_accuracy": 0.7166666666666667,
+  "gold_relevant": 31.0,
+  "gate_included": 0.0,
+  "gate_excluded": 0.0,
+  "sent_to_llm": 60.0,
+  "study_type_accuracy": 1.0,
+  "study_type_accuracy_llm_only": 1.0
+ },
+ "details": [
+  "FALSE RELEVANT · creatine · Comparative Effects of Guanidinoacetic Acid and Creatine on Body Composition, Mu → AI 9/10, you: partly",
+  "MISSED · triceps · Voluntary activation of biceps-to-triceps and deltoid-to-triceps transfers in qu → AI 5/10: It examines voluntary activation of transferred muscles for elbow extension in quadriplegia, which is partly related to triceps brachii functional roles.",
+  "MISSED · triceps · Early Phase Adaptations in Strength, Muscle Size, and Co-activation Following Re → AI 4/10: It examines early-phase adaptations in strength and co-activation following forearm extension training, touching only briefly on triceps brachii involvement.",
+  "MISSED · triceps · Changes in Strength, Endurance, and Fatigue During a Resistance-Training Program → AI 5/10: The study follows muscle strength, endurance, and fatigue during resistance training of the elbow extensors.",
+  "FALSE RELEVANT · triceps · Biomechanics of the Elbow During Baseball Pitching → AI 6/10, you: partly",
+  "MISSED · triceps · Combined Ultrasound Imaging and Biomechanical Modeling to Estimate Triceps Brach → AI 5/10: Uses ultrasound and modeling to estimate triceps musculotendon parameters, offering measurement technique insight."
+ ],
+ "cost": {
+  "embed · gemini": {
+   "calls": 2,
+   "tokens": 87,
+   "seconds": 1.271
+  },
+  "screen · gemini": {
+   "calls": 4,
+   "tokens": 10291,
+   "seconds": 7.98
+  },
+  "screen · groq": {
+   "calls": 2,
+   "tokens": 5557,
+   "seconds": 4.248
+  }
+ }
+}

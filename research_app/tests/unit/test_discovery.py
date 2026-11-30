@@ -179,8 +179,9 @@ class ScriptedAgent:
     def __init__(self, *reviews):
         self.reviews, self.seen = list(reviews), []
 
-    async def review(self, brief, summary, titles, limit, finds=None):
+    async def review(self, brief, summary, titles, limit, finds=None, candidates=None):
         self.seen.append(dict(summary))
+        self.candidates = candidates
         self.finds = getattr(self, "finds", []) + [dict(finds or {})]
         step = self.reviews.pop(0)
         if isinstance(step, Exception):

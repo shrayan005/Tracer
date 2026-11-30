@@ -211,8 +211,8 @@ class _Run:
             answer = no_passages()
         else:
             length = AnswerLength(len(evidence), AGENT_ANSWER_RULE, 5000)
-            draft = await self.asker._draft(self.question, evidence, self.papers, self.history, length)
-            answer = (check(draft, self.asker._excerpts(evidence), self.papers, self.files) if draft
+            draft = await self.asker.draft_answer(self.question, evidence, self.papers, self.history, length)
+            answer = (check(draft, self.asker.excerpts(evidence), self.papers, self.files) if draft
                       else no_passages())
         answer.detail = "agent"
         self.answers.append(answer)

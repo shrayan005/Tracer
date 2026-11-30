@@ -1,0 +1,61 @@
+{
+ "suite": "reading",
+ "run_id": 1795684902,
+ "started_at": "2026-11-26T09:21:42.531837Z",
+ "seconds": 172.9,
+ "cases": [
+  "creatine",
+  "triceps"
+ ],
+ "settings": {
+  "analysis_version": "6.8",
+  "judge": "groq",
+  "provider_order": "groq,gemini,openrouter",
+  "routes": "analyze->gemini,chat->gemini,connect->groq,gaps->gemini,read->gemini,summarize->gemini",
+  "groq_model": "openai/gpt-oss-120b",
+  "gemini_model": "gemini-3.5-flash-lite",
+  "results_per_query": "15",
+  "prefilter_keep": "40"
+ },
+ "metrics": {
+  "papers": 10.0,
+  "compared": 10.0,
+  "failures_old": 0.0,
+  "failures_new": 0.0,
+  "quotes_found_old": 0.905,
+  "quotes_found_new": 0.837,
+  "facts_agree": 0.97,
+  "claim_overlap": 0.683,
+  "claims_old": 19.0,
+  "claims_new": 21.0
+ },
+ "details": [
+  "creatine · (Yao et al., 2026): claims 3 -> 3, overlap 1.00, facts differ: sample_size 11 -> None",
+  "creatine · (Amiri & Sheikholeslami‐Vatani, 2023): claims 2 -> 3, overlap 0.00, facts all equal",
+  "creatine · (Ramos-Hernández et al., 2025): claims 2 -> 2, overlap 0.00, facts all equal",
+  "creatine · (Michalak et al., 2026): claims 0 -> 0, overlap 0.00, facts all equal",
+  "triceps · (Hussain et al., 2020): claims 2 -> 2, overlap 1.00, facts all equal",
+  "triceps · (Roberts et al., 2026): claims 3 -> 3, overlap 1.00, facts all equal",
+  "triceps · (Akima et al., 2021): claims 2 -> 2, overlap 1.00, facts all equal",
+  "triceps · (Peterson et al., 2017): claims 2 -> 2, overlap 1.00, facts differ: control_group not applicable -> not reported",
+  "triceps · (Mansour et al., 2025): claims 1 -> 1, overlap 1.00, facts differ: control_group not applicable -> not reported",
+  "triceps · (Stasinaki et al., 2018): claims 2 -> 3, overlap 0.83, facts all equal"
+ ],
+ "cost": {
+  "analyze · gemini": {
+   "calls": 10,
+   "tokens": 69911,
+   "seconds": 34.554
+  },
+  "read · gemini": {
+   "calls": 10,
+   "tokens": 76116,
+   "seconds": 48.631
+  },
+  "summarize · gemini": {
+   "calls": 10,
+   "tokens": 76268,
+   "seconds": 47.664
+  }
+ }
+}

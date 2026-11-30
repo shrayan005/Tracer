@@ -1,0 +1,54 @@
+{
+ "suite": "screening",
+ "run_id": 1796021766,
+ "started_at": "2026-11-30T06:56:06.224637Z",
+ "seconds": 13.9,
+ "cases": [
+  "creatine",
+  "triceps"
+ ],
+ "settings": {
+  "analysis_version": "r1-fa3beafcb6",
+  "judge": "groq",
+  "provider_order": "groq,gemini,openrouter",
+  "routes": "analyze->gemini,chat->gemini,connect->groq,draft->gemini,gaps->gemini,read->gemini,summarize->gemini",
+  "groq_model": "openai/gpt-oss-120b",
+  "gemini_model": "gemini-3.5-flash-lite",
+  "results_per_query": "15",
+  "prefilter_keep": "40"
+ },
+ "metrics": {
+  "papers": 60.0,
+  "relevant_recall": 0.8387096774193549,
+  "relevant_precision": 0.9285714285714286,
+  "bucket_accuracy": 0.7166666666666667,
+  "gold_relevant": 31.0,
+  "gate_included": 0.0,
+  "gate_excluded": 0.0,
+  "sent_to_llm": 60.0,
+  "study_type_accuracy": 0.875,
+  "study_type_accuracy_llm_only": 0.875
+ },
+ "details": [
+  "STUDY TYPE · creatine · Muscle Mass and Fat Reduction: Do Creatine and Whey Protein Supplement: AI randomized_trial, you narrative_review",
+  "FALSE RELEVANT · creatine · Comparative Effects of Guanidinoacetic Acid and Creatine on Body Composition, Mu → AI 8/10, you: partly",
+  "MISSED · triceps · Muscle Fatigue in the Three Heads of Triceps Brachii During Intensity and Speed  → AI 5/10: Examines fatigue of triceps heads during push‑down exercise, offering limited insight into mechanical behavior or force generation.",
+  "MISSED · triceps · Voluntary activation of biceps-to-triceps and deltoid-to-triceps transfers in qu → AI 4/10: Focuses on voluntary activation after muscle transfers in quadriplegia, only tangentially related to normal triceps mechanics.",
+  "MISSED · triceps · Early Phase Adaptations in Strength, Muscle Size, and Co-activation Following Re → AI 4/10: Reports early strength and EMG changes after forearm extension training, with limited relevance to triceps mechanical behavior.",
+  "MISSED · triceps · Changes in Strength, Endurance, and Fatigue During a Resistance-Training Program → AI 4/10: Tracks endurance and fatigue during triceps training, offering indirect information on mechanical properties.",
+  "MISSED · triceps · Triceps Brachii Muscle Strength and Architectural Adaptations with Resistance Tr → AI 5/10: Investigates strength and architectural changes with different fascicle lengths, moderately related to force generation.",
+  "FALSE RELEVANT · triceps · Biomechanics of the Elbow During Baseball Pitching → AI 7/10, you: partly"
+ ],
+ "cost": {
+  "screen · gemini": {
+   "calls": 3,
+   "tokens": 7582,
+   "seconds": 6.445
+  },
+  "screen · groq": {
+   "calls": 3,
+   "tokens": 8328,
+   "seconds": 6.266
+  }
+ }
+}

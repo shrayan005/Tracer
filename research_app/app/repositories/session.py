@@ -5,13 +5,16 @@ psycopg 3 supports async itself, so DATABASE_URL (postgresql+psycopg://...) is u
 Every database call is awaited, so the event loop stays free while Postgres works.
 """
 
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from collections.abc import AsyncIterator, Callable
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from functools import lru_cache
 
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker, create_async_engine
 
 from app.config import get_settings
+
+# What services get instead of a session: call it to open one unit of work (e.g. session_scope).
+UnitOfWork = Callable[[], AbstractAsyncContextManager[AsyncSession]]
 
 
 @lru_cache

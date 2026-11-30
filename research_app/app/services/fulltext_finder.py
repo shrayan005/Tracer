@@ -2,8 +2,9 @@
 Full-text finder (step 4.2): WHERE might a legal free full text of this paper be?
 It only finds links; downloading is step 4.3. Returns links best first:
 
-  1. Europe PMC XML   structured (JATS): sections and tables already marked up -> best quality
-  2. arXiv PDF        if the paper has an arXiv id (no request needed)
+  1. NCBI PMC XML     structured (JATS) from PubMed Central itself: the most reliable XML route (ncbi_pmc.py)
+  1b. Europe PMC XML  the same archive mirrored; often down, so off by default (EUROPEPMC_FULLTEXT)
+  2. arXiv PDF        if the paper has an arXiv id or an arXiv DOI (no request needed)
   3. metadata PDF     the pdf_url a search source already gave us (no request needed)
   4. Unpaywall PDFs   legal copies on publisher sites and university repositories
 
@@ -26,6 +27,16 @@ log = get_logger(__name__)
 
 EPMC_REST = "https://www.ebi.ac.uk/europepmc/webservices/rest"
 PMCID = re.compile(r"PMC\d{4,9}")
+# arXiv's own DOIs: "10.48550/arxiv.2310.09478" (new ids) or "10.48550/arxiv.cs/0112017" (old ids). OpenAlex gives
+# this DOI but no arXiv id, so an arXiv paper found there looked paywalled (measured 26 Nov 2026: MiniGPT-v2 in
+# topic 702 was summarised from its abstract only).
+ARXIV_DOI = re.compile(r"^10\.48550/arxiv\.(\d{4}\.\d{4,5}|[a-z.-]+/\d{7})$", re.IGNORECASE)
+
+
+def arxiv_id_from_doi(doi: str | None) -> str | None:
+    """'10.48550/arXiv.2310.09478' -> '2310.09478'; None for any other DOI."""
+    match = ARXIV_DOI.match((doi or "").strip())
+    return match.group(1) if match else None
 
 
 class PmcLookup(Protocol):                     # EuropePmcClient (or a fake in tests)
@@ -36,28 +47,40 @@ class OpenAccessLookup(Protocol):              # UnpaywallClient (or a fake in t
     async def lookup(self, doi: str) -> UnpaywallResult: ...
 
 
+class NcbiLookup(PmcLookup, Protocol):        # NcbiPmcClient (or a fake in tests)
+    def xml_url(self, pmcid: str) -> str: ...
+
+
 class FullTextFinder:
     def __init__(self, europepmc: PmcLookup | None, unpaywall: OpenAccessLookup | None, *,
-                 max_parallel: int = 10, lookup_timeout_s: float = 10.0, pmc_xml: bool = True):
+                 max_parallel: int = 10, lookup_timeout_s: float = 10.0, pmc_xml: bool = True,
+                 ncbi: NcbiLookup | None = None):
         self.europepmc = europepmc
         self.pmc_xml = pmc_xml                      # False: never download XML from Europe PMC (PDFs only)
         self.unpaywall = unpaywall
+        self.ncbi = ncbi                            # NCBI PubMed Central: the same archive, a more reliable service
         self.max_parallel = max_parallel            # papers looked up at the same time
         self.lookup_timeout_s = lookup_timeout_s    # per source, per paper
 
     async def find_links(self, paper: PaperRecord) -> list[FullTextLink]:
-        pmcid, open_access = await asyncio.gather(self._europepmc(paper), self._unpaywall(paper))
+        pmcid, open_access, ncbi_pmcid = await asyncio.gather(
+            self._europepmc(paper), self._unpaywall(paper), self._ncbi(paper))
         pmcid = pmcid or open_access.pmcid or _pmcid_in(paper.pdf_url)
 
         links: list[FullTextLink] = []
+        if self.ncbi is not None and (ncbi_pmcid or pmcid):     # any source's PMC id will do for NCBI
+            links.append(FullTextLink(kind="xml", url=self.ncbi.xml_url(ncbi_pmcid or pmcid), via="ncbi_pmc"))
         if pmcid and self.pmc_xml:
             links.append(FullTextLink(kind="xml", url=f"{EPMC_REST}/{pmcid}/fullTextXML", via="europepmc"))
-        if paper.arxiv_id:
-            links.append(FullTextLink(kind="pdf", url=f"https://arxiv.org/pdf/{paper.arxiv_id}", via="arxiv"))
+        arxiv_id = paper.arxiv_id or arxiv_id_from_doi(paper.doi)
+        if arxiv_id:
+            links.append(FullTextLink(kind="pdf", url=f"https://arxiv.org/pdf/{arxiv_id}", via="arxiv"))
         if paper.pdf_url:
             links.append(FullTextLink(kind="pdf", url=paper.pdf_url, via="metadata"))
         links += [FullTextLink(kind="pdf", url=url, via="unpaywall", license=license)
                   for url, license in open_access.pdfs]
+        links += [FullTextLink(kind="landing", url=url, via="unpaywall-landing")       # last: one extra request each
+                  for url in open_access.landings]
         return _dedupe(links)
 
     async def find_many(self, papers: dict[int, PaperRecord]) -> dict[int, list[FullTextLink]]:
@@ -76,9 +99,20 @@ class FullTextFinder:
         try:
             return await asyncio.wait_for(self.europepmc.find_pmcid(pmid=paper.pmid, doi=paper.doi),
                                           timeout=self.lookup_timeout_s)
-        except (SourceError, TimeoutError) as e:
+        except Exception as e:                  # noqa: BLE001 (SourceError, timeout, a parse bug: never fail the run)
             log.warning("full-text lookup skipped (europepmc) for %r: %s", paper.title[:60],
-                        e or f"no answer in {self.lookup_timeout_s:.0f}s")
+                        _why(e, self.lookup_timeout_s))
+            return None
+
+    async def _ncbi(self, paper: PaperRecord) -> str | None:
+        if self.ncbi is None or not (paper.pmid or paper.doi):
+            return None
+        try:
+            return await asyncio.wait_for(self.ncbi.find_pmcid(pmid=paper.pmid, doi=paper.doi),
+                                          timeout=self.lookup_timeout_s)
+        except Exception as e:                  # noqa: BLE001 (SourceError, timeout, a parse bug: never fail the run)
+            log.warning("full-text lookup skipped (ncbi_pmc) for %r: %s", paper.title[:60],
+                        _why(e, self.lookup_timeout_s))
             return None
 
     async def _unpaywall(self, paper: PaperRecord) -> UnpaywallResult:
@@ -86,10 +120,16 @@ class FullTextFinder:
             return UnpaywallResult()
         try:
             return await asyncio.wait_for(self.unpaywall.lookup(paper.doi), timeout=self.lookup_timeout_s)
-        except (SourceError, TimeoutError) as e:
+        except Exception as e:                  # noqa: BLE001 (SourceError, timeout, a parse bug: never fail the run)
             log.warning("full-text lookup skipped (unpaywall) for %r: %s", paper.title[:60],
-                        e or f"no answer in {self.lookup_timeout_s:.0f}s")
+                        _why(e, self.lookup_timeout_s))
             return UnpaywallResult()
+
+
+def _why(error: Exception, timeout_s: float) -> str:
+    if isinstance(error, TimeoutError):
+        return f"no answer in {timeout_s:.0f}s"
+    return str(error) if isinstance(error, SourceError) else f"{type(error).__name__}: {error}"
 
 
 def _pmcid_in(url: str | None) -> str | None:

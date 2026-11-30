@@ -10,14 +10,15 @@ router = APIRouter(prefix="/api", tags=["health"])
 
 
 @router.get("/health", response_model=HealthReport)
-async def health(response: Response, deep: bool = False,
-                 service: HealthService = Depends(get_health_service)) -> HealthReport:
-    """Check database, Redis and LLM providers. ?deep=true also makes a tiny real LLM call.
+async def health(response: Response, service: HealthService = Depends(get_health_service)) -> HealthReport:
+    """Is the database, Redis and an LLM provider configured and up? Only ok/down per component (no error
+    text), and never a real LLM call: this endpoint needs no login. The deep check with details is
+    admin-only, on the server: `python -m app.cli health --deep`.
 
     `async def`: runs on the event loop. Safe because everything below it awaits
     (no blocking calls), so other requests keep being served while we wait.
     """
-    report = await service.check(deep=deep)
+    report = await service.public()
     if report.status != "ok":
         response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
     return report

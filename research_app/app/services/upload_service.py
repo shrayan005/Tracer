@@ -8,6 +8,7 @@ because PDFs are untrusted and slow to parse. Checked in this order, cheapest fi
     pdf      the bytes must start with %PDF- (a filename or Content-Type is only a claim) -> 400
     topic    must be yours: another user's topic looks exactly like a missing one -> 404
     quota    at most UPLOAD_MAX_PER_USER files per user -> 409
+    active   at most MAX_ACTIVE_UPLOADS_PER_USER files queued or being read at once -> 409
     budget   the daily LLM budget, BEFORE anything is stored -> 429
 
 Stored like downloads: the file is named by its SHA-256, so the same PDF uploaded twice (or by two users)
@@ -21,7 +22,6 @@ the file itself once nobody else has uploaded it.
 """
 
 from sqlalchemy import delete, func, select
-from sqlalchemy.exc import IntegrityError
 
 from app.common.logging import get_logger
 from app.domain.errors import ConflictError, FileTooLargeError, InvalidInputError, NotFoundError
@@ -29,11 +29,11 @@ from app.domain.schemas import JobInfo, UploadInfo
 from app.integrations.storage.file_storage import FileStorage, make_key, sha256_of
 from app.repositories.document_repository import DocumentRepository
 from app.repositories.job_repository import JobRepository
-from app.repositories.models import Document, Paper, TopicPaper, UserDocument
+from app.repositories.models import Paper, TopicPaper, UserDocument
 from app.repositories.paper_repository import to_record
+from app.repositories.session import UnitOfWork
 from app.repositories.topic_repository import TopicRepository
 from app.services.citations import in_text
-from app.services.discovery_service import UnitOfWork
 
 log = get_logger(__name__)
 PDF_MAGIC = b"%PDF-"            # every real PDF starts with these 5 bytes
@@ -73,6 +73,7 @@ class UploadService:
             await self._own_topic(session, user_id, topic_id)
             if await DocumentRepository(session).count_for_user(user_id) >= self.max_per_user:
                 raise ConflictError(f"you have reached the limit of {self.max_per_user} uploaded files")
+        await self.jobs.check_can_upload(user_id)   # at most N PDFs being read at once: refuse BEFORE storing
         await self.jobs.check_budget(user_id)
 
         sha = sha256_of(data)
@@ -165,20 +166,12 @@ class UploadService:
 
     async def _record(self, user_id: int, sha: str, key: str, size: int, name: str | None) -> int:
         """The Document row (shared by everyone with the same bytes) + this user's link to it.
-        Two users uploading the same NEW file at the same instant: one insert loses on the unique sha256;
-        the second try then finds the winner's row."""
-        for attempt in (1, 2):
-            try:
-                async with self.unit_of_work() as session:
-                    documents = DocumentRepository(session)
-                    document = await documents.get_by_sha256(sha)
-                    if document is None:
-                        document = await documents.add(Document(
-                            sha256=sha, storage_key=key, content_type="application/pdf", size_bytes=size,
-                            origin="upload", status="stored"))
-                    await documents.link_user(user_id, document.id, original_filename=name)
-                    return document.id
-            except IntegrityError:
-                if attempt == 2:
-                    raise
-        raise AssertionError("unreachable")
+        Both are INSERT ... ON CONFLICT DO NOTHING then read back: two uploads of the same new file at the
+        same instant both end up with the one row, never an IntegrityError."""
+        async with self.unit_of_work() as session:
+            documents = DocumentRepository(session)
+            document, _ = await documents.add_or_get(
+                sha256=sha, storage_key=key, content_type="application/pdf", size_bytes=size,
+                origin="upload", status="stored")
+            await documents.link_user(user_id, document.id, original_filename=name)
+            return document.id

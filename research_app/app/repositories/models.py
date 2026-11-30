@@ -193,13 +193,15 @@ class ChatMessage(Base):
 
 
 class PaperAnalysisRow(TimestampMixin, Base):
-    """Claims + appraisal of ONE paper (step 5.1). Topic-independent, so every topic reuses it."""
+    """ONE paper's reading: claims + appraisal (step 5.1) and its summary, from one LLM call. Topic-independent,
+    so every topic reuses it while `version` (a hash of the reading prompt) is current."""
     __tablename__ = "paper_analyses"
 
     paper_id: Mapped[int] = mapped_column(ForeignKey("papers.id", ondelete="CASCADE"), primary_key=True)
     version: Mapped[str] = mapped_column(String(20))             # ANALYSIS_VERSION it was made with
     based_on: Mapped[str] = mapped_column(String(20))            # full text / abstract
     analysis: Mapped[dict] = mapped_column(JSONB)                # AnalyzedPaper
+    summary: Mapped[dict | None] = mapped_column(JSONB, nullable=True)   # SummarizedPaper, why_relevant "" (per topic)
 
 
 class TopicSynthesis(TimestampMixin, Base):
@@ -210,6 +212,27 @@ class TopicSynthesis(TimestampMixin, Base):
     connections: Mapped[list] = mapped_column(JSONB, default=list)    # [Connection]
     gaps: Mapped[dict | None] = mapped_column(JSONB)                  # EvidenceGaps
     flags: Mapped[list] = mapped_column(JSONB, default=list)
+
+
+class Draft(TimestampMixin, Base):
+    """A written draft (report / article) built from one topic's papers. JSONB columns hold the schemas of
+    domain/schemas.py (DraftBrief, PerspectiveQuestion, DraftOutline, DraftPart, DraftSection, DraftStats)."""
+    __tablename__ = "drafts"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)   # owner
+    topic_id: Mapped[int] = mapped_column(ForeignKey("topics.id", ondelete="CASCADE"), index=True)
+    status: Mapped[str] = mapped_column(String(20), default="outlining")
+    brief: Mapped[dict] = mapped_column(JSONB)
+    title: Mapped[str | None] = mapped_column(Text)
+    perspectives: Mapped[list] = mapped_column(JSONB, default=list)
+    outline: Mapped[dict | None] = mapped_column(JSONB)
+    lead: Mapped[list] = mapped_column(JSONB, default=list)
+    sections: Mapped[list] = mapped_column(JSONB, default=list)
+    references: Mapped[list] = mapped_column(JSONB, default=list)
+    stats: Mapped[dict] = mapped_column(JSONB, default=dict)
+    job_id: Mapped[int | None] = mapped_column(ForeignKey("jobs.id", ondelete="SET NULL"))
+    error: Mapped[str | None] = mapped_column(Text)
 
 
 class Document(TimestampMixin, Base):
@@ -269,7 +292,8 @@ class LlmCall(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     run_id: Mapped[int | None] = mapped_column(Integer, index=True)   # a job id or an eval run id
     user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))  # whose budget (7.4)
-    __table_args__ = (Index("ix_llm_calls_user_created", "user_id", "created_at"),)   # "tokens used today"
+    __table_args__ = (Index("ix_llm_calls_user_created", "user_id", "created_at"),   # "tokens used today"
+                      Index("ix_llm_calls_created_at", "created_at"))   # all users today (global budget check)
     purpose: Mapped[str] = mapped_column(String(100))                # e.g. "plan", "screen", "health"
     provider: Mapped[str] = mapped_column(String(50))
     model: Mapped[str] = mapped_column(String(200))
@@ -283,3 +307,21 @@ class LlmCall(Base):
     error: Mapped[str | None] = mapped_column(Text)
     prompt: Mapped[str | None] = mapped_column(Text)                 # traced purposes only (config)
     response: Mapped[str | None] = mapped_column(Text)
+
+
+class EmbeddingCacheEntry(Base):
+    """
+    One embedded text, kept across runs (30 Nov 2026), so the same paper or question is never embedded twice
+    (the screening gate used to re-embed every paper each run and used up the Gemini quota).
+    key = sha256(model, dimensions, task type, normalised text): app/integrations/embeddings/cached.py.
+    The text itself is not stored (the key is enough). The vector column has no fixed size, so another
+    dimension count needs no migration (it gets another key). Chunk vectors live in paper_chunks, not here.
+    """
+    __tablename__ = "embedding_cache"
+
+    key: Mapped[str] = mapped_column(String(64), primary_key=True)          # sha256 hex
+    model: Mapped[str] = mapped_column(String(100))
+    dimensions: Mapped[int] = mapped_column(Integer)
+    task_type: Mapped[str] = mapped_column(String(40))                      # RETRIEVAL_DOCUMENT / _QUERY
+    embedding: Mapped[list[float]] = mapped_column(Vector())
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

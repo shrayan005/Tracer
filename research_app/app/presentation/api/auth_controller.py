@@ -32,15 +32,21 @@ def set_session_cookie(response: Response, token: str) -> None:
 
 
 def client_ip(request: Request) -> str:
+    """The caller's IP, for the per-IP login and sign-up limits. Behind a proxy (nginx, the Vite dev server)
+    this is the PROXY's address unless uvicorn runs with --proxy-headers --forwarded-allow-ips=<proxy IP>
+    and the proxy sends X-Forwarded-For: then uvicorn puts the real client IP here (see README). Never read
+    X-Forwarded-For here directly: any client can send one."""
     return request.client.host if request.client else "unknown"
 
 
 @router.post("/register", response_model=UserInfo, status_code=status.HTTP_201_CREATED)
 async def register(body: Registration, request: Request, response: Response,
                    auth: AuthService = Depends(get_auth_service)) -> UserInfo:
-    """Create an account and log in (403 if registration is closed, 409 if the email is taken)."""
-    await auth.register(body.email, body.password, body.display_name)
-    token, user = await auth.login(body.email, body.password, client_ip(request))
+    """Create an account and log in (403 if registration is closed, 409 if the email is taken,
+    429 after too many sign-ups from one IP)."""
+    ip = client_ip(request)
+    await auth.register(body.email, body.password, body.display_name, client_ip=ip)
+    token, user = await auth.login(body.email, body.password, ip)
     set_session_cookie(response, token)
     return user
 

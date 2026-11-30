@@ -12,6 +12,7 @@ import httpx
 
 from app.domain.errors import SourceError
 from app.integrations.sources.base import http_get
+from app.integrations.sources.ncbi_pmc import json_object
 
 BASE_URL = "https://api.unpaywall.org/v2"
 PMCID = re.compile(r"PMC\d{4,9}")
@@ -21,6 +22,7 @@ PMCID = re.compile(r"PMC\d{4,9}")
 class UnpaywallResult:
     pdfs: list[tuple[str, str | None]] = field(default_factory=list)   # (pdf url, license), best first
     pmcid: str | None = None          # PubMed Central id, if any free copy lives there
+    landings: list[str] = field(default_factory=list)   # open-access pages with NO direct PDF link (best first)
 
 
 class UnpaywallClient:
@@ -41,7 +43,7 @@ class UnpaywallClient:
             if e.status == 404:                      # DOI unknown to Unpaywall: not an error for us
                 return UnpaywallResult()
             raise
-        return parse(response.json())
+        return parse(json_object(response, self.name))
 
 
 def parse(data: dict) -> UnpaywallResult:
@@ -54,6 +56,11 @@ def parse(data: dict) -> UnpaywallResult:
         pdf = location.get("url_for_pdf")
         if pdf and pdf not in [url for url, _ in result.pdfs]:
             result.pdfs.append((pdf, location.get("license")))
+        landing = location.get("url_for_landing_page") or location.get("url")
+        if not pdf and landing and landing not in result.landings:
+            # 26 Nov 2026: an open-access journal and a university repository copy had only a landing page here,
+            # so the paper looked paywalled; the page itself names its PDF (downloader.citation_pdf_url)
+            result.landings.append(landing)
         for url in (pdf, location.get("url"), location.get("url_for_landing_page")):
             if result.pmcid is None and url and (match := PMCID.search(url)):
                 result.pmcid = match.group(0)        # e.g. .../articles/PMC8174684/

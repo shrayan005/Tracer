@@ -3,7 +3,8 @@ Web entry point.
 
 Run (in WSL, from research_app/), each in its own terminal:
     WATCHFILES_FORCE_POLLING=true uvicorn app.main:app --port 8010 --reload
-    arq app.worker.WorkerSettings          # the background worker: research and analyze jobs (7.1)
+    arq app.worker.WorkerSettings          # main worker: research, analyze, prepare, draft jobs
+    arq app.worker.UploadWorkerSettings    # upload worker: PDF uploads + OCR
 Then open http://localhost:8010/docs (every endpoint, try them in the browser)
 
 Port 8010 because another app on this machine already uses 8000.
@@ -22,8 +23,8 @@ from app.config import get_settings
 from app.dependencies import close_resources
 from app.domain.errors import (AuthError, ConflictError, FileTooLargeError, ForbiddenError, InvalidInputError,
                                NotFoundError, NotReadyError, TooManyAttemptsError)
-from app.presentation.api import (ask_controller, auth_controller, health_controller, jobs_controller,
-                                  topics_controller, uploads_controller)
+from app.presentation.api import (ask_controller, auth_controller, drafts_controller, health_controller,
+                                  jobs_controller, topics_controller, uploads_controller)
 
 
 @asynccontextmanager
@@ -66,6 +67,7 @@ def create_app() -> FastAPI:
     app.include_router(topics_controller.router)
     app.include_router(ask_controller.router)
     app.include_router(uploads_controller.router)
+    app.include_router(drafts_controller.router)
     return app
 
 

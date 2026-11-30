@@ -1,0 +1,37 @@
+{
+ "suite": "ask",
+ "run_id": 1796024567,
+ "started_at": "2026-11-30T07:42:47.434379Z",
+ "seconds": 8.7,
+ "cases": [
+  "triceps"
+ ],
+ "settings": {
+  "analysis_version": "r1-fa3beafcb6",
+  "judge": "groq",
+  "provider_order": "groq,gemini,openrouter",
+  "routes": "analyze->gemini,chat->gemini,connect->groq,draft->gemini,gaps->gemini,read->gemini,summarize->gemini",
+  "groq_model": "openai/gpt-oss-120b",
+  "gemini_model": "gemini-3.5-flash-lite",
+  "results_per_query": "15",
+  "prefilter_keep": "40"
+ },
+ "metrics": {
+  "questions": 6.0,
+  "retrieval_recall": 1.0,
+  "answered_correctly": 0.8,
+  "declined_correctly": 1.0,
+  "quotes_ok": 1.0,
+  "sentences_per_answer": 0.6666666666666666
+ },
+ "details": [
+  "WRONG/NO ANSWER · triceps · Which machine learning model best predicted the elbow joint moment? → answered=False, cited []"
+ ],
+ "cost": {
+  "chat · gemini": {
+   "calls": 6,
+   "tokens": 15956,
+   "seconds": 7.08
+  }
+ }
+}

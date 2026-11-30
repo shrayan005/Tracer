@@ -18,8 +18,8 @@ from app.integrations.embeddings.gemini import Embedder
 from app.repositories.chunk_repository import ChunkRepository
 from app.repositories.document_repository import DocumentRepository
 from app.repositories.paper_repository import PaperRepository
+from app.repositories.session import UnitOfWork
 from app.services.chunking import CHUNKER_VERSION, Passage, chunk_paper
-from app.services.discovery_service import UnitOfWork
 
 log = get_logger(__name__)
 

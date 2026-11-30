@@ -28,6 +28,12 @@ def keywords(texts: list[str]) -> set[str]:
 # them. A short exact title like "Acute Creatine Supplementation in Older Men" matched its own query
 # fully but ranked 76th. Measured offline on 2 agent searches (creatine gold): gold papers in the top 20
 # 5->8 and 4->6, top 40 9->14 and 8->11; without the agent: unchanged (5 and 6).
+# Re-measured 30 Nov 2026 (search-recall trace, both cases, 4 search configs, gold ranks among all candidates):
+# this score kept 77 of the 94 gold papers found in its top 40, 85 in its top 60. Tried instead (top 40 / top 60):
+# BM25 over title + abstract with topic, brief and queries as the query 55 / 68; synonyms for age and sex words
+# (elderly = older, males = men) 73 / 85; found-by weight 0.75 instead of 1.5: 69 / 85; query matches in the
+# abstract too 68 / 80; + topic-word coverage of title + abstract 77 / 87 (a tie at 40, too small to switch).
+# The losses were the keep budget, not the ranking: PREFILTER_KEEP 40 -> 60 (config.py).
 BEST_QUERY_WEIGHT = 20       # a title holding every word of one query gets +20
 OVERLAP_CAP = 12             # the "many scattered words" bonus is capped
 

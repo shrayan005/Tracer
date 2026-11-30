@@ -146,6 +146,92 @@ def classify(title: str | None, fallback: bool = False) -> str | None:
     return None
 
 
+# Accepted manuscripts print a line number on every line; the PDF converter keeps them as list items:
+# "- 20 This study examines ... 16-h fasting" / "- 21 window daily) in obese adults". Measured 26 Nov 2026: 3 of 22
+# stored full texts. The numbers cut sentences (quotes fail: "claim 3: quote not found") and hide the headings
+# ("- 29 Introduction"), so one paper's whole body was filed under "abstract".
+LINE_NUMBERED = re.compile(r"^\s*(?:[-*]\s+)?(\d{1,4})(?:\s+(.*))?$")
+MIN_NUMBERED_LINES = 20             # a real numbered list is shorter; manuscripts have hundreds
+# "Rising numbers" alone is not enough: a numbered reference list (1. 2. 3.) or page-number footers rise too, and
+# body lines that start with a number ("24 participants completed") would lose it. Line numbers are a RUNNING
+# count: most steps are exactly +1, and they number a good share of all the text lines.
+MIN_STEP_ONE_SHARE = 0.7            # of the steps between numbers in the running sequence
+MIN_NUMBERED_SHARE = 0.5            # of the non-empty lines (headings excluded) that carry a running number
+MAX_SEQUENCE_JUMP = 3               # a number fits the running count if it is 1..3 above the last one
+                                    # (a figure or table between lines can swallow a number or two)
+SECTION_NAME = re.compile(
+    r"^(?:\d{1,2}\.?\s+)?(?:abstract|introduction|background|materials and methods|methods?|methodology|"
+    r"results?|results and discussion|discussion|conclusions?|limitations|references|acknowledge?ments?)$",
+    re.IGNORECASE)
+
+
+def _running_numbers(lines: list[str]) -> set[int]:
+    """Indexes of the lines whose leading number belongs to the running count: it continues the previous one
+    (+1..3), or it starts a new run that the next two numbered lines continue (the count restarts on each page,
+    or jumps over a figure). A number that does neither ("24 participants" between lines 117 and 118) is text."""
+    numbered = [(i, int(m.group(1))) for i, line in enumerate(lines) if (m := LINE_NUMBERED.match(line))]
+
+    def follows(a: int, b: int) -> bool:
+        return 0 < b - a <= MAX_SEQUENCE_JUMP
+
+    fitting: set[int] = set()
+    last: int | None = None
+    for k, (i, n) in enumerate(numbered):
+        ahead = [b for _, b in numbered[k + 1:k + 3]]
+        starts_run = len(ahead) == 2 and follows(n, ahead[0]) and follows(ahead[0], ahead[1])
+        if (last is not None and follows(last, n)) or starts_run:
+            fitting.add(i)
+            last = n
+    return fitting
+
+
+def _is_line_numbered(lines: list[str], fitting: set[int]) -> bool:
+    """Many running numbers, mostly +1, on at least half the text lines (headings and table rows aside):
+    page-number footers are one line per page, a reference list is a small part of the paper."""
+    if len(fitting) < MIN_NUMBERED_LINES:
+        return False
+    numbers = [int(LINE_NUMBERED.match(lines[i]).group(1)) for i in sorted(fitting)]
+    step_one = sum(b - a == 1 for a, b in zip(numbers, numbers[1:]))
+    if step_one < MIN_STEP_ONE_SHARE * (len(numbers) - 1):
+        return False
+    text_lines = sum(1 for line in lines if line.strip() and not line.strip().startswith(("#", "|")))
+    return len(fitting) >= MIN_NUMBERED_SHARE * text_lines
+
+
+def strip_line_numbers(markdown: str) -> str:
+    """Remove manuscript line numbers, join the lines they split into paragraphs, and turn a numbered line that is
+    just a section name into a heading. Only for a document that IS line-numbered (a long running count, mostly
+    +1, on a good share of the lines), and only the numbers that fit that count are removed."""
+    lines = markdown.splitlines()
+    is_numbered = _running_numbers(lines)
+    if not _is_line_numbered(lines, is_numbered):
+        return markdown
+    out: list[str] = []
+    joining = False                     # the last output line is numbered text that the next one continues
+    for i, line in enumerate(lines):
+        if i not in is_numbered:
+            if line.strip() and not line.strip().startswith("#"):
+                joining = False         # real unnumbered text (a table, a caption) ends the paragraph
+                out.append(line)
+            elif line.strip().startswith("#") and line.strip("# ").strip():
+                joining = False
+                out.append(line)
+            continue                    # blank lines and empty "###" markers between numbered lines are noise
+        text = (LINE_NUMBERED.match(line).group(2) or "").strip()
+        if not text:
+            continue
+        name = MARKDOWN_MARKS.sub("", text).strip()             # "**Results**" (bold) is still a heading
+        if SECTION_NAME.match(name):
+            out += ["", f"## {name}", ""]
+            joining = False
+        elif joining:
+            out[-1] = f"{out[-1]} {text}"
+        else:
+            out.append(text)
+            joining = True
+    return "\n".join(out)
+
+
 def split_markdown(markdown: str) -> list[Section]:
     """
     Cut Markdown at its headings. A heading that names no known section ('EMG analysis') is a
@@ -154,6 +240,7 @@ def split_markdown(markdown: str) -> list[Section]:
     A paper that ends up with NO results section is cut again with the RESULTS_FALLBACK words.
     """
     markdown = repair_symbol_font(markdown)       # needs the WHOLE document to judge the damage
+    markdown = strip_line_numbers(markdown)       # also needs the whole document (is it line-numbered?)
     sections = _split(markdown)
     if not any(s.kind == "results" for s in sections):
         again = _split(markdown, fallback=True)

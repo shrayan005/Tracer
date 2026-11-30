@@ -138,3 +138,7 @@ class ExtractionError(AppError):
 
 class ScannedPdfError(ExtractionError):
     """The PDF has no text layer: its pages are pictures. OCR can read it (upload step 3b)."""
+
+
+class GarbledTextError(ScannedPdfError):
+    """The PDF has a text layer, but it is broken (an old publisher's OCR): OCR must REPLACE it."""

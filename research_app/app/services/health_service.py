@@ -28,10 +28,19 @@ class HealthService:
         self.gateway = gateway
 
     async def check(self, deep: bool = False) -> HealthReport:
-        """deep=True also sends a tiny real request to the LLM (costs a few tokens)."""
+        """Full details, for the admin's CLI (`python -m app.cli health [--deep]`) and the logs.
+        deep=True also sends a tiny real request to the LLM (costs a few tokens)."""
         components = await asyncio.gather(self._database(), self._redis(), self._llm(deep))
         status = "ok" if all(c.ok for c in components) else "degraded"
         return HealthReport(status=status, components=list(components))
+
+    async def public(self) -> HealthReport:
+        """For the unauthenticated HTTP endpoint: never deep (an anonymous caller must not be able to spend
+        LLM tokens), and only ok/down per component: error texts can hold hosts, ports, versions or provider
+        replies. The details are in the server log (each failing check logs a warning)."""
+        report = await self.check(deep=False)
+        return HealthReport(status=report.status, components=[
+            ComponentHealth(name=c.name, ok=c.ok, detail="ok" if c.ok else "down") for c in report.components])
 
     async def _database(self) -> ComponentHealth:
         try:
@@ -64,6 +73,7 @@ class HealthService:
             return ComponentHealth(name="llm", ok=True,
                                    detail=f"{result.provider} answered in {result.latency_s}s")
         except LlmError as e:
+            log.warning("health check: llm is down: %s", _short(e))
             return ComponentHealth(name="llm", ok=False, detail=_short(e))
 
 

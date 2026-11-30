@@ -1,0 +1,75 @@
+{
+ "suite": "reading",
+ "run_id": 1795685629,
+ "started_at": "2026-11-26T09:33:49.175985Z",
+ "seconds": 238.2,
+ "cases": [
+  "creatine",
+  "triceps"
+ ],
+ "settings": {
+  "analysis_version": "6.8",
+  "judge": "groq",
+  "provider_order": "groq,gemini,openrouter",
+  "routes": "analyze->gemini,chat->gemini,connect->groq,gaps->gemini,read->gemini,summarize->gemini",
+  "groq_model": "openai/gpt-oss-120b",
+  "gemini_model": "gemini-3.5-flash-lite",
+  "results_per_query": "15",
+  "prefilter_keep": "40"
+ },
+ "metrics": {
+  "papers": 10.0,
+  "compared": 8.0,
+  "failures_old": 2.0,
+  "failures_new": 0.0,
+  "quotes_found_old": 0.944,
+  "quotes_found_new": 1.0,
+  "facts_agree": 0.912,
+  "claim_overlap": 0.794,
+  "claims_old": 18.0,
+  "claims_new": 13.0
+ },
+ "details": [
+  "creatine · (Yao et al., 2026): old quote NOT found: \"The pooled effects on [...] physical function (g = 0.47, 95% CI −0.08 to 1.03; p = 0.086) \"",
+  "creatine · (Yao et al., 2026): old quote NOT found: \"The pooled effects on muscle mass (g = 0.35, 95% CI −0.09 to 0.78) and physical function [\"",
+  "creatine · (Yao et al., 2026): claims 3 -> 2, overlap 1.00, facts differ: sample_size 11 -> None",
+  "creatine · (Amiri & Sheikholeslami‐Vatani, 2023): claims 2 -> 2, overlap 1.00, facts all equal",
+  "creatine: could not summarise: Combined creatine and HMB co-supplementation improves functional strength indepe",
+  "creatine · (Ramos-Hernández et al., 2025): skipped in the comparison (a call failed)",
+  "creatine · (Michalak et al., 2026): claims 0 -> 1, overlap 0.00, facts all equal",
+  "triceps · (Hussain et al., 2020): claims 5 -> 1, overlap 0.60, facts differ: control_group not applicable -> not reported",
+  "triceps: could not summarise: Early Phase Adaptations in Strength, Muscle Size, and Co-activation Following Re",
+  "triceps · (Roberts et al., 2026): skipped in the comparison (a call failed)",
+  "triceps · (Akima et al., 2021): claims 2 -> 2, overlap 0.75, facts all equal",
+  "triceps · (Peterson et al., 2017): claims 2 -> 2, overlap 1.00, facts differ: duration single session -> not applicable, control_group not applicable -> not reported",
+  "triceps · (Mansour et al., 2025): claims 1 -> 1, overlap 1.00, facts differ: control_group not applicable -> not reported, randomized not applicable -> not reported, blinded not applicable -> not reported",
+  "triceps · (Stasinaki et al., 2018): claims 3 -> 2, overlap 1.00, facts all equal"
+ ],
+ "cost": {
+  "analyze · gemini": {
+   "calls": 9,
+   "tokens": 62930,
+   "seconds": 29.342
+  },
+  "analyze · groq": {
+   "calls": 1,
+   "tokens": 7151,
+   "seconds": 2.883
+  },
+  "analyze · openrouter": {
+   "calls": 1,
+   "tokens": 11889,
+   "seconds": 23.062
+  },
+  "read · gemini": {
+   "calls": 11,
+   "tokens": 85209,
+   "seconds": 57.84
+  },
+  "summarize · gemini": {
+   "calls": 8,
+   "tokens": 55251,
+   "seconds": 32.426
+  }
+ }
+}

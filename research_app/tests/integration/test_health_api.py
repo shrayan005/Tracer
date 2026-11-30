@@ -21,7 +21,7 @@ async def no_sleep(_seconds):
     pass
 
 
-def override_with(script):
+def override_with(provider):
     """
     Build a HealthService with fresh connections for this test, and close them afterwards.
     Async connections belong to one event loop; TestClient runs the app in its own loop,
@@ -30,7 +30,7 @@ def override_with(script):
     async def dependency():
         engine = create_async_engine(get_settings().database_url, poolclass=NullPool)
         redis_client = aioredis.Redis.from_url(get_settings().redis_url)
-        gateway = LlmGateway([FakeProvider("fake", script)], sleep=no_sleep)
+        gateway = LlmGateway([provider] if provider else [], sleep=no_sleep)
         try:
             yield HealthService(async_sessionmaker(engine, expire_on_commit=False), redis_client, gateway)
         finally:
@@ -39,24 +39,27 @@ def override_with(script):
     return dependency
 
 
-def test_health_ok():
-    app.dependency_overrides[get_health_service] = override_with(["ok"])
+def test_health_ok_and_never_deep_over_http():
+    provider = FakeProvider("fake", [ProviderRejected("fake", "bad key sk-secret", status=401)])
+    app.dependency_overrides[get_health_service] = override_with(provider)
     try:
-        response = TestClient(app).get("/api/health?deep=true")
+        response = TestClient(app).get("/api/health?deep=true")       # ?deep is ignored: no LLM call
     finally:
         app.dependency_overrides.clear()
     body = response.json()
     assert response.status_code == 200, body
-    assert body["status"] == "ok"
-    assert {c["name"]: c["ok"] for c in body["components"]} == {"database": True, "redis": True, "llm": True}
+    assert body["status"] == "ok" and provider.calls == 0
+    assert {c["name"]: (c["ok"], c["detail"]) for c in body["components"]} == {
+        "database": (True, "ok"), "redis": (True, "ok"), "llm": (True, "ok")}
 
 
-def test_health_degraded_when_llm_fails():
-    app.dependency_overrides[get_health_service] = override_with(
-        [ProviderRejected("fake", "bad key", status=401)])
+def test_health_degraded_shows_no_error_text():
+    app.dependency_overrides[get_health_service] = override_with(None)    # no LLM provider configured
     try:
-        response = TestClient(app).get("/api/health?deep=true")
+        response = TestClient(app).get("/api/health")
     finally:
         app.dependency_overrides.clear()
     assert response.status_code == 503
-    assert response.json()["status"] == "degraded"
+    body = response.json()
+    assert body["status"] == "degraded" and "API keys" not in response.text
+    assert {c["name"]: c["detail"] for c in body["components"]}["llm"] == "down"

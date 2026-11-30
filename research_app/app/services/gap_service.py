@@ -17,10 +17,12 @@ from dataclasses import dataclass, field
 from app.common.logging import get_logger
 from app.domain.errors import LlmError
 from app.domain.schemas import AnalyzedPaper, EvidenceGaps, GapWriteUp, SharedLimitation
-from app.integrations.llm.gateway import LlmGateway
+from app.integrations.llm.gateway import LlmGateway, cache_key
 from app.services.grounding import numbers_missing
 
 log = get_logger(__name__)
+# Part of the reuse key (find_reusing): bump it when the meaning of the write-up changes without the prompt changing
+GAPS_VERSION = "gaps-1"
 
 
 @dataclass
@@ -56,6 +58,7 @@ class Profile:
     fact_applicable: Counter        # papers the fact applies to, per fact
     abstract_only: int
     human_studies: int              # papers with participants (sex not "not applicable")
+    randomized_controlled: int = 0  # labelled a randomised trial, OR quoted as randomised AND controlled
 
 
 def profile(papers: list[PaperFacts]) -> Profile:
@@ -71,7 +74,16 @@ def profile(papers: list[PaperFacts]) -> Profile:
         sample_sizes=sorted(p.sample_size for p in papers if p.sample_size is not None),
         fact_yes=fact_yes, fact_applicable=fact_applicable,
         abstract_only=sum(p.based_on != "full text" for p in papers),
-        human_studies=sum(p.sex != "not applicable" for p in papers))
+        human_studies=sum(p.sex != "not applicable" for p in papers),
+        randomized_controlled=sum(is_randomized_controlled(p) for p in papers))
+
+
+def is_randomized_controlled(p: PaperFacts) -> bool:
+    """A randomised controlled study, by its label OR by its quoted facts. Measured 26 Nov 2026 (topic 2259):
+    screening labelled a randomised, controlled sleep-deprivation study a "lab experiment", so the report said
+    "No randomised controlled trial" right next to that paper's quoted "randomised ✓ · control ✓"."""
+    return p.study_type == "randomized_trial" or (p.facts.get("randomized") == "yes"
+                                                   and p.facts.get("control_group") == "yes")
 
 
 # ---------- gap rules: each looks at the counts and returns a sentence, or None (policy as data) ----------
@@ -82,7 +94,7 @@ def _mostly_people(pr: Profile) -> bool:
 
 
 def _no_trials(pr: Profile) -> str | None:
-    if _mostly_people(pr) and pr.designs["randomized_trial"] == 0:
+    if _mostly_people(pr) and pr.randomized_controlled == 0:
         return "No randomised controlled trial among the selected papers."
     return None
 
@@ -208,6 +220,9 @@ Research brief: {brief}
 
 These facts were COUNTED by code from the {n} selected papers. Use ONLY these facts and numbers;
 do not add new gaps, numbers or claims.
+The facts say what the papers REPORT, not what the studies did: "no study reports blinding" means the
+papers do not say, not that no study used blinding. Keep that wording ("does not report", "is not
+reported"); never write that a study did not do, use or employ something.
 
 Gaps found:
 {gaps}
@@ -221,12 +236,24 @@ Write:
   words; do not put numbers in them)."""
 
 
+WRITE_UP_FAILED = "no written summary (LLM call failed): the counted gaps are shown as they are"
+
+
 class GapService:
     def __init__(self, gateway: LlmGateway, max_tokens: int = 2000):
         self.gateway = gateway
         self.max_tokens = max_tokens
 
     async def find(self, brief: str, papers: list[PaperFacts], field: str = "general") -> EvidenceGaps:
+        """Counted gaps + the LLM's checked write-up (always asks the LLM)."""
+        result, _ = await self.find_reusing(brief, papers, field, None)
+        return result
+
+    async def find_reusing(self, brief: str, papers: list[PaperFacts], field: str = "general",
+                           reuse: dict | None = None) -> tuple[EvidenceGaps, dict | None]:
+        """find(), but skips the write-up call when `reuse` (an earlier run's cache entry) was made from exactly the
+        same prompt (same brief, counted gaps and shared limitations) and model. Only the model's raw write-up is
+        reused; the number checks run again. Returns (gaps, the cache entry to store, or None)."""
         counts = profile(papers)
         gaps = find_gaps(counts, field)
         shared = shared_limitations(papers)
@@ -234,24 +261,33 @@ class GapService:
         result = EvidenceGaps(n_papers=len(papers), gaps=gaps, notes=find_notes(counts), shared_limitations=shared,
                               papers_with_limitations=stating)
         if not gaps and not shared:
-            return result
+            return result, None
         limits = "\n".join(f"- {s.theme} ({len(s.papers)} papers)" for s in shared) or \
             f"- none shared by 2 or more papers ({stating} of {len(papers)} papers state any limitations)"
         prompt = WRITE_PROMPT.format(brief=brief, n=len(papers), limits=limits,
                                      gaps="\n".join(f"- {g}" for g in gaps) or "- none found")
-        try:
-            write_up, _ = await self.gateway.complete_structured(
-                [{"role": "user", "content": prompt}], GapWriteUp, purpose="gaps", max_tokens=self.max_tokens)
-        except LlmError as e:
-            log.warning("gap write-up failed: %s", e)
-            result.flags.append("no written summary (LLM call failed): the counted gaps are shown as they are")
-            return result
+        messages = [{"role": "user", "content": prompt}]
+        routed = self.gateway.providers_for("gaps")[0]
+        key = cache_key(GAPS_VERSION, routed.name, routed.model, messages, GapWriteUp)
+        if reuse and reuse.get("key") == key:
+            write_up = GapWriteUp.model_validate(reuse["output"])
+            log.info("gap write-up reused: same counted gaps and prompt as the last run (no LLM call)")
+        else:
+            try:
+                write_up, _ = await self.gateway.complete_structured(
+                    messages, GapWriteUp, purpose="gaps", max_tokens=self.max_tokens)
+            except LlmError as e:
+                log.warning("gap write-up failed: %s", e)
+                result.flags.append(WRITE_UP_FAILED)
+                return result, None
+        # the write-up is plain prose from counted facts (any provider will do), and it is checked below either way
+        entry = {"key": key, "output": write_up.model_dump(mode="json")}
         # the summary describes the evidence: every number must be a counted one, or it is dropped
         invented = numbers_missing([write_up.summary], prompt)
         if invented:
             result.flags.append(f"written summary dropped: it used numbers not in the counted facts "
                                 f"({', '.join(invented)})")
-            return result
+            return result, None                     # ask again next time: a new write-up may pass
         # suggested studies are proposals, not facts: drop only a suggestion that slips in an uncounted number
         studies = []
         for study in write_up.next_studies:
@@ -261,4 +297,4 @@ class GapService:
             else:
                 studies.append(study)
         result.write_up = GapWriteUp(summary=write_up.summary, next_studies=studies)
-        return result
+        return result, entry

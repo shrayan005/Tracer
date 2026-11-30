@@ -10,9 +10,10 @@ Command line (presentation layer, like the HTTP controllers).
     python -m app.cli summarize 12                       # summaries again from the stored text (after reextract)
     python -m app.cli fetch 12 [--retry]                 # download + extract free full texts of topic 12's papers
     python -m app.cli analyze 12 [--refresh]             # claims, quality, connections, gaps (stored)
+    python -m app.cli analyze 12 --synthesis-only        # connections + gaps again, from the stored analyses
     python -m app.cli paper 12 3                         # detailed page for the paper ranked 3 in topic 12
     python -m app.cli index 12 [--refresh]               # prepare topic 12's papers for questions
-    python -m app.cli jobs submit research "topic"       # queue a background job (worker: arq app.worker.WorkerSettings)
+    python -m app.cli jobs submit research "topic"       # queue a background job (workers: arq app.worker.WorkerSettings + arq app.worker.UploadWorkerSettings)
     python -m app.cli jobs status 42 | jobs list | jobs retry 42
     python -m app.cli users set-password local@localhost  # let the CLI's user log in to the web app
     python -m app.cli users add you@example.com --name You
@@ -75,6 +76,9 @@ def main() -> None:
     an = sub.add_parser("analyze", help="claims, quality, connections and gaps for a topic (stored)")
     an.add_argument("topic_id", type=int)
     an.add_argument("--refresh", action="store_true", help="re-analyse even if a stored analysis is still valid")
+    an.add_argument("--synthesis-only", action="store_true",
+                    help="rebuild connections + gaps from the STORED analyses (only missing or outdated papers "
+                         "are analysed): trust levels stay as they are")
     pp = sub.add_parser("paper", help="detailed page for one paper of a topic (no LLM calls)")
     pp.add_argument("topic_id", type=int)
     pp.add_argument("rank", type=int, help="the paper's rank in the topic's report (1 = best)")
@@ -85,7 +89,7 @@ def main() -> None:
     rx = sub.add_parser("reextract", help="read a topic's stored PDFs/XML again with the current extractor, "
                                           "then re-index them (e.g. after an extraction fix)")
     rx.add_argument("topic_id", type=int)
-    j = sub.add_parser("jobs", help="background jobs (run the worker: arq app.worker.WorkerSettings)")
+    j = sub.add_parser("jobs", help="background jobs (run the workers: arq app.worker.WorkerSettings and arq app.worker.UploadWorkerSettings)")
     jsub = j.add_subparsers(dest="jobs_command", required=True)
     js = jsub.add_parser("submit", help="queue a job")
     js.add_argument("kind", choices=["research", "analyze", "index"])
@@ -158,14 +162,17 @@ async def dispatch(args: argparse.Namespace) -> None:
         results = await get_fulltext_fetcher().fetch_many({p.paper_id: p.paper for p in report.papers},
                                                           retry_failed=args.retry)
         extractor = get_extraction_service()
-        extracted = {pid: await extractor.extract(r.document_id)          # one at a time: CPU work
+        extracted = {pid: await extractor.extract_or_ocr(r.document_id)   # one at a time: CPU work
                      for pid, r in results.items() if r.document_id is not None}
         print_fetch(report, results, extracted)
     elif args.command == "analyze":
         service, user_id = get_research_service(), await get_current_user_id()
         try:
             report = await service.load(args.topic_id, user_id)
-            if args.refresh or report.gaps is None:          # not analysed yet (or asked to redo it)
+            if args.synthesis_only:                          # re-analysing re-rolls every paper's facts: don't
+                report = await service.analyze_topic(args.topic_id, user_id, refresh=False, progress=printer(),
+                                                     index=False)
+            elif args.refresh or report.gaps is None:        # not analysed yet (or asked to redo it)
                 report = await service.analyze_topic(args.topic_id, user_id, refresh=args.refresh,
                                                      progress=printer())
         except NotFoundError as e:
@@ -217,6 +224,7 @@ async def dispatch(args: argparse.Namespace) -> None:
 async def run_reextract(topic_id: int) -> None:
     """Every stored file of a topic's papers, extracted again from the ORIGINAL file (force=True), then the
     passages rebuilt. OCR'd documents are skipped: their original is a scan (re-reading it needs OCR again).
+    A PDF now found garbled (old OCR) is OCR'd again if OCRmyPDF is installed; if not, its text is dropped.
     Summaries and analyses keep the old text until the topic is analysed again."""
     from app.dependencies import get_extraction_service
     from app.repositories.document_repository import DocumentRepository
@@ -236,9 +244,10 @@ async def run_reextract(topic_id: int) -> None:
             if ocr:
                 skipped += 1
                 continue
-            result = await extractor.extract(document_id, force=True)
+            result = await extractor.extract_or_ocr(document_id, force=True)
             done += 1
-            print(f"  document {document_id}: {result.status}, {result.sections} sections")
+            print(f"  document {document_id}: {result.status}, {result.sections} sections"
+                  + (f" ({result.error})" if result.error else ""))
     result = await get_index_service().index(paper_ids, refresh=True, progress=printer())
     print(f"topic #{topic_id}: {done} documents extracted again ({skipped} OCR'd skipped) · "
           f"{result.indexed} papers re-indexed ({result.passages} passages)"
@@ -288,8 +297,8 @@ async def run_users(args: argparse.Namespace) -> None:
             user = await auth.register(args.email, password, args.name)
             print(f"created user {user.id} <{user.email}>")
         else:
-            user = await auth.set_password(args.email, password)
-            print(f"password set for user {user.id} <{user.email}>")
+            user = await auth.set_password(args.email, password)     # also ends all the user's sessions
+            print(f"password set for user {user.id} <{user.email}>; their existing sessions were logged out")
     except (ConflictError, ForbiddenError, InvalidInputError) as e:
         sys.exit(f"error: {e}")
 

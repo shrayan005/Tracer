@@ -143,7 +143,9 @@ async def test_search_recall_follows_gold_through_every_stage(tmp_path, monkeypa
     assert metrics["gold_only_openalex"] == 1
     assert any(d.startswith("LOST AT SEARCH") and "Never found" in d for d in details)
     assert any(d.startswith("LOST AT PREFILTER") and "Lost in prefilter" in d for d in details)
-    assert any(d.startswith("SCREENED OUT") and "screened out" in d for d in details)
+    assert any(d.startswith("LOST AT SCREENING") and "screened out" in d for d in details)
+    assert any(d.startswith("LOSS TABLE · creatine") for d in details)
+    assert metrics["creatine_recall_found"] == 0.75 and metrics["recall_selected"] == 0.25
 
 
 async def test_search_recall_needs_a_reviewed_file(tmp_path, monkeypatch):

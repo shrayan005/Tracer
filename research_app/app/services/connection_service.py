@@ -14,6 +14,10 @@ claim a stance (supports / opposes / no effect). Then code takes over:
                 - a disagreement between DIFFERENT kinds of factor (a change over time vs a comparison)
                   is two different questions, not a contradiction
                 - at least 2 papers per group; a disagreement needs a reason
+
+Cost (llm_calls, 30 Nov 2026): ONE call per topic, ~2.0k input + ~0.4k output/thinking tokens on groq, never per
+paper or per pair (pairs are found by code and listed in that one prompt). No call when fewer than 2 papers have
+claims; and connect_reusing() skips the call when the exact same prompt was answered for this topic before.
 """
 
 import re
@@ -21,10 +25,13 @@ import re
 from app.common.logging import get_logger
 from app.domain.errors import LlmError
 from app.domain.schemas import AnalyzedPaper, Connection, ConnectionMember, Connections, Relation
-from app.integrations.llm.gateway import LlmGateway
+from app.integrations.llm.gateway import LlmGateway, cache_key
 from app.services.prefilter import keywords
 
 log = get_logger(__name__)
+# Part of the reuse key (connect_reusing): bump it when the MEANING of the model's output changes without the prompt
+# text changing (e.g. claim ids are numbered differently), so groupings stored by older code are not reused.
+CONNECT_VERSION = "connect-1"
 
 CONNECT_PROMPT = """You connect findings across research papers for a literature review.
 Research brief: {brief}
@@ -39,8 +46,16 @@ Example: "training (before vs after) → peak torque" and "resistance training (
 Comparisons of the same two things also belong together (e.g. long head vs lateral head activity).
 Most topics have 2-5 such groups; a claim may stay ungrouped if nothing comparable exists.
 
+Group claims whose OUTCOMES measure the same ABILITY or PROPERTY, even with different tests or words:
+memory performance, associative memory, verbal encoding and recall are all memory; peak torque, 1-RM and
+strength are all strength. Keep apart outcomes that measure different things: a visual question-answering
+score, a classification accuracy and a segmentation Dice are three different outcomes, even if one paper
+reports all of them. Being on the same topic is not enough.
+
 For each group:
-- question: one yes/no question every member answers (name the factor and the outcome).
+- question: one yes/no question every member answers (name the factor and the outcome). Use the words
+  of the CLAIMS, not of the research brief: describe a method only as its papers do (e.g. do not call
+  models "CNN-based" or "hybrids" unless every member's claim says so).
 - members: claim ids from at least 2 different papers, each with its stance on that question:
   supports (answers yes), opposes (answers the opposite), or no effect (found no difference).
   A claim marked "=" is always "no effect".
@@ -67,6 +82,8 @@ group it if it truly answers the same question, ignore it if not):
 The keyword search cannot see the same thing said in different words (e.g. peak torque, 1-RM and
 strength are all strength; EMG amplitude, RMS and activation are all muscle activity), so ALSO look
 for such groups yourself."""
+
+CONNECT_FAILED = "could not connect the papers (LLM call failed)"     # synthesis keeps the previous groups then
 
 ARROWS = {"increase": "↑", "decrease": "↓", "no difference": "=", "association": "~", "other": "·"}
 
@@ -169,6 +186,45 @@ def _drop_self_contradictions(members: list[dict], flags: list[str]) -> list[dic
     return kept
 
 
+SAME_OUTCOME = 0.5          # keyword overlap (Jaccard) above which two claims measure the same outcome
+FLIP = {"supports": "opposes", "opposes": "supports"}
+
+
+def _fix_opposite_directions(members: list[dict], claims: dict[str, dict], flags: list[str], question: str) -> None:
+    """Two claims on the SAME outcome that moved in OPPOSITE directions cannot both support the question.
+    Measured 26 Nov 2026 (topic 3965): "caffeine vs placebo -> 10-km cycling time" went DOWN (faster) in most
+    claims and UP (slower, CC genotype) in two, yet all were "supports": a group shown as "agree", with a finding
+    that all studies improved. Code can't know whether up or down is better, so the MINORITY direction gets the
+    opposite stance (the verdict becomes a contradiction) and a flag asks the reader to check it.
+    Changes `members` in place. Each pass groups by the stance the LLM GAVE (snapshotted first): a claim
+    flipped by the 'supports' pass must not be seen, and flipped back, by the 'opposes' pass."""
+    directed = [(m, m["stance"]) for m in members if m["stance"] in FLIP
+                and claims[m["claim_id"]]["direction"] in ("increase", "decrease")]
+    for stance in FLIP:
+        same = [m for m, original in directed if original == stance]
+        ups = [m for m in same if claims[m["claim_id"]]["direction"] == "increase"]
+        downs = [m for m in same if claims[m["claim_id"]]["direction"] == "decrease"]
+        clashes = [(u, d) for u in ups for d in downs
+                   if _outcome_overlap(claims[u["claim_id"]]["outcome"], claims[d["claim_id"]]["outcome"]) >= SAME_OUTCOME]
+        if not clashes or len(ups) == len(downs):
+            if clashes:                                   # a tie: no majority to keep, but still worth a look
+                flags.append(f"'{question[:60]}': claims on the same outcome moved in opposite directions but all "
+                             f"'{stance}': check the stances")
+            continue
+        minority = ups if len(ups) < len(downs) else downs
+        flipped = [m["claim_id"] for m in minority if any(m in pair for pair in clashes)]
+        for m in minority:
+            if m["claim_id"] in flipped:
+                m["stance"] = FLIP[stance]
+        flags.append(f"{', '.join(flipped)} in '{question[:60]}': same outcome as the rest but the opposite direction, "
+                     f"so stance set to '{FLIP[stance]}' (was '{stance}'): check it")
+
+
+def _outcome_overlap(a: str, b: str) -> float:
+    wa, wb = keywords([a]), keywords([b])
+    return len(wa & wb) / len(wa | wb) if wa and wb else 0.0
+
+
 def validate(connections: Connections, claims: dict[str, dict]) -> tuple[list[Connection], list[str]]:
     """Check the LLM's grouping against the data. Returns (checked connections, flags)."""
     flags: list[str] = []
@@ -197,6 +253,7 @@ def validate(connections: Connections, claims: dict[str, dict]) -> tuple[list[Co
         if len({m["paper"] for m in members}) < 2:
             flags.append(f"group '{g.question[:60]}' dropped: fewer than 2 papers left")
             continue
+        _fix_opposite_directions(members, claims, flags, g.question)
         relation = relation_of([m["stance"] for m in members])
         kinds = [factor_kind(claims[m["claim_id"]]["factor"]) for m in members]
         if relation != "agree" and len(set(kinds)) > 1:
@@ -230,28 +287,155 @@ class ConnectionService:
 
     async def connect(self, brief: str, papers: list[PaperInput]) -> tuple[list[Connection], list[str]]:
         """All papers' claims -> checked connections + flags. Fewer than 2 papers: nothing to connect.
-        A failed LLM call gives no connections and a flag, never a crash."""
+        A failed LLM call gives no connections and a flag, never a crash. Always asks the LLM (evals use this)."""
+        connections, flags, _ = await self.connect_reusing(brief, papers, None)
+        return connections, flags
+
+    async def connect_reusing(self, brief: str, papers: list[PaperInput], reuse: dict | None
+                              ) -> tuple[list[Connection], list[str], dict | None]:
+        """connect(), but skips the LLM call when `reuse` (the cache entry of an earlier run of this topic) was
+        made from exactly the same prompt and model: same brief, same papers in the same order, same claims, same
+        prompt version. Only the model's raw grouping is reused; every code check below runs again.
+        Returns (connections, flags, the cache entry to store, or None when this result shouldn't be reused)."""
         if len(papers) < 2:
-            return [], []
+            return [], [], None
         data, claims = format_data(papers)
+        if len({c["paper"] for c in claims.values()}) < 2:     # claims from fewer than 2 papers: nothing to link
+            return [], [], None
         prompt = CONNECT_PROMPT.format(brief=brief, data=data, groups="\n".join(candidate_groups(claims)),
                                        candidates="\n".join(candidate_pairs(claims)))
-        try:
-            proposed, result = await self.gateway.complete_structured(
-                [{"role": "user", "content": prompt}], Connections, purpose="connect", max_tokens=self.max_tokens)
-        except LlmError as e:
-            log.warning("connections failed: %s", e)
-            return [], ["could not connect the papers (LLM call failed)"]
+        messages = [{"role": "user", "content": prompt}]
+        routed = self.gateway.providers_for("connect")[0]
+        key = cache_key(CONNECT_VERSION, routed.name, routed.model, messages, Connections)
+        if reuse and reuse.get("key") == key:
+            proposed, provider = Connections.model_validate(reuse["output"]), reuse.get("provider", routed.name)
+            log.info("connections reused: same papers, claims and prompt as the last run (no LLM call)")
+        else:
+            try:
+                proposed, result = await self.gateway.complete_structured(
+                    messages, Connections, purpose="connect", max_tokens=self.max_tokens)
+            except LlmError as e:
+                log.warning("connections failed: %s", e)
+                return [], [CONNECT_FAILED], None
+            provider = result.provider
+        # a fallback model's grouping is not stored: the next run should try the routed model again
+        entry = ({"key": key, "provider": provider, "output": proposed.model_dump(mode="json")}
+                 if provider == routed.name else None)
         connections, flags = validate(proposed, claims)
-        routed = self.gateway.providers_for("connect")[0].name
-        if result.provider != routed:              # measured 6.6: a fallback model finds far fewer connections
-            flags.append(f"connections were made by {result.provider} because {routed} was unavailable: "
+        flags += neutral_wording(connections, brief)
+        flags += match_findings(connections)
+        routed = routed.name
+        if provider != routed:                     # measured 6.6: a fallback model finds far fewer connections
+            flags.append(f"connections were made by {provider} because {routed} was unavailable: "
                          f"some connections may be missing")
         labels = {f"P{n}": label for n, (_, label, _, _) in enumerate(papers, start=1)}
         for c in connections:                       # readers don't know our prompt ids: use citations
             c.question, c.finding = name_papers(c.question, labels), name_papers(c.finding, labels)
             c.why_differ = name_papers(c.why_differ, labels) if c.why_differ else None
-        return connections, flags
+        return connections, flags, entry
+
+
+# ---------- code check: a group is worded in its claims' words, not the topic's ----------
+# Measured 26 Nov 2026 (topic 702, "LLM and CNN"): even with a prompt rule, the model titled a group "Does
+# integrating LLMs with CNNs improve classification?" although neither member claim mentions a CNN or an LLM.
+# A word the model can only have taken from the research brief tells the reader something the papers don't say.
+
+def _stem(word: str) -> str:
+    return word[:-1] if len(word) > 3 and word.endswith("s") else word      # "CNNs" = "CNN", "LLMs" = "LLM"
+
+
+def _words(*texts: str | None) -> set[str]:
+    return {_stem(w) for w in keywords([t for t in texts if t])}
+
+
+# Only NAMED terms are checked: acronyms and model/method names, i.e. words with 2+ capital letters ("LLMs", "CNN",
+# "HOMA-IR", "ConvNeXt"). Measured on the 10 stored groups: checking every word reworded 5, and 4 of those were
+# fine ("muscle", "physical", "supplementation": a question may use the topic's plain words for what was measured).
+NAMED_TERM = re.compile(r"\b[A-Za-z0-9-]*[A-Z][A-Za-z0-9-]*[A-Z][A-Za-z0-9-]*\b")
+
+
+def borrowed_words(text: str, brief: str, connection: Connection) -> list[str]:
+    """Named terms of `text` that come from the research brief but appear in NONE of the group's claims."""
+    claim_words: set[str] = set()
+    for m in connection.members:
+        c = m.claim_snapshot
+        if c is not None:
+            claim_words |= _words(c.factor, c.outcome, c.population, c.magnitude)
+    named = {_stem(part.lower()) for term in NAMED_TERM.findall(text or "")
+             for part in [term, *term.split("-")] if part}                    # "LLM-CNN" names both
+    return sorted((named & _words(brief)) - claim_words)
+
+
+NEUTRAL_FINDING = {"agree": "they point the same way.", "contradict": "they point in opposite directions.",
+                   "mixed": "some find an effect, others do not."}
+
+
+def neutral_finding(c: Connection, outcome: str) -> str:
+    """Plain wording from code's verdict; an agreement on NO effect says so ("the same way" would hide which way)."""
+    papers = len({m.paper for m in c.members})
+    if c.relation == "agree" and all(m.stance == "no effect" for m in c.members):
+        return f"{papers} papers report results on {outcome}: none finds a difference."
+    return f"{papers} papers report results on {outcome}: {NEUTRAL_FINDING[c.relation]}"
+
+
+def neutral_wording(connections: list[Connection], brief: str) -> list[str]:
+    """Replace a question / finding that uses topic words none of its claims contain with plain wording built
+    from the claims (the relation is code's anyway). Changes `connections` in place; returns flags."""
+    flags = []
+    for c in connections:
+        outcomes = [m.claim_snapshot.outcome for m in c.members if m.claim_snapshot is not None]
+        if not outcomes:
+            continue
+        outcome = min(outcomes, key=len)                                  # the plainest name of what was measured
+        if words := borrowed_words(c.question, brief, c):
+            flags.append(f"question '{c.question[:60]}' reworded: '{', '.join(words)}' is from the topic, "
+                         f"not from its papers' claims")
+            c.question = f"What do the papers find for {outcome}?"
+        if words := borrowed_words(c.finding, brief, c):
+            flags.append(f"finding of '{c.question[:60]}' reworded: '{', '.join(words)}' is from the topic, "
+                         f"not from its papers' claims")
+            c.finding = neutral_finding(c, outcome)
+    return flags
+
+
+# ---------- code check: the finding sentence agrees with the verdict code computed ----------
+# Measured 26 Nov 2026 (topic 1962): code set a claim to "no effect" and dropped it, so the group's verdict became
+# "agree", but the LLM's finding (written for the original group) still said "mixed evidence ... others find no
+# difference". The verdict is code's; a finding that says the opposite is replaced.
+DISAGREE_WORDS = re.compile(r"\bmixed\b|\binconsistent\b|\bconflicting\b|\bcontradict|\bdisagree|\bwhile others\b|"
+                            r"\bothers (?:find|found|report|reported|show|showed)\b|\bnot all\b", re.IGNORECASE)
+AGREE_WORDS = re.compile(r"\bconsistent(?:ly)?\b|\ball (?:\w+ )?(?:studies|papers|trials|\d+)\b|\bunanimous",
+                         re.IGNORECASE)      # "all examined studies" too (26 Nov 2026, topic 3965)
+
+
+# a minority without an effect ("though one study observed no significant difference", 26 Nov 2026, topic 3965).
+# Only for a group that is NOT all "no effect": a group agreeing on no effect says "no difference" by right.
+SOME_NO_EFFECT = re.compile(r"\b(?:one|a single|another|two|some|several) (?:other )?(?:study|studies|paper|papers|"
+                            r"trial|trials)\b[^.]{0,40}\b(?:no|not|did not|failed to)\b|"
+                            r"\b(?:though|although|but|however)\b[^.]{0,60}\bno (?:significant )?(?:difference|effect)\b",
+                            re.IGNORECASE)
+
+
+def finding_contradicts(finding: str, relation: str, all_no_effect: bool = False) -> bool:
+    if relation == "agree":
+        return bool(DISAGREE_WORDS.search(finding) or (not all_no_effect and SOME_NO_EFFECT.search(finding)))
+    return bool(AGREE_WORDS.search(finding)) and not DISAGREE_WORDS.search(finding)
+
+
+def match_findings(connections: list[Connection]) -> list[str]:
+    """Replace a finding that contradicts the group's computed verdict with plain wording built from the claims.
+    Changes `connections` in place; returns flags."""
+    flags = []
+    for c in connections:
+        outcomes = [m.claim_snapshot.outcome for m in c.members if m.claim_snapshot is not None]
+        all_no_effect = all(m.stance == "no effect" for m in c.members)
+        if not outcomes or not finding_contradicts(c.finding, c.relation, all_no_effect):
+            continue
+        outcome = min(outcomes, key=len)
+        flags.append(f"finding of '{c.question[:60]}' reworded: it did not match the verdict ({c.relation}) "
+                     f"of the final group")
+        c.finding = neutral_finding(c, outcome)
+    return flags
 
 
 PROMPT_ID = re.compile(r"\bP(\d+)(?:\.C\d+)?\b")

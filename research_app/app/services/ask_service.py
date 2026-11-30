@@ -29,9 +29,9 @@ from app.repositories.chat_repository import ChatRepository
 from app.repositories.document_repository import DocumentRepository
 from app.repositories.models import Chat, ChatMessage
 from app.repositories.paper_repository import to_record
+from app.repositories.session import UnitOfWork
 from app.services.answer_stream import DraftReader, Growing
 from app.services.citations import in_text
-from app.services.discovery_service import UnitOfWork
 from app.services.grounding import numbers_missing, quote_found
 from app.services.research_agent import ResearchAgent
 from app.services.retrieval_service import Hit, RetrievalService
@@ -60,8 +60,9 @@ LENGTHS: dict[str, AnswerLength] = {"short": SHORT, "detailed": DETAILED}
 ANSWER_PROMPT = """You answer questions about research papers using ONLY the excerpts given with the question.
 
 Rules:
-- {length} Every sentence comes from ONE excerpt: give its id (e.g. "E3") and a quote
+- Keep to the answer length given with the question. Every sentence comes from ONE excerpt: give its id (e.g. "E3") and a quote
   copied EXACTLY from that excerpt (one phrase or sentence, at most 30 words) that supports the sentence.
+  Copy it word for word: never shorten it with "..." or "…" (pick a shorter phrase instead).
 - Name the paper when it helps ("Brose et al. found ..."). If the excerpts disagree, say so.
 - Report a result the way the paper concludes it: if it found no meaningful or no significant change, say that
   plainly ("did not change"), never "changed" or "increased" for a difference the paper calls not real.
@@ -151,7 +152,7 @@ class AskService:
         yield "stage", {"step": "checking"}
         # the saved answer is checked again from the whole draft: the same checks, so the same parts as were
         # streamed; `done` carries it and replaces the streamed preview
-        answer = check(draft, self._excerpts(hits), papers, files) if draft else no_passages()
+        answer = check(draft, self.excerpts(hits), papers, files) if draft else no_passages()
         answer.detail = detail
         async for item in self._save(question, answer, notes, prepared, papers, chat, user_id, topic_id, timings):
             yield item
@@ -201,21 +202,27 @@ class AskService:
         return whole + interleave(per_part, PART_EXTRA * len(parts), skip={h.chunk_id for h in whole})
 
     @staticmethod
-    def _excerpts(hits: list[Hit]) -> dict[str, Hit]:
+    def excerpts(hits: list[Hit]) -> dict[str, Hit]:
         return {f"E{i}": h for i, h in enumerate(hits, start=1)}
 
     def _messages(self, question: str, hits: list[Hit], papers: dict, history: list[ChatMessage],
                   length: AnswerLength = SHORT) -> list[dict]:
         lines = [f"[{eid}] {papers[h.paper_id][1]} · {h.kind}{f' ({h.title})' if h.title else ''}\n{h.text}"
-                 for eid, h in self._excerpts(hits).items()]
-        messages = [{"role": "system", "content": ANSWER_PROMPT.format(length=length.rule)}]
+                 for eid, h in self.excerpts(hits).items()]
+        # Stable part first, so a provider's prefix cache can reuse it (Gemini implicit caching, Groq prompt caching):
+        #   system    the same text for EVERY answer (Short, Detailed, Agent; every user and topic)
+        #   history   grows turn by turn within a chat (each turn starts with the previous turn's prefix)
+        #   excerpts  then the length rule and the question: what changes with every question comes last
+        # (the length rule used to sit inside the system text, so Short and Detailed never shared a prefix)
+        messages = [{"role": "system", "content": ANSWER_PROMPT}]
         for m in history[-2 * HISTORY_TURNS:]:
             messages.append({"role": m.role, "content": m.content})
-        messages.append({"role": "user", "content": "Excerpts:\n\n" + "\n\n".join(lines) + f"\n\nQuestion: {question}"})
+        messages.append({"role": "user", "content": "Excerpts:\n\n" + "\n\n".join(lines)
+                         + f"\n\nAnswer length: {length.rule}\n\nQuestion: {question}"})
         return messages
 
-    async def _draft(self, question: str, hits: list[Hit], papers: dict, history: list[ChatMessage],
-                     length: AnswerLength = SHORT) -> AnswerDraft | None:
+    async def draft_answer(self, question: str, hits: list[Hit], papers: dict, history: list[ChatMessage],
+                           length: AnswerLength = SHORT) -> AnswerDraft | None:
         """The LLM's answer in one piece, not yet checked. None when no passage matched (no LLM call at all)."""
         if not hits:
             return None
@@ -234,7 +241,7 @@ class AskService:
             ("draft", AnswerDraft)                       the whole draft, for the caller (not sent to the browser)
         A citation number is only sent after its quote was checked: the text may run ahead, the proof never."""
         reader = DraftReader()
-        checker = Checker(self._excerpts(hits), papers, files)
+        checker = Checker(self.excerpts(hits), papers, files)
         whole = ""
         async for item in self.gateway.stream_json(self._messages(question, hits, papers, history, length),
                                                    AnswerDraft, purpose="chat", max_tokens=length.max_tokens):
@@ -254,12 +261,12 @@ class AskService:
             # which shows the model its mistake and retries (complete_structured)
             log.warning("streamed answer was not a valid AnswerDraft; asking again without streaming")
             yield "reset", {}
-            yield "draft", await self._draft(question, hits, papers, history, length)
+            yield "draft", await self.draft_answer(question, hits, papers, history, length)
 
     async def _answer(self, question: str, hits: list[Hit], papers: dict, history: list[ChatMessage]) -> Answer:
         """Draft + check in one call (the ask eval uses this)."""
-        draft = await self._draft(question, hits, papers, history)
-        return check(draft, self._excerpts(hits), papers) if draft else no_passages()
+        draft = await self.draft_answer(question, hits, papers, history)
+        return check(draft, self.excerpts(hits), papers) if draft else no_passages()
 
     # ---------- chats ----------
 

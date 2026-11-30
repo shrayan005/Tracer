@@ -20,7 +20,9 @@ from app.services.analysis_service import ANALYSIS_VERSION, AnalysisService
 from app.services.ask_service import AskService
 from app.services.connection_service import ConnectionService
 from app.services.discovery_service import DiscoveryService
+from app.services.reading_service import ReadingService
 from app.services.screening_service import ScreeningService
+from app.services.summary_service import SummaryService
 
 from app.evals.cases import EvalCase
 from app.evals.scorecard import Scorecard, StageCost
@@ -38,6 +40,8 @@ class Services:
     discovery: DiscoveryService | None = None      # search-recall suite: live search, nothing saved
     replan: bool = False                           # search-recall: ask the planner again (test a plan prompt)
     asker: AskService | None = None                # ask suite (7.7): retrieval + checked answers
+    summarizer: SummaryService | None = None       # reading suite: the OLD way (summary + analysis, 2 calls)
+    reader: ReadingService | None = None           # reading suite: the NEW way (1 call)
 
 
 SuiteResult = tuple[dict[str, float], list[str]]

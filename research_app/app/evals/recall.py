@@ -4,9 +4,15 @@ Search recall with "borrowed gold" (step 6.5, part B): does our search find the 
     prefill   evals/gold/recall_<case>.yaml: the reference lists of the case's systematic reviews and
               meta-analyses (from OpenAlex), merged; a reference is pre-marked `include: true` when 2+ of
               the reviews cite it or its title shares most of the topic's words. YOU confirm the list.
-    suite     runs the LIVE search again (plan + search + prefilter + adaptive screening, nothing saved)
-              and follows every gold paper through the stages, so you can see WHERE papers get lost.
+    suite     runs the LIVE search again (plan + search + prefilter + adaptive screening + shortlist, nothing
+              saved) and follows every gold paper through the stages: found -> kept by the prefilter -> sent to
+              screening -> marked relevant -> shortlisted -> selected. Every loss gets its stage AND its reason
+              (the per-stage loss table, 30 Nov 2026), so you can see WHERE and WHY papers get lost.
               It also counts what each source contributed (which sources are worth their time?).
+
+Gold per case: the reviewed recall_<case>.yaml; a case without one (triceps has no systematic review to
+borrow from) uses YOUR "relevant" screening labels (gold/screening.yaml) instead. Those papers were found by
+an earlier run of this search, so their "found" recall is optimistic; the later stages are a fair test.
 
 Limits: a review's references are not exactly its included studies (your check fixes that), and
 they only cover what was published before the review.
@@ -14,16 +20,18 @@ they only cover what was published before the review.
 
 import re
 from collections import Counter
+from dataclasses import dataclass
 
 from app.config import get_settings
-from app.domain.schemas import PaperRecord
+from app.domain.schemas import Candidate, PaperRecord, PaperScreening
 from app.evals.cases import EvalCase
-from app.evals.labels import load_recall_gold, recall_path, write_yaml
+from app.evals.labels import load_recall_gold, load_screening_gold, recall_path, write_yaml
 from app.evals.runner import Services, SuiteResult, suite
 from app.integrations.sources.openalex import OpenAlexClient
 from app.services.prefilter import keywords, prefilter
 from app.services.research_service import screen_adaptive
-from app.services.selection import MIN_RELEVANCE
+from app.services.selection import MIN_RELEVANCE, ScoredPaper, score_paper, select_best
+from app.services.trust import assess_trust, field_family
 
 REVIEW_TYPES = {"meta_analysis", "systematic_review"}
 MIN_REVIEWS = 2                 # cited by this many reviews -> pre-marked as a key study
@@ -84,19 +92,157 @@ def share(part: int, whole: int) -> float:
     return part / whole if whole else 0.0
 
 
+STAGES = ("found", "prefiltered", "screened", "relevant", "shortlisted", "selected")
+LOST_AT = {"found": "SEARCH", "prefiltered": "PREFILTER", "screened": "NOT SCREENED", "relevant": "SCREENING",
+           "shortlisted": "SHORTLIST", "selected": "SELECTION"}   # stage not reached -> where it was lost
+
+
+def gold_for(case: EvalCase) -> tuple[list[dict], str] | None:
+    """(gold papers, kind): the reviewed recall file, else your 'relevant' screening labels, else None."""
+    gold = load_recall_gold(case.name)
+    if gold is not None:
+        return gold, "reviews"
+    try:
+        labels = load_screening_gold().get(case.name, {})
+    except (FileNotFoundError, ValueError):
+        return None
+    papers = [{"title": c.paper.title, "doi": c.paper.doi, "openalex_id": c.paper.openalex_id, "year": c.paper.year}
+              for c in case.candidates if labels.get(c.key, {}).get("gold") == "relevant"]
+    return (papers, "screening labels") if papers else None
+
+
+@dataclass
+class GoldTrace:
+    gold: dict
+    reached: str                     # the last stage this gold paper reached ("" = not even found)
+    reason: str = ""                 # why it went no further
+
+    @property
+    def lost_at(self) -> str | None:
+        """The stage it was lost at (None: selected)."""
+        if self.reached == STAGES[-1]:
+            return None
+        return LOST_AT[STAGES[STAGES.index(self.reached) + 1] if self.reached else STAGES[0]]
+
+
+def closest_query(title: str, queries: list[str]) -> str:
+    """'closest query "x" has 2 of its 4 words in the title': why a search may have missed a paper."""
+    words = keywords([title])
+
+    def match(q: str) -> tuple[float, int]:
+        q_words = keywords([q])
+        return len(q_words & words) / max(1, len(q_words)), -len(q)
+
+    best = max(queries, key=match, default="")
+    q_words = keywords([best])
+    return f'closest query "{best}" has {len(q_words & words)} of its {len(q_words)} words in the title'
+
+
+def trace_gold(gold: list[dict], candidates: list[Candidate], queries: list[str], kept: list[Candidate],
+               screened: int, screenings: dict[int, PaperScreening], shortlist: list[ScoredPaper], select_max: int,
+               field: str, per_query: int) -> list[GoldTrace]:
+    """Follow every gold paper through the stages; for each loss, the stage AND the reason (pure code)."""
+    ranked = prefilter(candidates, queries, keep=len(candidates))           # every candidate's prefilter rank
+    rank_of = {id(c): i + 1 for i, c in enumerate(ranked)}
+    kept_at = {id(c): i for i, c in enumerate(kept)}
+    place = {sp.index: k + 1 for k, sp in enumerate(shortlist)}
+    cutoff = min((sp.score for sp in shortlist), default=0.0)
+    traces = []
+    for g in gold:
+        hit = next((c for c in candidates if same_paper(g, c.paper)), None)
+        if hit is None:
+            traces.append(GoldTrace(g, "", f"not in any query's top {per_query}; "
+                                           + closest_query(g.get("title") or "", queries)))
+            continue
+        sources = ", ".join(sorted({f.source for f in hit.found_by}))
+        index = kept_at.get(id(hit))
+        if index is None:
+            traces.append(GoldTrace(g, "found", f"prefilter rank {rank_of[id(hit)]} of {len(candidates)}, keeps "
+                                                f"{len(kept)} (found by {len(hit.found_by)} queries, {sources})"))
+            continue
+        if index >= screened:
+            traces.append(GoldTrace(g, "prefiltered", f"prefilter rank {index + 1}; screening stopped after "
+                                                      f"{screened} papers"))
+            continue
+        verdict = screenings.get(index)
+        if verdict is None:
+            traces.append(GoldTrace(g, "screened", "no verdict (screening batch failed)"))
+            continue
+        if verdict.relevance < MIN_RELEVANCE:
+            traces.append(GoldTrace(g, "screened", f"{verdict.relevance}/10: {verdict.reason}"))
+            continue
+        if index not in place:
+            trust = assess_trust(hit.paper, verdict.study_type, field)
+            score, _ = score_paper(hit.paper, verdict, trust)
+            traces.append(GoldTrace(g, "relevant", f"{verdict.relevance}/10, {verdict.study_type}, trust "
+                                                   f"{trust.level}/5: score {score:.3f} vs the shortlist's lowest "
+                                                   f"{cutoff:.3f} (or too similar to a picked paper)"))
+            continue
+        if place[index] > select_max:
+            traces.append(GoldTrace(g, "shortlisted", f"shortlist place {place[index]}, the selection keeps "
+                                                      f"{select_max} (before the full-text preference)"))
+            continue
+        traces.append(GoldTrace(g, "selected"))
+    return traces
+
+
+def stage_counts(traces: list[GoldTrace]) -> dict[str, int]:
+    """How many gold papers reached each stage (one that reached 'relevant' was also found, kept and screened)."""
+    return {stage: sum(bool(t.reached) and STAGES.index(t.reached) >= k for t in traces)
+            for k, stage in enumerate(STAGES)}
+
+
+def loss_table(case: str, kind: str, traces: list[GoldTrace]) -> list[str]:
+    """The per-stage loss table as scorecard lines: the funnel, the losses per stage, then every lost gold
+    paper with its reason (search losses first)."""
+    n = stage_counts(traces)
+    lines = [f"LOSS TABLE · {case} ({len(traces)} gold, {kind}): " + " → ".join(f"{s} {n[s]}" for s in STAGES)]
+    lost = Counter(t.lost_at for t in traces if t.lost_at)
+    lines.append(f"LOSSES · {case}: " + ", ".join(f"{LOST_AT[s]} {lost.get(LOST_AT[s], 0)}" for s in STAGES))
+    for t in sorted((t for t in traces if t.lost_at), key=lambda t: STAGES.index(t.reached) if t.reached else -1):
+        lines.append(f"LOST AT {t.lost_at} · {case} · {t.gold.get('year')} {(t.gold.get('title') or '')[:85]} "
+                     f"· {t.reason}")
+    return lines
+
+
+def labelled_screening(case: EvalCase, papers: list[PaperRecord], screenings: dict[int, PaperScreening]) -> Counter:
+    """Screened papers that carry YOUR screening label: true/false positives and misses of 'relevant'."""
+    try:
+        labels = load_screening_gold().get(case.name, {})
+    except (FileNotFoundError, ValueError):
+        return Counter()
+    gold = [({"title": c.paper.title, "doi": c.paper.doi, "openalex_id": c.paper.openalex_id}, labels[c.key]["gold"])
+            for c in case.candidates if c.key in labels]
+    out: Counter = Counter()
+    for i, verdict in screenings.items():
+        label = next((bucket for g, bucket in gold if same_paper(g, papers[i])), None)
+        if label is None:
+            continue
+        ai, truth = verdict.relevance >= MIN_RELEVANCE, label == "relevant"
+        out.update(labelled=1, tp=int(ai and truth), fp=int(ai and not truth), fn=int(truth and not ai))
+    return out
+
+
 @suite("search-recall")
 async def search_recall(cases: list[EvalCase], services: Services) -> SuiteResult:
-    """Live search for each case that has a reviewed recall file; recall at every stage + per source."""
+    """Live search for each case with gold; recall at every stage (with the reason for every loss) + per source."""
     if services.discovery is None or services.screener is None:
         raise ValueError("the search-recall suite needs the discovery and screening services")
     s = get_settings()
-    totals, details = Counter(), []
+    totals, details, per_case = Counter(), [], {}
     found_by_source, unique_by_source, results_by_source = Counter(), Counter(), Counter()
     used = 0
+    gate_before = dict(getattr(services.screener, "gate_counts", {}))
+    agent = type(getattr(services.discovery, "agent", None)).__name__ if getattr(services.discovery, "agent", None) else "off"
+    details.append(f"search agent: {agent} ({getattr(services.discovery, 'agent_rounds', 0)} extra rounds at most) · "
+                   f"prefilter keeps {s.prefilter_keep} · screening {s.screen_first} then {s.screen_step} at a time, "
+                   f"stops at {s.screen_enough_factor}x the shortlist relevant or a round under {s.screen_min_yield:.0%}")
+    shortlist_size = max(s.fulltext_shortlist, s.select_max) if s.fulltext_enabled else s.select_max  # as research does
     for case in cases:
-        gold = load_recall_gold(case.name)
-        if gold is None:
+        found_gold = gold_for(case)
+        if found_gold is None:
             continue
+        gold, kind = found_gold
         used += 1
         # the stored plan keeps the queries fixed between runs; --replan tests the planner itself
         outcome = await services.discovery.search_only(case.topic, plan=None if services.replan else case.plan)
@@ -107,46 +253,47 @@ async def search_recall(cases: list[EvalCase], services: Services) -> SuiteResul
                            f"new={r['new_queries']} (+{r.get('new_papers', 0)} papers) · gaps: {r['gaps']}")
         kept = prefilter(outcome.candidates, outcome.queries, keep=s.prefilter_keep)
         papers = [c.paper for c in kept]
-        enough = max(s.fulltext_shortlist, s.select_max) if s.fulltext_enabled else s.select_max   # as research does
-        screenings, screened = await screen_adaptive(services.screener, outcome.plan.research_brief, papers,
-                                                     first=s.screen_first, step=s.screen_step, enough=enough)
+        screenings, screened = await screen_adaptive(
+            services.screener, outcome.plan.research_brief, papers, first=s.screen_first, step=s.screen_step,
+            enough=shortlist_size * s.screen_enough_factor, min_yield=s.screen_min_yield)
+        field = field_family(outcome.plan)
+        shortlist = select_best(papers, screenings, field, k_max=shortlist_size, k_min=s.select_min).picked
+        traces = trace_gold(gold, outcome.candidates, outcome.queries, kept, screened, screenings, shortlist,
+                            s.select_max, field, s.results_per_query)
+        details += loss_table(case.name, kind, traces)
+        counts = stage_counts(traces)
+        relevant = sum(v.relevance >= MIN_RELEVANCE for v in screenings.values())
+        per_case.update({f"{case.name}_recall_{stage}": share(counts[stage], len(gold)) for stage in STAGES})
+        per_case.update({f"{case.name}_candidates": float(len(outcome.candidates)),
+                         f"{case.name}_screened": float(screened), f"{case.name}_marked_relevant": float(relevant)})
+        totals.update(gold=len(gold), candidates=len(outcome.candidates), source_errors=len(outcome.errors),
+                      agent_queries=len(outcome.agent_queries), screened_papers=screened, relevant_papers=relevant)
+        totals.update(counts)
+        totals.update(labelled_screening(case, papers, screenings))
         results_by_source.update(r.source for r in outcome.records)
-        totals.update(gold=len(gold), candidates=len(outcome.candidates), source_errors=len(outcome.errors))
         details += [f"{case.name} · source error: {e}" for e in outcome.errors[:5]]
         for g in gold:
             hit = next((c for c in outcome.candidates if same_paper(g, c.paper)), None)
-            label = f"{case.name} · {g.get('year')} {g['title'][:85]}"
-            if hit is None:
-                details.append(f"LOST AT SEARCH · {label}")
-                continue
-            totals["found"] += 1
-            sources = {f.source for f in hit.found_by}
-            found_by_source.update(sources)
-            if len(sources) == 1:
-                unique_by_source.update(sources)
-            index = next((i for i, c in enumerate(kept) if c is hit), None)
-            if index is None:
-                details.append(f"LOST AT PREFILTER · {label} (found by {', '.join(sorted(sources))})")
-                continue
-            totals["prefiltered"] += 1
-            if index >= screened:
-                details.append(f"NOT SCREENED (adaptive stop) · {label} (prefilter rank {index + 1})")
-                continue
-            totals["screened"] += 1
-            verdict = screenings.get(index)
-            if verdict is None:
-                details.append(f"SCREENING FAILED · {label}")
-            elif verdict.relevance >= MIN_RELEVANCE:
-                totals["relevant"] += 1
-            else:
-                details.append(f"SCREENED OUT · {label} → {verdict.relevance}/10: {verdict.reason}")
+            if hit is not None:
+                sources = {f.source for f in hit.found_by}
+                found_by_source.update(sources)
+                if len(sources) == 1:
+                    unique_by_source.update(sources)
     if not used:
-        raise ValueError("no case has a recall file: run `python -m app.evals prefill recall <case>` first")
+        raise ValueError("no case has gold: run `python -m app.evals prefill recall <case>` (or label its screening)")
     g = totals["gold"]
-    metrics = {"gold_size": float(g), "candidates": float(totals["candidates"]),
-               "recall_found": share(totals["found"], g), "recall_prefiltered": share(totals["prefiltered"], g),
-               "recall_screened": share(totals["screened"], g), "recall_relevant": share(totals["relevant"], g),
-               "source_errors": float(totals["source_errors"])}
+    metrics = {"gold_size": float(g), "candidates": float(totals["candidates"])}
+    metrics.update({f"recall_{stage}": share(totals[stage], g) for stage in STAGES})
+    metrics.update({"screened_papers": float(totals["screened_papers"]),
+                    "marked_relevant_papers": float(totals["relevant_papers"]),
+                    # screening quality on the screened papers that carry YOUR label (gold/screening.yaml)
+                    "screen_labelled": float(totals["labelled"]),
+                    "screen_precision_labelled": share(totals["tp"], totals["tp"] + totals["fp"]),
+                    "screen_recall_labelled": share(totals["tp"], totals["tp"] + totals["fn"]),
+                    "source_errors": float(totals["source_errors"]), "agent_queries": float(totals["agent_queries"])})
+    for key in ("gate_included", "gate_excluded", "sent_to_llm"):      # screening's embedding gate (30 Nov 2026)
+        metrics[key] = float(getattr(services.screener, "gate_counts", {}).get(key, 0) - gate_before.get(key, 0))
+    metrics.update(per_case)
     for source in sorted(set(results_by_source) | set(found_by_source)):
         metrics[f"results_{source}"] = float(results_by_source[source])         # raw results returned
         metrics[f"gold_found_by_{source}"] = float(found_by_source[source])     # gold papers it found

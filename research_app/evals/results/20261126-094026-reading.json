@@ -1,0 +1,72 @@
+{
+ "suite": "reading",
+ "run_id": 1795686026,
+ "started_at": "2026-11-26T09:40:26.820207Z",
+ "seconds": 142.5,
+ "cases": [
+  "creatine",
+  "triceps"
+ ],
+ "settings": {
+  "analysis_version": "6.8",
+  "judge": "groq",
+  "provider_order": "groq,gemini,openrouter",
+  "routes": "analyze->gemini,chat->gemini,connect->groq,gaps->gemini,read->gemini,summarize->gemini",
+  "groq_model": "openai/gpt-oss-120b",
+  "gemini_model": "gemini-3.5-flash-lite",
+  "results_per_query": "15",
+  "prefilter_keep": "40"
+ },
+ "metrics": {
+  "papers": 10.0,
+  "compared": 10.0,
+  "failures_old": 0.0,
+  "failures_new": 0.0,
+  "quotes_found_old": 0.909,
+  "quotes_found_new": 0.889,
+  "facts_agree": 0.96,
+  "claim_overlap": 0.688,
+  "claims_old": 23.0,
+  "claims_new": 19.0
+ },
+ "details": [
+  "creatine · (Yao et al., 2026): claims 3 -> 3, overlap 1.00, facts all equal",
+  "creatine · (Amiri & Sheikholeslami‐Vatani, 2023): claims 3 -> 3, overlap 0.67, facts all equal",
+  "creatine · (Ramos-Hernández et al., 2025): claims 2 -> 1, overlap 0.75, facts all equal",
+  "creatine · (Michalak et al., 2026): claims 0 -> 0, overlap 1.00, facts all equal",
+  "triceps · (Hussain et al., 2020): claims 2 -> 2, overlap 1.00, facts all equal",
+  "triceps · (Roberts et al., 2026): claims 4 -> 3, overlap 0.71, facts differ: duration under 3 months -> single session",
+  "triceps · (Akima et al., 2021): claims 1 -> 2, overlap 0.75, facts differ: control_group not applicable -> not reported",
+  "triceps · (Peterson et al., 2017): claims 2 -> 2, overlap 1.00, facts differ: duration single session -> not applicable",
+  "triceps · (Mansour et al., 2025): claims 1 -> 1, overlap 0.00, facts all equal",
+  "triceps · (Stasinaki et al., 2018): old quote NOT found: \"Elbow extension 1‑RM increased ... 40.1 ± 21.3% ... and 44.5 ± 20.1% ... after S and L tra\"",
+  "triceps · (Stasinaki et al., 2018): old quote NOT found: \"Muscle thickness at 50% ... increased 10.7 ± 15.3% ... and 13.7 ± 9.0% ... after S and L, \"",
+  "triceps · (Stasinaki et al., 2018): old quote NOT found: \"Muscle thickness at 60% ... increased 15.5 ± 18.8% ... and 19.4 ± 16.3% ... after S and L,\"",
+  "triceps · (Stasinaki et al., 2018): old quote NOT found: \"Longitudinal muscle area increased ... 15.3 ± 16.4% ... and 16.1 ± 14.1% ... after S and L\"",
+  "triceps · (Stasinaki et al., 2018): new quote NOT found: \"Elbow extension 1-RM increased significantly by 40.1 ± 21.3% [...] and 44.5 ± 20.1% [...] \"",
+  "triceps · (Stasinaki et al., 2018): new quote NOT found: \"Muscle thickness at 50% (MT50%) and 60% (MT60%) of the upper arm length increased signific\"",
+  "triceps · (Stasinaki et al., 2018): claims 5 -> 2, overlap 0.00, facts differ: control_group not applicable -> not reported"
+ ],
+ "cost": {
+  "analyze · gemini": {
+   "calls": 9,
+   "tokens": 62487,
+   "seconds": 21.977
+  },
+  "analyze · groq": {
+   "calls": 1,
+   "tokens": 7789,
+   "seconds": 3.329
+  },
+  "read · gemini": {
+   "calls": 10,
+   "tokens": 76899,
+   "seconds": 42.396
+  },
+  "summarize · gemini": {
+   "calls": 10,
+   "tokens": 76481,
+   "seconds": 34.844
+  }
+ }
+}

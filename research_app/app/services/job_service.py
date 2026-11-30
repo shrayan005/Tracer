@@ -13,11 +13,21 @@ Limits per user (step 7.4):
     one      one active research per user: checked here for a friendly message, and GUARANTEED by a partial
              unique index in the database (two requests in the same instant can't both get through)
     tagged   every LLM call of a job carries its user (user_scope) -> llm_calls.user_id -> the budget
+    global   a daily token cap for ALL users together (GLOBAL_DAILY_TOKEN_BUDGET): the LLM keys are shared,
+             so open sign-up can't multiply the per-user budget without end
+    uploads  at most MAX_ACTIVE_UPLOADS_PER_USER upload jobs queued/running per user (409 above it)
+
+Failures: the job keeps a message for its USER (user_message): our own errors as written, LLM trouble as
+"busy", anything else as "Something went wrong (ref job N)"; the full exception goes to the log.
 
 The queue itself (arq on Redis) is injected as `enqueue`, so tests need no Redis.
+Two queues (queue_for): 'upload' jobs (extract + OCR: slow, CPU-heavy) go to "uploads", everything else
+(research, analyze, index = prepare for questions, draft) to "main". Each queue has its own worker and its
+own concurrency, so one user's long OCR never holds up another user's research run.
 
 Following a job live (SSE step 6): the worker publishes "job changed" after each change (job_events.py);
 follow() re-reads the job on each signal and hands every new state to the browser's open stream.
+follow_uploads() does the same for ALL of a topic's PDFs being read, over one stream (the user's channel).
 """
 
 import asyncio
@@ -25,32 +35,44 @@ import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from datetime import datetime, timedelta, timezone
 
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
 from app.common.logging import get_logger
 from app.common.progress import Progress
-from app.domain.errors import ConflictError, NotFoundError, QuotaExceededError
+from app.domain.errors import (AllProvidersFailed, AppError, ConflictError, ExtractionError, ForbiddenError,
+                               InvalidInputError, NotFoundError, ProviderRateLimited, ProviderUnavailable,
+                               QuotaExceededError, StructuredOutputError, TooManyAttemptsError)
 from app.domain.schemas import JobDetails, JobInfo, JobStepUsage, LlmTrace, ProviderUsage, UsageInfo
 from app.integrations.job_events import JobEvents, NoJobEvents
 from app.integrations.llm.run_context import run_scope, user_scope
 from app.repositories.job_repository import JobRepository
 from app.repositories.llm_call_repository import LlmCallRepository
-from app.repositories.models import Job
-from app.services.discovery_service import UnitOfWork
+from app.repositories.models import Job, LlmCall
+from app.repositories.session import UnitOfWork
 
 log = get_logger(__name__)
-Enqueue = Callable[..., Awaitable[None]]            # put a job id on the queue (optionally: defer_s=seconds)
+Enqueue = Callable[..., Awaitable[None]]            # put a job id on a queue: (job_id, queue=..., defer_s=...)
 MAX_PREPARE_TRIES = 6        # preparing for questions continues by itself at most this many times
 PREPARE_MARGIN_S = 60        # stop preparing this long before the job's time limit (save + queue the rest)
-KINDS = ("research", "analyze", "index", "upload")
+KINDS = ("research", "analyze", "index", "upload", "draft")
 ACTIVE = ("queued", "running")
+UPLOAD_QUEUE_KINDS = ("upload",)         # these run on the "uploads" queue; all other kinds on "main"
+
+
+def queue_for(kind: str) -> str:
+    """Which worker queue a job kind runs on: "uploads" (extract + OCR) or "main"."""
+    return "uploads" if kind in UPLOAD_QUEUE_KINDS else "main"
 
 
 class JobService:
     def __init__(self, unit_of_work: UnitOfWork, enqueue: Enqueue, daily_token_budget: int = 0,
                  events: JobEvents | NoJobEvents | None = None, follow_check_s: float = 15.0,
-                 follow_max_s: float = 60.0, job_timeout_s: float = 15 * 60):
+                 follow_max_s: float = 60.0, job_timeout_s: float = 15 * 60, global_daily_token_budget: int = 0,
+                 max_active_uploads: int = 2):
         self.unit_of_work = unit_of_work
+        self.global_daily_token_budget = global_daily_token_budget   # all users together; 0 = no limit
+        self.max_active_uploads = max_active_uploads        # upload jobs queued/running per user; 0 = no limit
         self.job_timeout_s = job_timeout_s                  # the worker's limit per job (preparing stops before it)
         self.enqueue = enqueue
         self.daily_token_budget = daily_token_budget        # 0 = no limit
@@ -70,6 +92,8 @@ class JobService:
             async with self.unit_of_work() as session:      # committed BEFORE it is queued
                 if kind == "research" and await JobRepository(session).active(user_id, "research"):
                     raise busy                               # the friendly check (a double click)
+                if kind == "upload":
+                    await self._check_uploads(session, user_id)
                 job = await JobRepository(session).create(user_id=user_id, kind=kind, params=params,
                                                           retry_of=retry_of)
                 job_id = job.id
@@ -78,11 +102,16 @@ class JobService:
                 raise busy from None
             raise
         try:
-            await (self.enqueue(job_id, defer_s=defer_s) if defer_s > 0 else self.enqueue(job_id))
+            queue = queue_for(kind)
+            await (self.enqueue(job_id, queue=queue, defer_s=defer_s) if defer_s > 0
+                   else self.enqueue(job_id, queue=queue))
         except Exception as e:                               # Redis down: say so instead of 'queued' forever
+            log.error("job %s: could not queue it: %s: %s", job_id, type(e).__name__, e)
             async with self.unit_of_work() as session:
-                await JobRepository(session).fail(job_id, f"could not queue the job: {e}")
+                await JobRepository(session).fail(job_id, "could not queue the job (the job queue is down): "
+                                                          "try again later")
             raise
+        await self.events.publish(job_id, user_id)          # a new job: an open Uploads stream picks it up
         return await self.get(job_id, user_id)
 
     async def get(self, job_id: int, user_id: int) -> JobInfo:
@@ -127,17 +156,72 @@ class JobService:
                 elif not signalled:
                     yield None
 
+    def follow_uploads(self, user_id: int, topic_id: int) -> AsyncIterator[JobInfo | None]:
+        """ONE stream for all of a topic's PDFs being read (the Uploads tab), instead of one per file: each
+        active upload job now, then again each time it changes, until none is queued or running. Jobs that
+        start while it runs join in. Only `user_id`'s jobs are ever read; the CALLER checks the topic is theirs
+        first (404 before the stream starts). None = nothing changed for a while (a keep-alive)."""
+        return self._upload_updates(user_id, topic_id)
+
+    async def _upload_updates(self, user_id: int, topic_id: int) -> AsyncIterator[JobInfo | None]:
+        deadline = time.monotonic() + self.follow_max_s
+        sent: dict[int, JobInfo] = {}
+        async with self.events.listen_user(user_id) as changed:   # every job of this user signals here
+            signalled = True
+            while True:
+                async with self.unit_of_work() as session:      # read AFTER subscribing: nothing falls in between
+                    rows = [j for j in await JobRepository(session).uploads(user_id, topic_id)
+                            if j.status in ACTIVE or j.id in sent]
+                news = [info for info in map(to_info, rows) if sent.get(info.id) != info]
+                for info in news:
+                    sent[info.id] = info
+                    yield info
+                if not news and not signalled:
+                    yield None
+                if not any(i.status in ACTIVE for i in sent.values()) or time.monotonic() >= deadline:
+                    return
+                signalled = await changed(max(0.1, min(self.follow_check_s, deadline - time.monotonic())))
+
     async def list(self, user_id: int, limit: int = 20) -> list[JobInfo]:
         async with self.unit_of_work() as session:
             return [to_info(j) for j in await JobRepository(session).list_for_user(user_id, limit)]
 
     async def check_budget(self, user_id: int) -> None:
-        """Raise QuotaExceededError (429) if the user's daily LLM budget is used up (jobs and questions)."""
+        """Raise QuotaExceededError (429) if the user's daily LLM budget is used up (jobs and questions), or
+        the app's budget for ALL users together (the LLM keys are shared: many sign-ups can't drain them)."""
         usage = await self.usage(user_id, with_providers=False)     # runs before every job and question: keep it light
+        wait = int((usage.resets_at - datetime.now(timezone.utc)).total_seconds()) + 1
         if usage.remaining is not None and usage.remaining <= 0:
-            wait = int((usage.resets_at - datetime.now(timezone.utc)).total_seconds()) + 1
             raise QuotaExceededError(f"your daily LLM budget ({usage.daily_budget:,} tokens) is used up: it "
                                      f"resets at {usage.resets_at:%H:%M} UTC", retry_after=wait)
+        if self.global_daily_token_budget and await self._tokens_today_all_users() >= self.global_daily_token_budget:
+            log.warning("the global daily LLM budget (%s tokens) is used up", self.global_daily_token_budget)
+            raise QuotaExceededError(f"the app's shared daily LLM budget is used up for today: it resets at "
+                                     f"{usage.resets_at:%H:%M} UTC", retry_after=wait)
+
+    async def _tokens_today_all_users(self) -> int:
+        """Tokens of every successful chat-model call today (UTC), whoever made it (CLI and evals too: the
+        keys are the same). Embeddings left out, as in the per-user budget."""
+        midnight = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
+        async with self.unit_of_work() as session:
+            return int(await session.scalar(
+                select(func.coalesce(func.sum(LlmCall.input_tokens + LlmCall.output_tokens
+                                              + LlmCall.thinking_tokens), 0))
+                .where(LlmCall.status == "ok", LlmCall.created_at >= midnight, LlmCall.purpose != "embed")) or 0)
+
+    async def check_can_upload(self, user_id: int) -> None:
+        """409 if the user already has max_active_uploads PDFs queued or being read. Called by the upload
+        endpoint BEFORE the file is stored, and again in submit."""
+        async with self.unit_of_work() as session:
+            await self._check_uploads(session, user_id)
+
+    async def _check_uploads(self, session, user_id: int) -> None:
+        # Not a database guarantee (unlike one-research-per-user): two uploads in the same instant can both
+        # pass. That only lets a user briefly have one extra; the worker still runs at most worker_max_jobs.
+        limit = self.max_active_uploads
+        if limit and len(await JobRepository(session).active(user_id, "upload")) >= limit:
+            raise ConflictError(f"you already have {limit} PDFs being read: wait for one to finish, "
+                                f"then upload the next")
 
     async def usage(self, user_id: int, with_providers: bool = True) -> UsageInfo:
         """The user's LLM use today (UTC) against the daily budget, and (with_providers) which provider did the
@@ -163,48 +247,57 @@ class JobService:
 
     # ---------- what the worker does ----------
 
-    async def run(self, job_id: int, research, uploads=None) -> None:
+    async def run(self, job_id: int, research, uploads=None, drafts=None) -> None:
         """Run one queued job to the end. Never raises for a failed run: the failure is saved on the job.
-        `uploads` (an UploadProcessor) runs 'upload' jobs."""
+        `uploads` (an UploadProcessor) runs 'upload' jobs; `drafts` (a DraftService) runs 'draft' jobs."""
         async with self.unit_of_work() as session:
             job = await JobRepository(session).mark_running(job_id)
             if job is None:
                 log.warning("job %s: no such row, skipped", job_id)
                 return
             kind, params, user_id = job.kind, dict(job.params), job.user_id
-        await self.events.publish(job_id)                    # queued -> running
-        say = self._progress(job_id)
+        await self.events.publish(job_id, user_id)                   # queued -> running
+        say = self._progress(job_id, user_id)
         started = time.monotonic()
         try:
             with run_scope(job_id), user_scope(user_id):     # every LLM call: its job (cost) and user (budget)
-                if kind == "research":
-                    topic_id = (await research.research(params["topic"], user_id, progress=say, index=False,
-                                                        papers=params.get("papers"))).topic_id
-                elif kind == "index":
-                    if getattr(research, "indexer", None) is None:
-                        raise RuntimeError("questions are switched off (INDEX_ENABLED=false)")
-                    topic_id = params["topic_id"]
-                elif kind == "upload":                       # read + index ONE uploaded PDF (indexes it itself)
-                    if uploads is None:
-                        raise RuntimeError("this worker can't read uploads (no UploadProcessor)")
-                    topic_id = params["topic_id"]
-                    await uploads.process(user_id, topic_id, params["document_id"], params.get("filename"), say)
-                else:
-                    topic_id = (await research.analyze_topic(params["topic_id"], user_id, index=False,
-                                                             refresh=bool(params.get("refresh")),
-                                                             progress=say)).topic_id
-                if kind != "upload" and getattr(research, "indexer", None) is not None:   # saved: now prepare
+                match kind:                                  # every kind by name: an unknown one FAILS the job
+                    case "research":
+                        topic_id = (await research.research(params["topic"], user_id, progress=say, index=False,
+                                                            papers=params.get("papers"))).topic_id
+                    case "analyze":
+                        topic_id = (await research.analyze_topic(params["topic_id"], user_id, index=False,
+                                                                 refresh=bool(params.get("refresh")),
+                                                                 progress=say)).topic_id
+                    case "index":
+                        if getattr(research, "indexer", None) is None:
+                            raise JobError("questions are switched off on this server")
+                        topic_id = params["topic_id"]
+                    case "upload":                           # read + index ONE uploaded PDF (indexes it itself)
+                        if uploads is None:
+                            raise JobError("this worker can't read uploads (no UploadProcessor)")
+                        topic_id = params["topic_id"]
+                        await uploads.process(user_id, topic_id, params["document_id"], params.get("filename"),
+                                              say)
+                    case "draft":                            # one stage of the draft writer (it marks the draft)
+                        if drafts is None:
+                            raise JobError("this worker can't write drafts (no DraftService)")
+                        topic_id = params["topic_id"]
+                        await drafts.run_stage(params["draft_id"], params["stage"], say)
+                    case _:                                  # never guess (it used to fall through to analyze)
+                        raise ValueError(f"unknown job kind {kind!r} (known: {', '.join(KINDS)})")
+                if kind not in ("upload", "draft") and getattr(research, "indexer", None) is not None:   # now prepare
                     left = self.job_timeout_s - (time.monotonic() - started) - PREPARE_MARGIN_S
                     await self._prepare(research, topic_id, user_id, say, int(params.get("attempt", 0)), left)
             async with self.unit_of_work() as session:
                 await JobRepository(session).finish(job_id, topic_id)
-            await self.events.publish(job_id)                # done
+            await self.events.publish(job_id, user_id)               # done
         except asyncio.CancelledError:                       # the worker's time limit, or it is shutting down
-            await self._fail(job_id, "stopped: the job took too long or the worker was shut down")
+            await self._fail(job_id, "stopped: the job took too long or the worker was shut down", user_id)
             raise
         except Exception as e:                               # noqa: BLE001 (any failure ends up on the job)
-            log.exception("job %s failed", job_id)
-            await self._fail(job_id, f"{type(e).__name__}: {e}")
+            log.exception("job %s (%s) failed: %s: %s", job_id, kind, type(e).__name__, e)   # full detail: logs only
+            await self._fail(job_id, user_message(e, job_id), user_id)
 
     async def _prepare(self, research, topic_id: int, user_id: int, say: Progress, attempt: int,
                        time_left_s: float) -> None:
@@ -220,7 +313,8 @@ class JobService:
         if attempt + 1 >= MAX_PREPARE_TRIES:
             message = f"not ready for questions after {MAX_PREPARE_TRIES} tries: {outcome.reason}"
             if attempt > 0:                                  # a follow-up index job: this is its failure
-                raise RuntimeError(message)
+                log.warning("topic %s: %s", topic_id, message)
+                raise JobError(f"not ready for questions after {MAX_PREPARE_TRIES} tries: try again later")
             await say(message)
             return
         wait = (outcome.retry_after + 5) if outcome.retry_after else 0
@@ -236,17 +330,40 @@ class JobService:
         when = f"at {at:%H:%M} UTC" if wait else "now"
         await say(f"{why}: preparing for questions continues by itself {when} (job #{job.id})")
 
-    def _progress(self, job_id: int) -> Progress:
+    def _progress(self, job_id: int, user_id: int | None = None) -> Progress:
         async def say(message: str) -> None:                 # own short transaction: visible at once
             async with self.unit_of_work() as session:
                 await JobRepository(session).add_progress(job_id, message)
-            await self.events.publish(job_id)                # after the commit: a follower reads the new row
+            await self.events.publish(job_id, user_id)               # after the commit: a follower reads the new row
         return say
 
-    async def _fail(self, job_id: int, error: str) -> None:
+    async def _fail(self, job_id: int, error: str, user_id: int | None = None) -> None:
         async with self.unit_of_work() as session:
             await JobRepository(session).fail(job_id, error)
-        await self.events.publish(job_id)
+        await self.events.publish(job_id, user_id)
+
+
+class JobError(AppError):
+    """A job failure whose message is written FOR the user (shown as it is on the job)."""
+
+
+# Errors whose message is our own, written for the user: shown as they are. (ExtractionError: why THEIR PDF
+# could not be read, e.g. "PDF is password-protected".) Everything else may hold provider replies, URLs, SQL
+# or paths: the user gets a reference, the details go to the log (log.exception in run).
+USER_FACING = (JobError, NotFoundError, ConflictError, InvalidInputError, ForbiddenError, TooManyAttemptsError,
+               ExtractionError)
+LLM_BUSY = "the AI models are busy or out of free quota right now: try again in a while"
+
+
+def user_message(error: Exception, job_id: int) -> str:
+    """What a failed job tells its user (JobInfo.error, the jobs stream). Never raw exception text."""
+    if isinstance(error, USER_FACING):
+        return str(error)
+    if isinstance(error, (ProviderRateLimited, ProviderUnavailable, AllProvidersFailed)):
+        return LLM_BUSY
+    if isinstance(error, StructuredOutputError):
+        return "the AI model kept giving answers that could not be used: try again"
+    return f"Something went wrong (ref job {job_id})"
 
 
 def to_info(job: Job, tokens: int = 0, cost: float = 0.0) -> JobInfo:

@@ -10,6 +10,7 @@ import httpx
 
 from app.domain.schemas import PaperRecord
 from app.integrations.sources.base import http_get, normalize_doi, parse_date, strip_html
+from app.integrations.sources.ncbi_pmc import json_object
 
 BASE_URL = "https://www.ebi.ac.uk/europepmc/webservices/rest/search"
 REST_URL = "https://www.ebi.ac.uk/europepmc/webservices/rest"
@@ -32,7 +33,7 @@ class EuropePmcClient:
             "pageSize": min(limit, 100),
         }
         response = await http_get(self.client, self.name, BASE_URL, params=params, timeout=self.timeout)
-        results = (response.json().get("resultList") or {}).get("result", [])
+        results = (json_object(response, self.name).get("resultList") or {}).get("result") or []
         records = [to_record(item, query) for item in results]
         return [r for r in records if r is not None]
 
@@ -49,11 +50,11 @@ class EuropePmcClient:
             return None
         response = await http_get(self.client, self.name, f"{REST_URL}/search", timeout=self.timeout, retries=0,
                                   params={"query": query, "format": "json", "resultType": "lite", "pageSize": 1})
-        results = (response.json().get("resultList") or {}).get("result", [])
+        results = (json_object(response, self.name).get("resultList") or {}).get("result") or []
         if not results:
             return None
-        item = results[0]
-        pmcid = item.get("pmcid") or ""
+        item = results[0] if isinstance(results[0], dict) else {}
+        pmcid = str(item.get("pmcid") or "")
         # isOpenAccess: the licence allows reuse; inEPMC: Europe PMC really has the full text
         if item.get("isOpenAccess") == "Y" and item.get("inEPMC") == "Y" and re.fullmatch(r"PMC\d+", pmcid):
             return pmcid

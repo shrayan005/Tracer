@@ -106,6 +106,29 @@ def test_quote_found_tolerates_formatting_but_not_paraphrase():
     assert not quote_found("", source)
 
 
+def test_quote_found_accepts_honest_ellipsis_only():
+    source = ("Post hoc analyses showed this was driven by a larger drop in performance by the younger adults "
+              "on the visuospatial task in the TSD condition compared with the older adults.")
+    trimmed = "Post hoc analyses showed this was driven by a larger drop in performance by the younger adults"
+    assert quote_found(trimmed + " ... in the TSD condition compared with the older adults", source)   # the case seen
+    assert quote_found(trimmed + " … in the TSD condition compared with the older adults", source)     # unicode …
+    assert quote_found(trimmed + " [...] compared with the older adults", source)                      # bracketed
+    assert not quote_found(trimmed + " ... in the control condition compared with children", source)  # 2nd piece invented
+    assert not quote_found("in the TSD condition compared with the older adults ... " + trimmed, source)  # wrong order
+    assert not quote_found("Post hoc ... the older", source)                                          # pieces too short
+    assert not quote_found("...", source)
+
+
+def test_quote_found_ignores_words_the_pdf_split_but_not_changed_letters():
+    source = ("Respiratory exchange ratio of the caffeine trial was signifi cantly lower than that of the "
+              "placebo trial. 1.0mL of water was given to the placebo group, 6mg/kg of caf feine to the other.")
+    assert quote_found("Respiratory exchange ratio of the caffeine trial was significantly lower", source)
+    assert quote_found("6mg/kg of caffeine to the other", source)
+    assert not quote_found("Respiratory exchange ratio of the caffeine trial was significantly higher", source)
+    assert not quote_found("5 mg/kg", "they took 15mg/kg")                        # too short to match space-blind
+    assert quote_found("caffeine trial was significantly lower ... given to the placebo group", source)  # with pieces
+
+
 def test_missing_quote_is_flagged():
     summary = PaperSummary.model_validate_json(summary_json([{"statement": "Something", "quote": None}]))
     assert check(summary, ABSTRACT) == ["no quote given for: Something"]
@@ -132,10 +155,15 @@ def test_finding_count_is_limited(bad):
 
 
 def test_stitched_quote_is_flagged():
-    finding = {"statement": "Strength rose", "quote": "Strength rose by 23.4% [...] after training"}
+    # "[...]" is checked like "...": the pieces must sit close together in ONE passage of the paper
+    far = "Strength rose by 23.4% in the first block. " + "Other words fill this sentence. " * 10 + \
+          "Power was measured after training ended."
+    finding = {"statement": "Strength rose", "quote": "Strength rose by 23.4% [...] was measured after training"}
     summary = PaperSummary.model_validate_json(summary_json([finding]))
-    assert check(summary, "Strength rose by 23.4% after training") == [
-        'quote joins separate passages: "Strength rose by 23.4% [...] after training"']
+    assert check(summary, far) == [
+        'quote not found in the paper: "Strength rose by 23.4% [...] was measured after training"']
+    near = "Strength rose by 23.4% in the first block and was measured after training ended."
+    assert check(summary, near) == []
 
 
 def test_quotes_match_text_with_markdown_italics():

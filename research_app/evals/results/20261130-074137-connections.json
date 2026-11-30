@@ -1,0 +1,57 @@
+{
+ "suite": "connections",
+ "run_id": 1796024497,
+ "started_at": "2026-11-30T07:41:37.663358Z",
+ "seconds": 54.3,
+ "cases": [
+  "creatine",
+  "triceps"
+ ],
+ "settings": {
+  "analysis_version": "r1-fa3beafcb6",
+  "judge": "groq",
+  "provider_order": "groq,gemini,openrouter",
+  "routes": "analyze->gemini,chat->gemini,connect->groq,draft->gemini,gaps->gemini,read->gemini,summarize->gemini",
+  "groq_model": "openai/gpt-oss-120b",
+  "gemini_model": "gemini-3.5-flash-lite",
+  "results_per_query": "15",
+  "prefilter_keep": "40"
+ },
+ "metrics": {
+  "pair_precision": 0.5664160401002506,
+  "pair_recall": 1.0,
+  "groups_found": 1.0,
+  "relation_accuracy": 1.0,
+  "stance_accuracy": 1.0,
+  "ai_groups": 2.5,
+  "runs": 1.0
+ },
+ "details": [
+  "CHECK · creatine · P5.C1 already used in another group: dropped here",
+  "CHECK · creatine · P5.C1 already used in another group: dropped here",
+  "CHECK · creatine · P7.C1 already used in another group: dropped here",
+  "FALSE LINK · creatine · P1.C1 ↔ P6.C1",
+  "FALSE LINK · creatine · P1.C1 ↔ P7.C1",
+  "FALSE LINK · creatine · P1.C2 ↔ P5.C1",
+  "FALSE LINK · creatine · P1.C2 ↔ P8.C1",
+  "FALSE LINK · creatine · P1.C3 ↔ P5.C1",
+  "FALSE LINK · creatine · P1.C3 ↔ P8.C1",
+  "FALSE LINK · creatine · P2.C1 ↔ P5.C1",
+  "FALSE LINK · creatine · P2.C1 ↔ P8.C1",
+  "FALSE LINK · creatine · P2.C2 ↔ P6.C1",
+  "FALSE LINK · creatine · P2.C2 ↔ P7.C1",
+  "CHECK · triceps · P1.C1 dropped from 'Does training affect fatigue rate during elbow extension?': a different kind of question than the rest (a change over time), so not a contradiction",
+  "CHECK · triceps · group 'Does training affect fatigue rate during elbow extension?' dropped: fewer than 2 papers left",
+  "CHECK · triceps · group 'Do long head triceps produce more force/activation than late' dropped: fewer than 2 papers left",
+  "FALSE LINK · triceps · P2.C1 ↔ P5.C2",
+  "FALSE LINK · triceps · P5.C2 ↔ P7.C1",
+  "FALSE LINK · triceps · P5.C2 ↔ P9.C1"
+ ],
+ "cost": {
+  "connect · groq": {
+   "calls": 2,
+   "tokens": 7585,
+   "seconds": 5.845
+  }
+ }
+}

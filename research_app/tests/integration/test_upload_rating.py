@@ -21,6 +21,7 @@ from app.repositories.topic_repository import TopicRepository
 from app.repositories.user_repository import UserRepository
 from app.services.extraction_service import ExtractionService
 from app.services.index_service import IndexService
+from app.services.reading_service import ReadOutcome, Reading
 from app.services.research_service import ResearchService
 from app.services.upload_processor import UploadProcessor
 from app.services.upload_service import UploadService
@@ -56,11 +57,14 @@ class FakeScreener:
 
 
 class FakeSummarizer:
-    async def summarize(self, brief, papers, texts):
-        based_on = "full text" if texts else "abstract"
-        return {0: SummarizedPaper(based_on=based_on, summary=PaperSummary(
-            tldr="Triceps EMG rose with force.", objective="To relate EMG to force.", methods="Ten men, EMG.",
-            key_findings=[Finding(statement="EMG rose with force")], why_relevant="It measures triceps force."))}, []
+    """A PaperReader: one reading (summary half shown here; the analysis half is the synthesis fake's)."""
+
+    async def read(self, papers, *, refresh=False):
+        return ReadOutcome(readings={pid: Reading(SummarizedPaper(
+            based_on="full text" if text is not None else "abstract", summary=PaperSummary(
+                tldr="Triceps EMG rose with force.", objective="To relate EMG to force.", methods="Ten men, EMG.",
+                key_findings=[Finding(statement="EMG rose with force")], why_relevant="")), None)
+            for pid, (_, text) in papers.items()})
 
 
 class FakeSynthesis:
@@ -134,6 +138,7 @@ async def test_upload_is_rated_ranked_and_reported_like_a_searched_paper(world):
     assert mine.paper_id == paper_id and mine.uploaded and mine.filename == "jocmr-10-290.pdf"
     assert mine.relevance == 8 and mine.study_type == "lab_experiment" and mine.trust.level >= 1
     assert mine.summary.based_on == "full text" and mine.summary.summary.tldr == "Triceps EMG rose with force."
+    assert mine.summary.summary.why_relevant == "measures triceps EMG and force"    # THIS topic's screening reason
     assert not any(p.uploaded for p in report.papers[:2])
     assert "added as paper #3 (relevance 8/10)" in messages
 
