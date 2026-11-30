@@ -153,6 +153,15 @@ async def test_failures_become_warnings_not_crashes(saved):
     assert messages and messages[-1] == "saved"
 
 
+async def test_run_stats_explain_the_shortlist(saved):
+    await run_pipeline()
+    stats = saved["run"][1]["run_stats"]["selection"]
+    assert stats["min_relevance"] == 6 and "relevance" in stats["weights"]
+    assert len(stats["shortlist"]) == len(saved["selection"])
+    assert all(r["selected"] for r in stats["shortlist"])          # no full text step here: shortlist = selection
+    assert all("why" in r for r in stats["passed_over"])
+
+
 # ---------- adaptive screening (stop early) ----------
 
 class CountingScreener:
@@ -398,3 +407,35 @@ async def test_missing_abstracts_are_filled_after_the_prefilter_and_before_scree
 
 async def _report():
     return "report"
+
+
+async def test_screening_order_follows_the_semantic_ranking(saved):
+    """With an embedding screener, the kept papers are screened in the combined (words + brief similarity)
+    order, and run_stats say so; the similarity lifts the on-topic paper with fewest query words to the top."""
+    from app.services.prefilter import SemanticRank
+    order = []
+    sims = {t: 0.5 for t in RELEVANCE} | {"Triceps muscle architecture ultrasound": 0.95}
+
+    class EmbeddingScreener(FakeScreener):
+        embedder = object()
+
+        async def similarities(self, brief, papers):
+            assert brief == PLAN.research_brief
+            return [sims[p.title] for p in papers]
+
+        async def screen(self, brief, papers):
+            order.extend(p.title for p in papers)
+            return await super().screen(brief, papers)
+
+    service = ResearchService(FakeDiscovery(), EmbeddingScreener(), FakeSummarizer(), fake_unit_of_work,
+                              prefilter_keep=40, select_max=10, select_min=3,
+                              semantic_rank=SemanticRank(weight=3.0, pool=None, timeout_s=None))
+    service.load = lambda topic_id, user_id=None: _report()
+    await service.research("triceps", 3)
+    assert order[0] == "Triceps muscle architecture ultrasound"
+    assert saved["run"][1]["run_stats"]["ranking"] == {"by": "words + brief similarity", "embedded": 6}
+
+
+async def test_without_semantic_options_the_word_prefilter_orders_screening(saved):
+    await run_pipeline()
+    assert saved["run"][1]["run_stats"]["ranking"] == {"by": "words", "embedded": 0}

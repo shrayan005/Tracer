@@ -1,7 +1,8 @@
 from datetime import date
 
 from app.domain.schemas import PaperRecord, PaperScreening
-from app.services.selection import WEIGHTS, prefer_full_text, select_best, select_diverse, score_paper
+from app.services.selection import (WEIGHTS, prefer_full_text, select_best, select_diverse, score_paper,
+                                     selection_stats)
 from app.services.trust import assess_trust
 
 TODAY = date(2026, 11, 20)
@@ -117,3 +118,86 @@ def test_short_shortlist_gives_what_there_is():
     short = shortlist(3)
     sel = prefer_full_text(short, {s.index for s in short}, k=5)
     assert len(sel.picked) == 3 and sel.warnings == []
+
+
+# ---------- balanced shortlist (30 Nov 2026): review limit, near-duplicates only, reasons ----------
+
+def distinct(i: int, word: str = "study") -> PaperRecord:
+    return paper(f"{word} alpha{i} beta{i} gamma{i}", f"delta{i} epsilon{i} {word} zeta{i}")
+
+
+def test_reviews_are_limited_while_primary_studies_are_left():
+    papers = [distinct(i, "review") for i in range(6)] + [distinct(10 + i, "trial") for i in range(6)]
+    screens = {i: screening(i, 9, "meta_analysis") for i in range(6)}                 # reviews score higher...
+    screens.update({6 + i: screening(6 + i, 8, "randomized_trial") for i in range(6)})
+    sel = select_best(papers, screens, "biomedical", k_max=8, k_min=1, today=TODAY)
+    kinds = [sp.screening.study_type for sp in sel.picked]
+    assert kinds.count("meta_analysis") == sel.review_limit == 2                     # 8 places x 0.25
+    assert kinds[:2] == ["meta_analysis", "meta_analysis"]                            # the best still come first
+    waiting = [why for i, why in sel.passed_over.items() if i < 6]
+    assert len(waiting) == 4 and all(why.startswith("review limit") for why in waiting)
+
+
+def test_reviews_fill_the_places_when_no_primary_study_is_left():
+    papers = [distinct(i, "review") for i in range(5)] + [distinct(10, "trial")]
+    screens = {i: screening(i, 9, "systematic_review") for i in range(5)}
+    screens[5] = screening(5, 7, "cohort")
+    sel = select_best(papers, screens, "biomedical", k_max=6, k_min=1, today=TODAY)
+    assert len(sel.picked) == 6 and sel.passed_over == {}
+
+
+def test_review_limit_counts_narrative_reviews_too():
+    papers = [distinct(i, "review") for i in range(4)] + [distinct(10 + i, "trial") for i in range(4)]
+    screens = {i: screening(i, 9, "narrative_review") for i in range(4)}
+    screens.update({4 + i: screening(4 + i, 6, "cross_sectional") for i in range(4)})
+    sel = select_best(papers, screens, "general", k_max=4, k_min=1, today=TODAY)
+    assert sum(sp.screening.study_type == "narrative_review" for sp in sel.picked) == 1
+
+
+def test_on_topic_overlap_is_not_a_duplicate():
+    """Two different trials on the same question share topic words: the better one must not be pushed out."""
+    papers = [
+        paper("Creatine and strength in older men", "creatine supplementation twelve weeks leg press bench press"),
+        paper("Creatine and strength in older women", "creatine loading placebo handgrip chair stand sarcopenia"),
+        paper("Unrelated wording entirely", "zinc sleep cognition infants"),
+    ]
+    screens = {0: screening(0, 9, "randomized_trial"), 1: screening(1, 9, "randomized_trial"),
+               2: screening(2, 6, "cohort")}
+    sel = select_best(papers, screens, k_max=2, k_min=1, today=TODAY)
+    assert {sp.index for sp in sel.picked} == {0, 1}
+    assert sel.passed_over[2].startswith("score")
+
+
+def test_passed_over_names_the_near_duplicate():
+    papers = [
+        paper("Triceps activation bench press", "emg triceps brachii bench press activation load"),
+        paper("Triceps activation bench press exercise", "emg triceps brachii bench press activation grip"),
+        paper("Elbow torque and muscle architecture", "ultrasound fascicle length pennation elbow torque"),
+    ]
+    screens = {0: screening(0, 9), 1: screening(1, 9), 2: screening(2, 6)}
+    sel = select_best(papers, screens, k_max=2, k_min=1, today=TODAY)
+    assert [sp.index for sp in sel.picked] == [0, 2]
+    assert sel.passed_over[1].startswith('near-duplicate of "Triceps activation bench press"')
+
+
+def test_a_direct_trial_beats_a_tangential_review():
+    """Relevance dominates the score: a 9/10 trial outranks a 6/10 meta-analysis with more citations."""
+    trial = paper("Direct trial", year=2005, citation_count=100)
+    review = paper("Tangential meta-analysis", year=2024, citation_count=100)
+    t = screening(0, 9, "randomized_trial")
+    r = screening(1, 6, "meta_analysis")
+    st, _ = score_paper(trial, t, assess_trust(trial, t.study_type, "biomedical", TODAY), TODAY)
+    sr, _ = score_paper(review, r, assess_trust(review, r.study_type, "biomedical", TODAY), TODAY)
+    assert st > sr
+
+
+def test_selection_stats_explain_the_shortlist():
+    papers = [distinct(i, "review") for i in range(4)] + [distinct(10 + i, "trial") for i in range(4)]
+    screens = {i: screening(i, 9, "meta_analysis") for i in range(4)}
+    screens.update({4 + i: screening(4 + i, 7, "randomized_trial") for i in range(4)})
+    sel = select_best(papers, screens, "biomedical", k_max=4, k_min=1, today=TODAY)
+    stats = selection_stats(sel, sel.picked[:3])
+    assert stats["review_limit"] == 1 and stats["weights"] == WEIGHTS
+    assert [r["place"] for r in stats["shortlist"]] == [1, 2, 3, 4]
+    assert [r["selected"] for r in stats["shortlist"]] == [True, True, True, False]
+    assert len(stats["passed_over"]) == 4 and all("why" in r for r in stats["passed_over"])

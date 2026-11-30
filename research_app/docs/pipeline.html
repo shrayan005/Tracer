@@ -125,7 +125,7 @@ html { scroll-behavior: smooth; }
   <header>
     <span class="eyebrow">research_app · research_web</span>
     <h1>How Tracer turns a topic into checked answers</h1>
-    <p class="lede">From the moment you type a topic to an answer whose every sentence points at a passage in a paper: the system, the research run, preparing for questions, asking, your own PDFs, and the jobs that carry the slow work.</p>
+    <p class="lede">From the moment you type a topic to an answer whose every sentence points at a passage in a paper: the system, the research run, preparing for questions, asking, your own PDFs, writing a draft, and the jobs that carry the slow work.</p>
     <nav aria-label="Sections">
       <ul>
         <li><a href="#system">System</a></li>
@@ -133,6 +133,7 @@ html { scroll-behavior: smooth; }
         <li><a href="#prepare">Prepare</a></li>
         <li><a href="#ask">Ask</a></li>
         <li><a href="#uploads">Your PDFs</a></li>
+        <li><a href="#write">Write</a></li>
         <li><a href="#jobs">Jobs</a></li>
         <li><a href="#around">Around every step</a></li>
         <li><a href="#code">Code map</a></li>
@@ -173,7 +174,7 @@ html { scroll-behavior: smooth; }
 
           <rect class="box box-llm" x="560" y="190" width="170" height="56" rx="9"/>
           <text class="tt" x="645" y="214" text-anchor="middle">Worker (arq)</text>
-          <text class="ts" x="645" y="232" text-anchor="middle">research · upload · index</text>
+          <text class="ts" x="645" y="232" text-anchor="middle">queues: main · uploads</text>
 
           <!-- outside services -->
           <rect class="box" x="20" y="320" width="180" height="56" rx="9"/>
@@ -186,7 +187,7 @@ html { scroll-behavior: smooth; }
 
           <rect class="box" x="470" y="320" width="180" height="56" rx="9"/>
           <text class="tt" x="560" y="344" text-anchor="middle">Academic sources</text>
-          <text class="ts" x="560" y="362" text-anchor="middle">OpenAlex · Europe PMC · arXiv</text>
+          <text class="ts" x="560" y="362" text-anchor="middle">OpenAlex · arXiv · Semantic Scholar</text>
 
           <rect class="box" x="695" y="320" width="180" height="56" rx="9"/>
           <text class="tt" x="785" y="344" text-anchor="middle">File storage</text>
@@ -227,7 +228,7 @@ html { scroll-behavior: smooth; }
           <text class="lab" x="176" y="212" text-anchor="end">Ask</text>
         </svg>
       </div>
-      <figcaption>Solid arrows carry work and data; dashed arrows carry live updates. The blue dashed arrow is the one place the API server calls a model itself: Ask, which embeds the question and streams the answer without going through a job.</figcaption>
+      <figcaption>Solid arrows carry work and data; dashed arrows carry live updates. The blue dashed arrow is the one place the API server calls a model itself: Ask, which embeds the question and streams the answer without going through a job. The worker runs two queues: <code>main</code> (research, analyze, index, draft; 2 jobs at a time) and <code>uploads</code>, so a slow PDF never holds up a research run. The Redis signal carries no data: whoever follows a job re-reads it from Postgres.</figcaption>
     </figure>
   </section>
 
@@ -236,30 +237,31 @@ html { scroll-behavior: smooth; }
     <div class="sec-head">
       <span class="kicker">The <code>research</code> job · research_service.research()</span>
       <h2>A research run, stage by stage</h2>
-      <p>Twelve stages. The LLM does the judging and writing; code does the counting, ranking and checking, and every quote the LLM gives is checked against the paper's own text.</p>
+      <p>Eleven stages. The LLM plans, reads and connects; code does the searching, counting, ranking and checking, and every quote the LLM gives is checked against the paper's own text. Most papers are decided by code before an LLM sees them.</p>
     </div>
     <figure>
       <div class="scroll">
-        <svg viewBox="0 0 930 250" role="img" aria-label="Research run stages: plan, discover, prefilter, screen, select, full text, then summarise, analyse, connect, gaps, save, prepare. LLM steps are blue; summarise, analyse, connect and gaps have their output checked by code.">
+        <svg viewBox="0 0 930 250" role="img" aria-label="Research run stages: plan, discover, prefilter, screen, select, full text, then read, connect, gaps, save, prepare. Plan, read, connect and gaps are LLM steps; screen uses an embedding gate first and the LLM only for unclear papers; read, connect and gaps have their output checked by code.">
           <defs>
             <marker id="a2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="currentColor"/></marker>
           </defs>
           <!-- row 1 -->
           <rect class="box box-llm" x="20" y="20" width="130" height="66" rx="9"/>
           <text class="tt" x="85" y="47" text-anchor="middle">Plan</text>
-          <text class="ts" x="85" y="65" text-anchor="middle">brief + 4–5 queries</text>
+          <text class="ts" x="85" y="65" text-anchor="middle">brief + ≤ 6 queries</text>
 
-          <rect class="box box-llm" x="172" y="20" width="130" height="66" rx="9"/>
+          <rect class="box" x="172" y="20" width="130" height="66" rx="9"/>
           <text class="tt" x="237" y="47" text-anchor="middle">Discover</text>
-          <text class="ts" x="237" y="65" text-anchor="middle">4 sources + agent</text>
+          <text class="ts" x="237" y="65" text-anchor="middle">3 sources + agent</text>
 
           <rect class="box" x="324" y="20" width="130" height="66" rx="9"/>
           <text class="tt" x="389" y="47" text-anchor="middle">Prefilter</text>
-          <text class="ts" x="389" y="65" text-anchor="middle">keyword rank, keep ~40</text>
+          <text class="ts" x="389" y="65" text-anchor="middle">keyword rank, keep 60</text>
 
           <rect class="box box-llm" x="476" y="20" width="130" height="66" rx="9"/>
           <text class="tt" x="541" y="47" text-anchor="middle">Screen</text>
-          <text class="ts" x="541" y="65" text-anchor="middle">relevance 0–10 · type</text>
+          <text class="ts" x="541" y="65" text-anchor="middle">embeddings, then LLM</text>
+          <text class="tk" x="541" y="80" text-anchor="middle">unclear ones → LLM</text>
 
           <rect class="box" x="628" y="20" width="130" height="66" rx="9"/>
           <text class="tt" x="693" y="47" text-anchor="middle">Select</text>
@@ -267,7 +269,7 @@ html { scroll-behavior: smooth; }
 
           <rect class="box" x="780" y="20" width="130" height="66" rx="9"/>
           <text class="tt" x="845" y="47" text-anchor="middle">Full text</text>
-          <text class="ts" x="845" y="65" text-anchor="middle">find · fetch · extract</text>
+          <text class="ts" x="845" y="65" text-anchor="middle">shortlist · fetch</text>
 
           <line class="ln" x1="150" y1="53" x2="169" y2="53" marker-end="url(#a2)"/>
           <line class="ln" x1="302" y1="53" x2="321" y2="53" marker-end="url(#a2)"/>
@@ -277,42 +279,36 @@ html { scroll-behavior: smooth; }
 
           <!-- wrap -->
           <path class="ln" d="M845 86 V122 H85 V161" marker-end="url(#a2)"/>
-          <text class="lab" x="465" y="126" text-anchor="middle">the picked papers (5 / 10 / 15 / 20, your choice)</text>
+          <text class="lab" x="465" y="126" text-anchor="middle">the final papers (5 / 10 / 15 / 20, your choice), readable full text preferred</text>
 
           <!-- row 2 -->
-          <rect class="box box-llm" x="20" y="164" width="130" height="66" rx="9"/>
-          <text class="tt" x="85" y="190" text-anchor="middle">Summarise</text>
-          <text class="ts" x="85" y="206" text-anchor="middle">findings + quotes</text>
-          <text class="tk" x="85" y="221" text-anchor="middle">✓ checked by code</text>
+          <rect class="box box-llm" x="20" y="164" width="160" height="66" rx="9"/>
+          <text class="tt" x="100" y="190" text-anchor="middle">Read</text>
+          <text class="ts" x="100" y="206" text-anchor="middle">summary · claims · quality</text>
+          <text class="tk" x="100" y="221" text-anchor="middle">✓ checked by code</text>
 
-          <rect class="box box-llm" x="172" y="164" width="130" height="66" rx="9"/>
-          <text class="tt" x="237" y="190" text-anchor="middle">Analyse</text>
-          <text class="ts" x="237" y="206" text-anchor="middle">claims · study quality</text>
-          <text class="tk" x="237" y="221" text-anchor="middle">✓ checked by code</text>
+          <rect class="box box-llm" x="205" y="164" width="160" height="66" rx="9"/>
+          <text class="tt" x="285" y="190" text-anchor="middle">Connect</text>
+          <text class="ts" x="285" y="206" text-anchor="middle">agree / contradict</text>
+          <text class="tk" x="285" y="221" text-anchor="middle">✓ checked by code</text>
 
-          <rect class="box box-llm" x="324" y="164" width="130" height="66" rx="9"/>
-          <text class="tt" x="389" y="190" text-anchor="middle">Connect</text>
-          <text class="ts" x="389" y="206" text-anchor="middle">agree / contradict</text>
-          <text class="tk" x="389" y="221" text-anchor="middle">✓ checked by code</text>
+          <rect class="box box-llm" x="390" y="164" width="160" height="66" rx="9"/>
+          <text class="tt" x="470" y="190" text-anchor="middle">Gaps</text>
+          <text class="ts" x="470" y="206" text-anchor="middle">what isn't covered</text>
+          <text class="tk" x="470" y="221" text-anchor="middle">✓ counted by code</text>
 
-          <rect class="box box-llm" x="476" y="164" width="130" height="66" rx="9"/>
-          <text class="tt" x="541" y="190" text-anchor="middle">Gaps</text>
-          <text class="ts" x="541" y="206" text-anchor="middle">what isn't covered</text>
-          <text class="tk" x="541" y="221" text-anchor="middle">✓ counted by code</text>
+          <rect class="box" x="575" y="164" width="160" height="66" rx="9"/>
+          <text class="tt" x="655" y="190" text-anchor="middle">Save</text>
+          <text class="ts" x="655" y="206" text-anchor="middle">all at once, or nothing</text>
 
-          <rect class="box" x="628" y="164" width="130" height="66" rx="9"/>
-          <text class="tt" x="693" y="190" text-anchor="middle">Save</text>
-          <text class="ts" x="693" y="206" text-anchor="middle">all at once, or nothing</text>
+          <rect class="box" x="760" y="164" width="150" height="66" rx="9"/>
+          <text class="tt" x="835" y="190" text-anchor="middle">Prepare</text>
+          <text class="ts" x="835" y="206" text-anchor="middle">passages + vectors</text>
 
-          <rect class="box" x="780" y="164" width="130" height="66" rx="9"/>
-          <text class="tt" x="845" y="190" text-anchor="middle">Prepare</text>
-          <text class="ts" x="845" y="206" text-anchor="middle">passages + vectors</text>
-
-          <line class="ln" x1="150" y1="197" x2="169" y2="197" marker-end="url(#a2)"/>
-          <line class="ln" x1="302" y1="197" x2="321" y2="197" marker-end="url(#a2)"/>
-          <line class="ln" x1="454" y1="197" x2="473" y2="197" marker-end="url(#a2)"/>
-          <line class="ln" x1="606" y1="197" x2="625" y2="197" marker-end="url(#a2)"/>
-          <line class="ln" x1="758" y1="197" x2="777" y2="197" marker-end="url(#a2)"/>
+          <line class="ln" x1="180" y1="197" x2="202" y2="197" marker-end="url(#a2)"/>
+          <line class="ln" x1="365" y1="197" x2="387" y2="197" marker-end="url(#a2)"/>
+          <line class="ln" x1="550" y1="197" x2="572" y2="197" marker-end="url(#a2)"/>
+          <line class="ln" x1="735" y1="197" x2="757" y2="197" marker-end="url(#a2)"/>
         </svg>
       </div>
       <div class="legend">
@@ -320,6 +316,7 @@ html { scroll-behavior: smooth; }
         <span><i class="sw"></i>Code only (no LLM)</span>
         <span><b class="tick">✓</b> LLM output checked by code: quotes must be in the paper, numbers must match</span>
       </div>
+      <figcaption>Models by task: Plan, Screen and the search agent's optional LLM mode use the default order (Groq → Gemini → OpenRouter); Read and Gaps go to Gemini first, Connect to Groq (waiting up to 60 s for it). Connect and Gaps are skipped when their prompt is the same as last time (<code>llm_cache</code>).</figcaption>
     </figure>
 
     <div class="two">
@@ -349,17 +346,18 @@ html { scroll-behavior: smooth; }
           <text class="bar-label" x="140" y="209" text-anchor="end">With full text</text>
           <text class="bar-n" x="158" y="210">0</text>
         </svg>
-        <figcaption>Your "Vitamin d3" run, to scale. Most papers are dropped by code before the LLM sees them, which keeps a run inside the free tier. None of the 5 got full text: NEJM refused the download (HTTP 403) and the other three have no free copy.</figcaption>
+        <figcaption>Your "Vitamin d3" run, to scale. It ran before the prefilter grew from 40 to 60 and before the embedding gate, so a run today screens more papers but sends fewer of them to the LLM. Most papers are dropped by code before the LLM sees them, which keeps a run inside the free tier. None of the 5 got full text: NEJM refused the download (HTTP 403) and the other three have no free copy.</figcaption>
       </figure>
 
       <div class="note">
         <h3>What decides which papers you get</h3>
         <ul>
-          <li><b>Screen</b>: the LLM reads each abstract and scores relevance 0–10 against the research brief. It stops early once enough papers are relevant.</li>
+          <li><b>Discover</b>: every query goes to every source at once (20 s per search, 30 s per round). Results are merged by DOI, PubMed, arXiv or source id, or a matching title. The search agent then adds up to 2 rounds with queries built from words in the best titles, no LLM.</li>
+          <li><b>Screen</b>: each title + abstract is embedded and compared with the brief. Similarity ≥ 0.75 is relevant and &lt; 0.62 is not, with no LLM call. Only the papers in between go to the LLM (batches of 10), which scores relevance 0–10. Screening stops once 3× the shortlist is relevant, or when a round finds few relevant papers.</li>
           <li><b>Trust</b>: code, from the study design (a trial beats a review), retractions and citations.</li>
           <li><b>Score</b>: relevance, trust, citations per year, recency and whether a free PDF exists, weighted and summed.</li>
           <li><b>Diversity</b>: near-duplicate papers push each other down, so the picks cover different angles.</li>
-          <li><b>Full text first</b>: among close scores, a paper whose full text could be read wins over abstract-only.</li>
+          <li><b>Full text first</b>: the shortlist (your number + 2) is fetched from NCBI PMC, arXiv and Unpaywall, and the final picks prefer papers whose full text could be read. A paper with no free copy is remembered for 24 h (Redis) so it isn't tried again on every run.</li>
         </ul>
       </div>
     </div>
@@ -368,20 +366,20 @@ html { scroll-behavior: smooth; }
   <!-- ===================== PREPARE ===================== -->
   <section id="prepare">
     <div class="sec-head">
-      <span class="kicker">The <code>index</code> job · index_service.py</span>
+      <span class="kicker">Last stage of the research job · index_service.py</span>
       <h2>Preparing papers for questions</h2>
-      <p>Each paper's best text is cut into passages and stored twice over: as a vector for meaning search, and as a full-text index for exact words like "HMB" or "0.3 g".</p>
+      <p>Each paper's best text is cut into passages of about 1,000 characters (one sentence of overlap) and stored twice over: as a vector for meaning search, and as a full-text index for exact words like "HMB" or "0.3 g". Papers already prepared are skipped.</p>
     </div>
     <div class="chain" aria-label="Best text, then passages, then embeddings, then stored in paper_chunks">
       <span class="step">Best text<br><span class="mono">XML › PDF sections + abstract</span></span>
       <span class="arrow">→</span>
       <span class="step">Passages<br><span class="mono">sentence-aware, small overlap</span></span>
       <span class="arrow">→</span>
-      <span class="step llm">Gemini embeddings<br><span class="mono">batched, resumable</span></span>
+      <span class="step llm">Gemini embeddings<br><span class="mono">~90 per batch, resumable</span></span>
       <span class="arrow">→</span>
       <span class="step"><span class="mono">paper_chunks</span><br><span class="mono">text · vector · tsvector</span></span>
     </div>
-    <p>References, author lists and figure labels are skipped. If Gemini's free-tier limit is hit halfway, what's saved stays saved and a follow-up job continues later by itself.</p>
+    <p>References, author lists and figure labels are skipped. Each batch is saved as it finishes. If Gemini's free-tier limit or a timeout is hit halfway, what's saved stays saved and a separate <code>index</code> job continues later by itself (up to 6 tries).</p>
   </section>
 
   <!-- ===================== ASK ===================== -->
@@ -389,11 +387,11 @@ html { scroll-behavior: smooth; }
     <div class="sec-head">
       <span class="kicker">The Ask tab · ask_service.py · streamed over SSE</span>
       <h2>Asking: search, write, then check</h2>
-      <p>The LLM only sees eight passages and must tie every sentence to one of them with a copied quote. Code then checks each sentence the moment it's finished.</p>
+      <p>The LLM sees a handful of passages (8 for Short, 15 for Detailed) and must tie every sentence to one of them with a copied quote. Code checks each sentence the moment it's finished, then the whole answer once more at the end.</p>
     </div>
     <figure>
       <div class="scroll">
-        <svg viewBox="0 0 1000 300" role="img" aria-label="The question goes to meaning search and keyword search in parallel. Their results are merged by reciprocal rank fusion with at most three passages per paper; the top eight go to the LLM, which writes sentences each naming an excerpt and a quote. Code checks the excerpt id, the quote and the numbers, and the answer shows citations or warning flags.">
+        <svg viewBox="0 0 1000 300" role="img" aria-label="The question is embedded, then goes to meaning search and keyword search, top 30 each. Their results are merged by reciprocal rank fusion with at most three passages per paper; the top 8 or 15 go to the LLM, which writes sentences each naming an excerpt and a quote. Code checks the excerpt id, the quote and the numbers, and the answer shows citations or warning flags.">
           <defs>
             <marker id="a3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="currentColor"/></marker>
           </defs>
@@ -403,11 +401,11 @@ html { scroll-behavior: smooth; }
 
           <rect class="box" x="200" y="40" width="170" height="60" rx="9"/>
           <text class="tt" x="285" y="66" text-anchor="middle">Meaning search</text>
-          <text class="ts" x="285" y="84" text-anchor="middle">pgvector · embedded question</text>
+          <text class="ts" x="285" y="84" text-anchor="middle">pgvector · top 30</text>
 
           <rect class="box" x="200" y="180" width="170" height="60" rx="9"/>
           <text class="tt" x="285" y="206" text-anchor="middle">Keyword search</text>
-          <text class="ts" x="285" y="224" text-anchor="middle">Postgres full text</text>
+          <text class="ts" x="285" y="224" text-anchor="middle">Postgres full text · top 30</text>
 
           <rect class="box" x="430" y="110" width="150" height="60" rx="9"/>
           <text class="tt" x="505" y="136" text-anchor="middle">Merge</text>
@@ -432,35 +430,39 @@ html { scroll-behavior: smooth; }
           <line class="ln" x1="370" y1="206" x2="427" y2="154" marker-end="url(#a3)"/>
           <text class="lab" x="402" y="200">best by words</text>
           <line class="ln" x1="580" y1="140" x2="647" y2="140" marker-end="url(#a3)"/>
-          <text class="lab" x="614" y="132" text-anchor="middle">top 8</text>
+          <text class="lab" x="614" y="132" text-anchor="middle">top 8 / 15</text>
           <line class="ln ln-accent" x1="800" y1="140" x2="847" y2="140" marker-end="url(#a3)"/>
           <text class="lab" x="824" y="132" text-anchor="middle">each</text>
           <line class="ln" x1="915" y1="170" x2="915" y2="217" marker-end="url(#a3)"/>
           <text class="lab" x="908" y="199" text-anchor="end">pass or flag</text>
         </svg>
       </div>
-      <figcaption>Sentences stream to the browser as they're written; each one gets its citation as soon as it passes the checks. A failed check is shown as ⚠ next to the sentence, never hidden.</figcaption>
+      <figcaption>The question is embedded first (cached), then the two searches run one after the other; if embedding fails, keyword search answers alone and the answer says so. Sentences stream to the browser as they're written; a citation is sent only after its sentence passes the checks, and the final full check replaces the streamed preview. A failed check is shown as ⚠ next to the sentence, never hidden. The only sentence removed is one that repeats an earlier quote.</figcaption>
     </figure>
     <div class="two">
       <div class="note">
         <h3>The three checks on every sentence</h3>
         <ol>
-          <li>The excerpt it names (<code>E3</code>) was really one of the eight given.</li>
-          <li>Its quote is really in that excerpt (exact, or near-exact for one garbled word).</li>
-          <li>Every number in the sentence appears in that excerpt.</li>
+          <li>The excerpt it names (<code>E3</code>) was really one of those given. If the quote is in exactly one other excerpt, the citation is moved there.</li>
+          <li>Its quote is really in that excerpt: exact, exact ignoring spaces, or a close fuzzy match (≥ 0.85) for a garbled word. A quote with "…" must keep its pieces close, with no "not" skipped over.</li>
+          <li>Every number in the sentence appears in that excerpt (whole numbers up to 10 are allowed).</li>
         </ol>
       </div>
       <div class="note">
         <h3>Why two searches</h3>
-        <p>Meaning search finds "how much creatine per day" in a passage that says "3 g daily". Keyword search finds exact terms the embedding blurs, like a drug name or "0.3 g/kg". Reciprocal rank fusion rewards passages near the top of either list.</p>
+        <p>Meaning search finds "how much creatine per day" in a passage that says "3 g daily". Keyword search finds exact terms the embedding blurs, like a drug name or "0.3 g/kg". Reciprocal rank fusion rewards passages near the top of either list. A question in two parts gets up to 4 extra passages per part; naming an author limits the search to that author's papers.</p>
       </div>
+    </div>
+    <div class="note">
+      <h3>Agent mode</h3>
+      <p>Instead of one search, an agent (<code>research_agent.py</code>) decides up to 8 steps with three tools: <b>search</b> (6 passages, no repeated query), <b>read_section</b> (the start of one section of a paper) and <b>list_papers</b>. It must search before it answers, and is pushed to answer after two steps that find nothing new. The answer is written from at most 24 passages and checked like any other; if checks fail, the problems are fed back for one more try and the less faulty answer is kept. The browser sees each step live, then the checked answer (not streamed text). Its decisions use the default model order (Groq first); the answer itself uses Gemini.</p>
     </div>
   </section>
 
   <!-- ===================== UPLOADS ===================== -->
   <section id="uploads">
     <div class="sec-head">
-      <span class="kicker">The <code>upload</code> job · upload_service.py → upload_processor.py</span>
+      <span class="kicker">The <code>upload</code> job, on its own queue · upload_service.py → upload_processor.py</span>
       <h2>Your own PDFs</h2>
       <p>An uploaded PDF becomes your private paper in the topic and goes through the same rating steps as a searched paper, so it gets a rank, trust, summary and claims too.</p>
     </div>
@@ -489,7 +491,7 @@ html { scroll-behavior: smooth; }
 
           <rect class="box box-opt" x="780" y="24" width="150" height="60" rx="9"/>
           <text class="tt" x="855" y="50" text-anchor="middle">OCRmyPDF</text>
-          <text class="ts" x="855" y="68" text-anchor="middle">scanned PDFs only</text>
+          <text class="ts" x="855" y="68" text-anchor="middle">scanned or garbled only</text>
 
           <line class="ln" x1="170" y1="54" x2="207" y2="54" marker-end="url(#a4)"/>
           <line class="ln" x1="360" y1="54" x2="397" y2="54" marker-end="url(#a4)"/>
@@ -518,7 +520,7 @@ html { scroll-behavior: smooth; }
 
           <rect class="box box-llm" x="590" y="174" width="150" height="60" rx="9"/>
           <text class="tt" x="665" y="200" text-anchor="middle">Rate it</text>
-          <text class="ts" x="665" y="218" text-anchor="middle">screen · summary · claims</text>
+          <text class="ts" x="665" y="218" text-anchor="middle">screen · score · read</text>
 
           <rect class="box" x="780" y="174" width="150" height="60" rx="9"/>
           <text class="tt" x="855" y="200" text-anchor="middle">Paper #6</text>
@@ -530,7 +532,7 @@ html { scroll-behavior: smooth; }
           <line class="ln" x1="740" y1="204" x2="777" y2="204" marker-end="url(#a4)"/>
         </svg>
       </div>
-      <figcaption>"Rate it" runs the research stages Screen, Select (trust and score), Summarise and Analyse on this one paper, then ranks it after the topic's papers. If the topic was already analysed, connections and gaps are redone with it included.</figcaption>
+      <figcaption>The PDF is parsed in a separate process (time and memory limits). A scanned PDF gets OCRmyPDF; one whose text comes out garbled gets OCR forced over it. "Rate it" runs the research stages Screen, Select (trust and score) and Read on this one paper, then ranks it after the topic's papers. If the topic was already analysed, connections and gaps are redone with it included. Limits: 25 MB per file, 50 files per user, 2 uploads processing at once.</figcaption>
     </figure>
     <div class="two">
       <div class="note">
@@ -540,6 +542,39 @@ html { scroll-behavior: smooth; }
       <div class="note">
         <h3>When something fails</h3>
         <p>A scanned PDF without OCRmyPDF installed fails with a clear reason and a Retry button. If rating fails (an LLM limit), the PDF still works in Ask as an unranked "Your PDF" and can be rated later.</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===================== WRITE ===================== -->
+  <section id="write">
+    <div class="sec-head">
+      <span class="kicker">The <code>draft</code> job · draft_service.py → draft_pipeline.py</span>
+      <h2>Writing a draft</h2>
+      <p>The Write tab turns a topic's papers into a literature review, explainer, research proposal or policy brief. It reuses Ask's search and checks, in two jobs with a pause between them for you to edit the plan.</p>
+    </div>
+    <div class="chain" aria-label="Choose, outline job, you edit the outline, write job, done">
+      <span class="step">Choose<br><span class="mono">type · reader · length · style</span></span>
+      <span class="arrow">→</span>
+      <span class="step llm">Outline job<br><span class="mono">questions (Deep) → plan</span></span>
+      <span class="arrow">→</span>
+      <span class="step">You edit<br><span class="mono">outline_ready: paused</span></span>
+      <span class="arrow">→</span>
+      <span class="step llm">Write job<br><span class="mono">sections → check → fix → polish</span></span>
+      <span class="arrow">→</span>
+      <span class="step">Draft<br><span class="mono">.docx · .md · references</span></span>
+    </div>
+    <div class="two">
+      <div class="note">
+        <h3>The two jobs</h3>
+        <ol>
+          <li><b>Outline</b>: in Deep mode, questions are asked from several viewpoints and answered from the papers (5 passages each, checked). The LLM then plans the sections and which papers each one uses.</li>
+          <li><b>Write</b>: each section gets its own search (up to 14 passages) and is written with a citation and quote per sentence. Code checks every sentence; the failed ones get one shared rewrite call. A lead paragraph and short transitions come last, and the references are formatted in APA, MLA or Harvard.</li>
+        </ol>
+      </div>
+      <div class="note">
+        <h3>Stricter than Ask</h3>
+        <p>In Ask a failed sentence stays, marked ⚠. In a draft, a sentence that still fails after its rewrite is <b>removed</b> and counted, so the final text only says what the papers say. If the rewrite call itself fails, the sentences are kept with their ⚠. The draft's tiles show how many sentences were checked, flagged and removed, and which papers went unused. Model: Gemini first (<code>draft</code> route).</p>
       </div>
     </div>
   </section>
@@ -584,7 +619,7 @@ html { scroll-behavior: smooth; }
           <text class="lab" x="290" y="208" text-anchor="middle">Retry: a NEW job (retry_of = old id)</text>
         </svg>
       </div>
-      <figcaption>Nothing is retried behind your back: a blind retry of a research run would create a duplicate topic and spend tokens unseen. The dashed box is the one exception that continues by itself: preparing for questions, after the wait Gemini asked for.</figcaption>
+      <figcaption>Nothing is retried behind your back: a blind retry of a research run would create a duplicate topic and spend tokens unseen. The dashed box is the one exception that continues by itself: preparing for questions, after the wait Gemini asked for. A job runs at most 15 minutes. You can have one research run at a time (a database rule, not just a check). When the worker starts, jobs left "running" by a crash are marked failed ("the worker stopped during the run"). Unexpected errors show as "Something went wrong (ref job N)"; the full error is in the worker log.</figcaption>
     </figure>
   </section>
 
@@ -598,8 +633,10 @@ html { scroll-behavior: smooth; }
       <table>
         <thead><tr><th>Piece</th><th>What it does</th></tr></thead>
         <tbody>
-          <tr><td>LLM gateway</td><td>The one way into every model: per-task routing, retries with backoff, fallback to the next provider, JSON-schema validation, and every call logged with tokens and cost.</td></tr>
-          <tr><td>Daily budget</td><td>Tokens per user per day (default 250,000), checked before each job and question. Used up means a 429 with the time it resets.</td></tr>
+          <tr><td>LLM gateway</td><td>The one way into every model. Each task has a preferred provider (<code>llm_routes</code>), then the default order Groq → Gemini → OpenRouter. Up to 3 retries per provider; one that asks to wait more than 5 s is moved to last. Invalid JSON is asked for again. A stream can only switch provider before its first piece. Every attempt is logged to <code>llm_calls</code> with tokens and cost.</td></tr>
+          <tr><td>Daily budget</td><td>Tokens per user per day (default 250,000) and for everyone together (2,000,000), counted from <code>llm_calls</code> and checked before each job and question. Used up means a 429 with the time it resets.</td></tr>
+          <tr><td>Sign-in</td><td>An httpOnly cookie for a session kept in Redis; it lasts 14 days after its last use, up to a hard maximum. Wrong passwords are limited per IP and per email, with the lock doubling each time; sign-ups are limited per IP per hour.</td></tr>
+          <tr><td>Caches</td><td>Embeddings (in memory, then the <code>embedding_cache</code> table), Connect and Gaps prompts (<code>llm_cache</code>), papers already read (<code>paper_analyses</code>), failed full-text lookups (Redis, 24 h), and the providers' own prompt caching.</td></tr>
           <tr><td>Live updates</td><td>Server-Sent Events: answers stream as they're written; job progress is pushed through Redis signals, with polling as the fallback.</td></tr>
           <tr><td>Privacy</td><td>Topics, chats, jobs and uploads belong to a user. Another user's topic or job answers "not found", so nothing reveals it exists.</td></tr>
           <tr><td>File safety</td><td>Files are named by their SHA-256, never by a user's filename; downloads and uploads are size-capped and checked to really be PDFs.</td></tr>
@@ -621,19 +658,24 @@ html { scroll-behavior: smooth; }
         <thead><tr><th>File</th><th>What's in it</th></tr></thead>
         <tbody>
           <tr><td><span class="mono">services/research_service.py</span></td><td><code>research()</code>: the whole run in one function; <code>add_paper()</code>: rating one uploaded PDF.</td></tr>
-          <tr><td><span class="mono">services/ask_service.py</span></td><td>Asking, streaming and the sentence checks.</td></tr>
+          <tr><td><span class="mono">services/discovery_service.py</span></td><td>Planning, searching every source and the search agent's extra rounds.</td></tr>
+          <tr><td><span class="mono">services/screening_service.py</span></td><td>The embedding gate and LLM screening.</td></tr>
+          <tr><td><span class="mono">services/ask_service.py</span></td><td>Asking, streaming and the sentence checks (<code>Checker</code>).</td></tr>
+          <tr><td><span class="mono">services/research_agent.py</span></td><td>Ask's Agent mode: the tool loop.</td></tr>
           <tr><td><span class="mono">services/retrieval_service.py</span></td><td>Meaning + keyword search and the rank fusion.</td></tr>
+          <tr><td><span class="mono">services/draft_pipeline.py</span></td><td>The draft writer: outline, sections, checks, fixes and polish.</td></tr>
           <tr><td><span class="mono">services/job_service.py</span></td><td>Submitting, running, failing and retrying jobs; the daily budget.</td></tr>
           <tr><td><span class="mono">services/upload_processor.py</span></td><td>What the worker does with an uploaded PDF.</td></tr>
           <tr><td><span class="mono">integrations/llm/gateway.py</span></td><td>Retries, fallback and cost logging for every model call.</td></tr>
           <tr><td><span class="mono">dependencies.py</span></td><td>Where every service is built and wired together.</td></tr>
-          <tr><td><span class="mono">research_web/src/pages/TopicPage.tsx</span></td><td>The topic screen: Papers, Connections, Gaps, Overview, Ask, Uploads.</td></tr>
+          <tr><td><span class="mono">worker.py</span></td><td>The two worker queues and the stuck-job sweep at start.</td></tr>
+          <tr><td><span class="mono">research_web/src/pages/TopicPage.tsx</span></td><td>The topic screen: Papers, Connections, Gaps, Overview, Ask, Write, Uploads.</td></tr>
         </tbody>
       </table>
     </div>
   </section>
 
-  <footer>Paths under <span class="mono">research_app/app/</span> unless shown otherwise. Numbers in the funnel come from your own "Vitamin d3" run.</footer>
+  <footer>Paths under <span class="mono">research_app/app/</span> unless shown otherwise. Numbers in the funnel come from your own "Vitamin d3" run. Checked against the code on 30 Nov 2026.</footer>
 </div>
 
 </body>

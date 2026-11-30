@@ -174,6 +174,10 @@ class Settings(BaseSettings):
     screen_gate_enabled: bool = True
     screen_include_at: float = 0.75
     screen_exclude_below: float = 0.62
+    # Borderline screening (30 Nov 2026): an LLM 5/10 with similarity >= this counts as relevant (6/10). Measured on
+    # the dev cases (every kept paper LLM-screened twice): triceps gold marked relevant 10 -> 12 of 12, labelled false
+    # positives 2/2 -> 3/2 (one animal study at 0.71), creatine unchanged; free (the gate's similarities). None = off.
+    screen_borderline_sim: float | None = 0.70
 
     # --- Screening budget (search quality, 30 Nov 2026) ---
     # Adaptive screening stops at screen_enough_factor x the shortlist relevant papers (was 1x: on a rich topic
@@ -184,6 +188,20 @@ class Settings(BaseSettings):
     # topic without an LLM call (creatine: 16 of 20 labelled papers scored >= screen_include_at).
     screen_enough_factor: int = 3
     screen_min_yield: float = 0.3
+
+    # --- Semantic prefilter (prefilter.rank_for_screening, 30 Nov 2026) ---
+    # Before the prefilter cut, the word score's best semantic_rank_pool candidates are embedded (title + abstract,
+    # the screening gate's text: the gate then finds them in the cache) and ranked by word score + semantic_rank_weight
+    # x similarity to the brief (both standardised within the run); screening goes in that order. A failure or
+    # timeout falls back to the word prefilter. Measured on creatine (the one dev case with every candidate embedded;
+    # the Gemini free tier allows 1,000 embedded TEXTS a day, and it ran out): gold in the top 20 7 -> 9, top 60
+    # 21 -> 23 of 25 found; 39 of the first 40 screened relevant (words: 36 of 40). Weight 0.5-2 all +2; pool 150
+    # = 300 there (gold beyond the word top 150: 4 of 87 on all dev cases). COST: each embedded text counts against
+    # that 1,000/day quota (a batch of 90 is 90, not 1): ~150 a new topic, ~0 for a topic seen before (cache).
+    semantic_rank_enabled: bool = True
+    semantic_rank_weight: float = 1.0
+    semantic_rank_pool: int = 150                 # candidates embedded at most (word order below them)
+    semantic_rank_timeout_seconds: float = 180    # free tier paces 90 texts a minute: 150 uncached take ~70 s
 
     # --- Missing abstracts from PubMed (30 Nov 2026) ---
     # After the prefilter, kept papers without an abstract (or one shorter than pubmed_min_abstract_chars) get
@@ -197,6 +215,19 @@ class Settings(BaseSettings):
     pubmed_timeout_seconds: float = 20
     pubmed_miss_ttl_days: float = 30              # "PubMed has no abstract for this PMID / no PMID for this DOI"
     ncbi_api_key: str | None = None               # optional: 10 NCBI requests a second instead of 3
+
+    # --- Citation chasing (snowball.py, 30 Nov 2026) ---
+    # After the keyword rounds: the best papers found (reviews first) become seeds; the works they cite and the works
+    # citing them join the candidates. Measured on the 6 dev search-recall cases (stored queries, prefilter keeps 60):
+    # gold found 0.37 -> 0.60, kept by the prefilter 0.32 -> 0.49; +5 OpenAlex requests, ~3-4 s and ~200-250 more
+    # candidates a run. The seeds never include an eval's gold-source review (search_only's exclude_seeds).
+    # PubMed as a search source (ENABLED_SOURCES += "pubmed", biomedical plans only) was measured too: +1 gold found
+    # on creatine/triceps but the prefilter kept 5 fewer (more off-topic candidates) for 2 NCBI requests a query: off.
+    snowball_enabled: bool = True
+    snowball_seeds: int = 12                      # seed papers (from the prefilter's top 40, title names the core term)
+    snowball_seed_reviews: int = 12               # ...reviews picked first: their reference lists are the best source
+    snowball_max_references: int = 150            # new referenced works looked up (most seeds citing them first)
+    snowball_citing: int = 50                     # works citing the seeds (one request; 0 = backward only)
 
 
 @lru_cache

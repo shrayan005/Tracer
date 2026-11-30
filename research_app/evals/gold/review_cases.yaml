@@ -1,0 +1,184 @@
+# Recall cases built from ONE recent systematic review / meta-analysis each (30 Nov 2026).
+#
+#   build:  python -m app.evals review-cases            (OpenAlex only, no LLM; responses cached in evals/cases/)
+#           python -m app.evals review-cases --refresh  (fetch OpenAlex again; the gold may change)
+#   run:    python -m app.evals run search-recall       (dev split, the default)
+#           python -m app.evals run search-recall --split holdout   (test cases, on purpose)
+#
+# Gold = the review's OpenAlex referenced_works, filtered to primary studies by code (cases.why_not_primary:
+# OpenAlex type, review/guideline/editorial/methods titles, newer than the review) plus the manual `drops`
+# below: background studies the review cites but did not include (mechanisms, epidemiology, other
+# interventions or populations), judged from the title. Gold is INCOMPLETE: OpenAlex misses some references,
+# and a relevant study the review did not include is not "wrong". Recall is the main metric; precision
+# against gold is only a lower bound.
+#
+# LEAKAGE: each case keeps its review and every work citing it out of the search (cases.leakage_for).
+#
+# HOLDOUT: cases with `holdout: true` are a TEST set. Do NOT tune search, ranking, screening or prompts on
+# their numbers, and do not read their gold lists for ideas. Tune on the dev cases (holdout: false, plus the
+# older creatine and triceps cases); run the holdout split only to check that a change generalises.
+#
+# The query is what a user would type: a short plain question, not the review's title.
+
+cases:
+- name: bfr_older
+  review: W4225258133      # 2022 meta-analysis, BFR + low-intensity training, lower-limb strength, older adults
+  query: does blood flow restriction training with light weights improve leg strength in older adults
+  field: sports science
+  field_family: sport_biomechanics
+  holdout: false
+  drops:
+    W2148278932: background (acute hormone response, young men)
+    W1586159393: background (mechanism, animal)
+    W2014888730: background (young men)
+    W2019653206: other intervention (no blood flow restriction)
+    W2016962479: other intervention (balance exergaming)
+    W2168753337: background (acute protein synthesis)
+    W2031520743: other intervention (no blood flow restriction)
+    W2086090100: methods (cuff width)
+    W1996726608: other intervention (bone, no blood flow restriction)
+    W1514485850: background (venous compliance only)
+    W2141545521: background (protein synthesis)
+    W1531595830: background (training volume, young)
+    W2023429693: other intervention (no blood flow restriction)
+    W2394738843: background (acute fatigue, sex differences)
+    W2743854929: methods (cuff tightness)
+    W1573704884: background (acute torque)
+
+- name: plyo_soccer
+  review: W4409908829      # 2025 systematic review + meta-analysis, plyometrics in adolescent soccer players
+  query: plyometric training for jumping and sprinting in youth soccer players
+  field: sports science
+  field_family: sport_biomechanics
+  holdout: false
+  drops:
+    W2231627839: background (muscle physiology)
+    W2115521314: background (muscle physiology)
+    W2040192307: background (muscle physiology)
+    W2114855835: background (muscle physiology)
+    W2218188780: background (muscle physiology)
+    W2069668586: background (tendon growth)
+    W2006057822: background (not an intervention)
+    W151832253: background (not an intervention)
+    W2020546855: background (tendon stiffness)
+    W2096270094: background (maturation, not an intervention)
+    W2071549027: other intervention (resistance training)
+    W2051072632: other intervention (sensorimotor training)
+    W2092274099: background (not an intervention)
+    W2052848755: background (match analysis)
+    W2044378567: other population (basketball)
+    W2054893873: background (not an intervention)
+    W2142666096: background (model)
+    W2781621553: background (not an intervention)
+    W2771065443: background (not an intervention)
+    W2766076070: background (skeletal age)
+    W2911169394: background (not an intervention)
+    W2984367704: background (training load)
+    W4206651290: background (classification framework)
+    W4220891283: background (training load)
+    W4384824796: background (not an intervention)
+    W4403880681: background (recovery, machine learning)
+    W4391261021: background (not an intervention)
+
+- name: caffeine_cycling
+  review: W4399362679      # 2024 systematic review + meta-analysis, caffeine and cycling time trials
+  query: does caffeine improve cycling time trial performance
+  field: sports nutrition
+  field_family: sport_biomechanics
+  holdout: true
+  drops:
+    W1965742203: background (pharmacology, animal)
+    W2021943540: background (pharmacokinetics)
+    W2088342692: background (pharmacology)
+    W2010921174: background (animal)
+    W2136717001: background (pharmacology)
+    W1734451748: background (genetics)
+    W2077985682: background (pharmacokinetics)
+    W2103392442: background (mechanism)
+    W3208655334: methods (performance tests)
+    W2095321832: background (receptors)
+    W2049033995: background (genetics)
+    W1990283375: background (genetics)
+    W2890338200: background (supplement use survey)
+    W2925335979: background (supplement use survey)
+    W3014809283: background (supplement use survey)
+    W3007179917: background (neuromuscular function, no time trial)
+
+- name: fasting_weight
+  review: W4308637776      # 2022 network meta-analysis, alternate-day fasting vs 5:2 vs time-restricted eating
+  query: alternate day fasting vs 5:2 diet vs time restricted eating for weight loss
+  field: nutrition / clinical
+  field_family: biomedical
+  holdout: false
+  drops:
+    W2144625636: methods (network meta-analysis)
+    W2038125044: background (adipose physiology)
+    W2971736218: background (adipose physiology)
+    W3019350884: methods (risk-of-bias software)
+
+- name: vitd_depression
+  review: W4387674688      # 2023 meta-analysis of RCTs, vitamin D for primary depression
+  query: does vitamin D supplementation help people with depression
+  field: clinical (psychiatry)
+  field_family: biomedical
+  holdout: true
+  drops:
+    W1996891138: background (animal physiology)
+    W2068309971: background (animal physiology)
+    W2024916585: background (animal physiology)
+    W1988845667: background (cell biology)
+    W2032288122: background (brain anatomy)
+    W2124580054: background (immunology)
+    W2021788127: background (animal)
+    W4301902615: background (overview)
+    W2019986657: background (observational association)
+    W2146890278: background (economics)
+    W1591525379: background (overview)
+    W2967946137: background (epidemiology)
+    W3033199848: background (observational association)
+
+- name: mindful_students
+  review: W4389309029      # 2023 systematic review + meta-analysis, mindfulness for university students
+  query: mindfulness programs for university students' stress and anxiety
+  field: psychology
+  field_family: general
+  holdout: false
+  drops:
+    W2144093039: background (anxiety and cognition)
+    W2062262313: background (not an intervention)
+    W1985569694: background (prevalence)
+    W2158375779: other intervention (law school well-being programme)
+    W2479491160: background (pastoral care essay)
+    W2470856487: background (not an intervention)
+    W2575078368: background (lab mood induction)
+    W2789528847: background (prevalence)
+    W3014473150: background (not an intervention)
+    W2900080473: other intervention (e-coping tool)
+    W2914238034: background (education theory)
+    W3016216556: background (general population, COVID)
+    W3036816360: background (physical activity, not an intervention)
+    W3027568169: background (not an intervention)
+    W3003107855: background (primary education)
+    W3047541612: background (cross-sectional)
+    W3118086842: background (risk factors)
+    W3040351600: background (not an intervention)
+    W4200468335: background (qualitative)
+    W3207036323: other population (autism)
+    W3209865992: background (problem-based learning)
+    W4214542117: background (adolescents, qualitative)
+    W4281400032: background (not an intervention)
+    W4310602552: other intervention (music education)
+    W4306687347: background (mental health awareness)
+    W4366691422: background (not an intervention)
+    W4386279238: other intervention (Baduanjin exercise)
+
+- name: flipped_math
+  review: W4386285191      # 2023 meta-analysis, flipped classroom and mathematics abilities
+  query: does the flipped classroom improve students' math achievement
+  field: education
+  field_family: general
+  holdout: true
+  drops:
+    W2105680993: background (conceptual)
+    W2137962211: background (executive function)
+    W2526391093: background (conceptual)

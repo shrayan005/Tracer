@@ -39,9 +39,9 @@ from app.services.discovery_service import DiscoveryService
 from app.services.fulltext_context import PaperText, paper_text
 from app.services.fulltext_service import FullTextService
 from app.services.index_service import IndexService
-from app.services.prefilter import prefilter
+from app.services.prefilter import Ranking, SemanticRank, rank_for_screening
 from app.services.screening_service import ScreeningService
-from app.services.selection import MIN_RELEVANCE, prefer_full_text, score_paper, select_best
+from app.services.selection import MIN_RELEVANCE, prefer_full_text, score_paper, select_best, selection_stats
 from app.services.study_type import checked_design, reconcile
 from app.services.reading_service import PaperReader, topic_summary
 from app.services.synthesis_service import SynthesisInput, SynthesisService
@@ -55,7 +55,7 @@ class ResearchService:
                  screen_step: int = 20, select_max: int = 10, select_min: int = 5, fulltext_shortlist: int = 12,
                  fulltext: FullTextService | None = None, synthesis: SynthesisService | None = None,
                  indexer: IndexService | None = None, screen_enough_factor: int = 1, screen_min_yield: float = 0.0,
-                 abstracts: AbstractFiller | None = None):
+                 abstracts: AbstractFiller | None = None, semantic_rank: SemanticRank | None = None):
         self.discovery = discovery
         self.screener = screener
         self.reader = reader                     # summary + analysis of each paper, one call, stored per paper
@@ -72,6 +72,7 @@ class ResearchService:
         self.fulltext_shortlist = fulltext_shortlist   # papers whose full text is tried before the final pick
         self.screen_enough_factor = screen_enough_factor   # stop screening at this many x the shortlist relevant
         self.screen_min_yield = screen_min_yield           # ...or when a later round's share relevant falls below
+        self.semantic_rank = semantic_rank       # None: the word prefilter alone decides the cut and screening order
 
     @property
     def shortlist_size(self) -> int:
@@ -114,7 +115,9 @@ class ResearchService:
 
         # prefilter returns Candidate objects; remember each one's database id by object identity
         id_of = {id(c): paper_id for c, paper_id in zip(found.candidates, found.paper_ids)}
-        kept = prefilter(found.candidates, plan.queries + found.agent_queries, keep=size.prefilter_keep)
+        ranking = await self._rank(brief, found.candidates, plan.queries + found.agent_queries,
+                                   size.prefilter_keep, say)
+        kept = ranking.kept
         papers = [c.paper for c in kept]
         paper_ids = [id_of[id(c)] for c in kept]
         filled = await self._fill_abstracts(papers, paper_ids, say)
@@ -185,7 +188,10 @@ class ResearchService:
                            **({"no_abstract": filled.missing, "abstracts_stored": filled.from_db,
                                "abstracts_pubmed": filled.fetched} if self.abstracts is not None else {})},
                 "timings_s": timings,
+                "ranking": {"by": "words + brief similarity" if ranking.semantic else "words",
+                            "embedded": ranking.embedded, **({"error": ranking.error} if ranking.error else {})},
                 "warnings": warnings,
+                "selection": selection_stats(shortlist, picked),   # why each paper was (not) shortlisted
             })
         await say("saved")
         return await self.load(found.topic_id, user_id)
@@ -386,6 +392,21 @@ class ResearchService:
             connections=[c for c in report.connections if any(m.paper == paper.paper_id for m in c.members)],
             labels={p.paper_id: p.in_text for p in report.papers},
             ranks={p.paper_id: p.rank for p in report.papers}, document=document)
+
+    async def _rank(self, brief: str, candidates: list, queries: list[str], keep: int, say: Progress) -> Ranking:
+        """The candidates that may be screened, best first: word signals + similarity to the brief when the
+        screener has an embedder (the gate's vectors: cached, reused by the gate), else the word prefilter."""
+        options = self.semantic_rank
+        similar = getattr(self.screener, "similarities", None) if getattr(self.screener, "embedder", None) else None
+        if options is None or similar is None:
+            return await rank_for_screening(candidates, queries, keep)
+        await say(f"comparing up to {min(len(candidates), options.pool or len(candidates))} papers with the brief "
+                  "(embeddings)...")
+        ranking = await rank_for_screening(candidates, queries, keep, lambda papers: similar(brief, papers),
+                                           pool=options.pool, weight=options.weight, timeout_s=options.timeout_s)
+        if ranking.error:
+            await say(f"embedding unavailable ({ranking.error}): kept the best {keep} by their words")
+        return ranking
 
     async def _fill_abstracts(self, papers: list[PaperRecord], paper_ids: list[int], say: Progress) -> AbstractFill:
         """Missing abstracts from PubMed (or stored by an earlier run), before screening reads them. Never fails."""

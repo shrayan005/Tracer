@@ -6,10 +6,17 @@ Measured: screening all ~150 candidates needs ~50k tokens, about 6 minutes on Gr
 (8,000 tokens/minute). Pre-filtering to ~40 makes screening take seconds.
 """
 
+import asyncio
 import math
 import re
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 
-from app.domain.schemas import Candidate
+from app.common.logging import get_logger
+from app.domain.errors import ProviderError
+from app.domain.schemas import Candidate, PaperRecord
+
+log = get_logger(__name__)
 
 STOPWORDS = {"the", "of", "and", "in", "a", "an", "to", "for", "on", "with", "by", "review", "study",
              "analysis", "effects", "effect", "during", "using", "based"}
@@ -34,8 +41,19 @@ def keywords(texts: list[str]) -> set[str]:
 # (elderly = older, males = men) 73 / 85; found-by weight 0.75 instead of 1.5: 69 / 85; query matches in the
 # abstract too 68 / 80; + topic-word coverage of title + abstract 77 / 87 (a tie at 40, too small to switch).
 # The losses were the keep budget, not the ranking: PREFILTER_KEEP 40 -> 60 (config.py).
+# Citation chasing (snowball.py, 30 Nov 2026) adds ~250 candidates a run whose titles often miss the query words
+# ("men 55-75 yr"): each seed paper pointing to one adds CITATION_WEIGHT x (0.5 + its best query match), at most
+# CITATION_CAP seeds. Measured on the 6 dev recall cases (keep 60): gold kept 47 -> 72 of 146 with chasing; without
+# the citation term, chasing kept only 53 (the new papers crowded the old ones out). A flat +weight per seed kept
+# 68, this match-scaled one 72. Also tried: found-by weight 0.75 + topic-word share of the title x10 + weight 6:
+# 76, but mixed per case (2 cases lost papers), so not taken; stemming plurals and abstract matches: +0-2.
 BEST_QUERY_WEIGHT = 20       # a title holding every word of one query gets +20
 OVERLAP_CAP = 12             # the "many scattered words" bonus is capped
+CITATION_SOURCE = "citations"   # snowball.py's found_by source: one entry per seed paper pointing to a candidate
+CITATION_WEIGHT = 4.0        # per seed pointing to a paper
+CITATION_CAP = 3             # seeds counted at most
+SEMANTIC_WEIGHT = 1.0        # combined ranking: similarity weight vs the word score, both standardised (config.py
+                             # SEMANTIC_RANK_*: creatine top-60 gold 21 -> 23 of 25, top-20 7 -> 9; weights 0.5-2 tie)
 
 
 def best_query_match(title_words: set[str], query_words: list[set[str]]) -> float:
@@ -43,8 +61,8 @@ def best_query_match(title_words: set[str], query_words: list[set[str]]) -> floa
     return max((len(q & title_words) / len(q) for q in query_words if q), default=0.0)
 
 
-def prefilter(candidates: list[Candidate], queries: list[str], keep: int = 40) -> list[Candidate]:
-    """Rank candidates by cheap signals and keep the top `keep`."""
+def word_scores(candidates: list[Candidate], queries: list[str]) -> list[float]:
+    """Each candidate's cheap word score (query match, found-by count, citation links, impact, abstract)."""
     terms = keywords(queries)
     query_words = [keywords([q]) for q in queries]
 
@@ -53,10 +71,99 @@ def prefilter(candidates: list[Candidate], queries: list[str], keep: int = 40) -
         title_words = keywords([paper.title])
         text_words = title_words | keywords([paper.abstract or ""])
         overlap = len(terms & title_words) * 2 + len(terms & text_words)   # title matches count double
-        return (BEST_QUERY_WEIGHT * best_query_match(title_words, query_words)
+        links = sum(1 for f in candidate.found_by if f.source == CITATION_SOURCE)
+        best = best_query_match(title_words, query_words)
+        return (BEST_QUERY_WEIGHT * best
                 + min(overlap, OVERLAP_CAP)
-                + len(candidate.found_by) * 1.5            # found by more queries/sources
+                + (len(candidate.found_by) - links) * 1.5   # found by more queries/sources
+                # pointed to by more seed papers; counts more when the title also matches a query
+                + CITATION_WEIGHT * min(links, CITATION_CAP) * (0.5 + best)
                 + math.log1p(paper.citation_count or 0) * 0.5   # some impact, without letting giants dominate
                 + (1.0 if paper.abstract else 0.0))        # an abstract makes screening reliable
 
-    return sorted(candidates, key=score, reverse=True)[:keep]
+    return [score(c) for c in candidates]
+
+
+def prefilter(candidates: list[Candidate], queries: list[str], keep: int = 40) -> list[Candidate]:
+    """Rank candidates by cheap word signals and keep the top `keep`."""
+    scores = word_scores(candidates, queries)
+    order = sorted(range(len(candidates)), key=lambda i: scores[i], reverse=True)
+    return [candidates[i] for i in order[:keep]]
+
+
+def _standardise(values: list[float]) -> list[float]:
+    """(x - mean) / spread within this run: word scores (0..~45) and similarities (~0.5..0.85) on one scale."""
+    if not values:
+        return []
+    mean = sum(values) / len(values)
+    spread = math.sqrt(sum((v - mean) ** 2 for v in values) / len(values))
+    return [(v - mean) / spread if spread else 0.0 for v in values]
+
+
+def combined_scores(candidates: list[Candidate], queries: list[str], similarities: list[float | None],
+                    weight: float = SEMANTIC_WEIGHT) -> list[float]:
+    """Word score + `weight` x embedding similarity to the brief, both standardised within the run.
+    A candidate without a similarity (not embedded) gets the run's lowest one: it can still rank by its words."""
+    known = [s for s in similarities if s is not None]
+    floor = min(known, default=0.0)
+    sims = _standardise([floor if s is None else s for s in similarities])
+    return [w + weight * s for w, s in zip(_standardise(word_scores(candidates, queries)), sims)]
+
+
+def semantic_prefilter(candidates: list[Candidate], queries: list[str], similarities: list[float | None],
+                       keep: int = 40, weight: float = SEMANTIC_WEIGHT) -> list[Candidate]:
+    """Rank by the combined score and keep the top `keep`, best first (screening goes in this order)."""
+    scores = combined_scores(candidates, queries, similarities, weight)
+    order = sorted(range(len(candidates)), key=lambda i: scores[i], reverse=True)
+    return [candidates[i] for i in order[:keep]]
+
+
+Similarity = Callable[[list[PaperRecord]], Awaitable[list[float]]]
+
+
+@dataclass(frozen=True)
+class SemanticRank:
+    """Settings of the semantic ranking (config.py SEMANTIC_RANK_*)."""
+    weight: float = SEMANTIC_WEIGHT
+    pool: int | None = 150
+    timeout_s: float | None = 180
+
+
+def semantic_rank_options(settings) -> SemanticRank | None:
+    """From the app settings (config.py SEMANTIC_RANK_*); None = the word prefilter only. It embeds with the
+    screening gate's embedder, so it needs the gate on and a Gemini key."""
+    if not (settings.semantic_rank_enabled and settings.screen_gate_enabled and settings.gemini_api_key):
+        return None
+    return SemanticRank(weight=settings.semantic_rank_weight, pool=settings.semantic_rank_pool,
+                        timeout_s=settings.semantic_rank_timeout_seconds)
+
+
+@dataclass
+class Ranking:
+    kept: list[Candidate]             # best first: the screening order
+    semantic: bool                    # False: the word prefilter (no embedder, or embedding failed)
+    embedded: int = 0                 # candidates compared with the brief
+    error: str | None = None          # why the semantic ranking was not used
+
+
+async def rank_for_screening(candidates: list[Candidate], queries: list[str], keep: int,
+                             similar: Similarity | None = None, *, pool: int | None = None,
+                             weight: float = SEMANTIC_WEIGHT, timeout_s: float | None = None) -> Ranking:
+    """The candidates to screen, best first. With `similar` (title + abstract -> similarity to the brief, e.g.
+    ScreeningService.similarities): the word score's best `pool` are embedded and ranked by the combined score;
+    the rest keep their word order below them. Any embedding failure or timeout falls back to the word prefilter."""
+    if similar is None or not candidates:
+        return Ranking(prefilter(candidates, queries, keep), semantic=False)
+    words = word_scores(candidates, queries)
+    by_words = sorted(range(len(candidates)), key=lambda i: words[i], reverse=True)
+    head = by_words[:pool] if pool else by_words
+    try:
+        work = similar([candidates[i].paper for i in head])
+        sims = await (asyncio.wait_for(work, timeout_s) if timeout_s else work)
+    except (ProviderError, RuntimeError, TimeoutError) as e:    # the ranking is an improvement, never a failure
+        log.warning("semantic ranking unavailable, using the word prefilter: %s", e or type(e).__name__)
+        return Ranking(prefilter(candidates, queries, keep), semantic=False, error=str(e) or type(e).__name__)
+    pool_candidates = [candidates[i] for i in head]
+    ranked = semantic_prefilter(pool_candidates, queries, sims, keep=len(pool_candidates), weight=weight)
+    ranked += [candidates[i] for i in by_words[len(head):]]
+    return Ranking(ranked[:keep], semantic=True, embedded=len(head))

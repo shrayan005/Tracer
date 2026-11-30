@@ -40,6 +40,8 @@ class Restored:
 
 async def restore_case(case: EvalCase, unit_of_work, embedder, index_version: str, say=print) -> Restored:
     result = Restored(case.name)
+    if case.recall_only:                  # review cases have no papers: nothing to put back (no ids file either)
+        return result
     previous = _read_ids(case.name)
     ids: dict[int, int] = {}
     for p in case.papers:

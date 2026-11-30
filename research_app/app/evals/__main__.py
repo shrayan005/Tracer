@@ -25,6 +25,9 @@ Eval command line (milestone 6).
     python -m app.evals run ask-agent-multi       the same, answered by the research agent
     python -m app.evals run reading               summary + analysis (2 calls) vs one reading (1 call), same texts
     python -m app.evals compare A.json B.json     what changed between two runs
+    python -m app.evals review-cases [--refresh]  build the recall cases in evals/gold/review_cases.yaml (OpenAlex only)
+    python -m app.evals run search-recall --split dev|holdout|all   dev (default) = cases you may tune on;
+                                                  holdout = test cases: run them on purpose, never tune on them
 
 Evals cost tokens and take minutes, so they are run on purpose (before and after a change),
 not as part of pytest.
@@ -48,7 +51,8 @@ from app.evals.connections_eval import prefill_connections
 from app.evals.appraisal import prefill as prefill_appraisal
 from app.evals.recall import prefill_recall
 from app.evals.screening_eval import prefill_screening
-from app.evals.cases import freeze, list_cases, load_case
+from app.evals.cases import (SPLITS, build_review_case, choose_cases, freeze, holdout_banner, list_cases, load_case,
+                             load_review_specs)
 from app.evals.labels import make_label_file
 from app.evals.runner import SUITES, Services, run_suite
 from app.evals.scorecard import compare, load_scorecard, render_scorecard, save_scorecard
@@ -63,6 +67,9 @@ def main() -> None:
     f.add_argument("name", help="short case name, e.g. triceps")
     f.add_argument("--force", action="store_true", help="replace an existing case (gold files refer to cases)")
     sub.add_parser("cases", help="list frozen cases")
+    rc = sub.add_parser("review-cases", help="build recall cases from systematic reviews (evals/gold/review_cases.yaml)")
+    rc.add_argument("--refresh", action="store_true", help="fetch OpenAlex again instead of the cached responses")
+    rc.add_argument("--cases", nargs="+", default=None, help="case names (default: every spec)")
     rs = sub.add_parser("restore", help="put frozen cases' papers + passages back into the database (after a rebuild)")
     rs.add_argument("--cases", nargs="+", default=None, help="case names (default: all)")
     r = sub.add_parser("run", help="run an eval suite and save a scorecard")
@@ -70,6 +77,8 @@ def main() -> None:
     r.add_argument("--cases", nargs="+", default=None, help="case names (default: all)")
     r.add_argument("--runs", type=int, default=3, help="repetitions for suites that repeat (stability)")
     r.add_argument("--replan", action="store_true", help="search-recall: plan again instead of the stored plan")
+    r.add_argument("--split", choices=SPLITS, default="dev",
+                   help="dev (default): cases you may tune on · holdout: test cases, never tune on them · all")
     c = sub.add_parser("compare", help="compare two scorecards (JSON files)")
     c.add_argument("old")
     c.add_argument("new")
@@ -110,7 +119,21 @@ async def run(args: argparse.Namespace) -> None:
                       + (f" · NO TEXT: {', '.join(r.empty)}" if r.empty else ""))
         elif args.command == "cases":
             for name in list_cases() or ["(none yet: python -m app.evals freeze <topic id> <name>)"]:
-                print(name)
+                try:
+                    case = load_case(name)
+                except (FileNotFoundError, ValueError):
+                    print(name)
+                    continue
+                kind = "recall-only" if case.recall_only else f"{len(case.papers)} papers"
+                print(f"{name:12} {'HOLDOUT' if case.holdout else 'dev':8} {kind:12} {case.field or case.field_family}"
+                      f" · {case.topic}")
+        elif args.command == "review-cases":
+            specs = [s for s in load_review_specs() if not args.cases or s.name in args.cases]
+            for spec in specs:
+                case, gold = await build_review_case(spec, refresh=args.refresh)
+                n = sum(g["include"] for g in gold)
+                print(f"{spec.name:12} {'HOLDOUT' if spec.holdout else 'dev':8} gold {n:3} of {len(gold)} references"
+                      f" · {len(case.leakage)} kept out (review + citing) · \"{spec.query}\"")
         elif args.command == "run":
             if args.suite not in SUITES:
                 sys.exit(f"error: unknown suite '{args.suite}' (known: {', '.join(sorted(SUITES))})")
@@ -118,9 +141,14 @@ async def run(args: argparse.Namespace) -> None:
             if not names:
                 sys.exit("error: no frozen cases (python -m app.evals freeze <topic id> <name>)")
             try:
-                cases = [load_case(n) for n in names]
-            except FileNotFoundError as e:
+                cases, notes = choose_cases([load_case(n) for n in names], args.split, named=bool(args.cases),
+                                            suite=args.suite)
+            except (FileNotFoundError, ValueError) as e:
                 sys.exit(f"error: {e}")
+            for note in notes:
+                print(f"note: {note}")
+            if not cases:
+                sys.exit(f"error: no case left for '{args.suite}' in the '{args.split}' split")
             services = Services(analysis=get_analysis_service(), connection=get_connection_service(),
                                 runs=max(1, args.runs), judge=get_judge_gateway(),
                                 screener=get_screening_service(), discovery=get_discovery_service(),
@@ -131,6 +159,9 @@ async def run(args: argparse.Namespace) -> None:
                 card = await run_suite(args.suite, cases, services)
             except (FileNotFoundError, ValueError) as e:      # e.g. labels missing or unfinished
                 sys.exit(f"error: {e}")
+            banner = holdout_banner(cases)
+            if banner:
+                card.details.insert(0, banner)
             json_path, md_path = save_scorecard(card)
             print(render_scorecard(card))
             print(f"Saved: {md_path}\n       {json_path}")

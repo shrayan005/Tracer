@@ -1,6 +1,7 @@
 """
 Discovery: topic -> plan -> search every chosen source with every query (in parallel)
 -> [search agent: look at the results, search new queries, at most N extra rounds]
+-> [citation chasing: follow the references and citations of the best papers found (snowball.py)]
 -> merge duplicates -> save papers -> link them to the topic.
 
 Business rules that live here:
@@ -32,13 +33,15 @@ from app.repositories.session import UnitOfWork
 from app.repositories.topic_repository import TopicRepository
 from app.services.dedupe import merge_records
 from app.services.planning_service import PlanningService
-from app.services.search_agent import CodeSearchAgent, SearchAgent, new_finds, round_summary
+from app.services.search_agent import CodeSearchAgent, SearchAgent, core_term, new_finds, round_summary
+from app.services.snowball import CitationChaser, exclusion_keys
 
 log = get_logger(__name__)
 
 # How many searches each source may run at the same time.
 # arXiv and Semantic Scholar allow ~1 request at a time (their clients also space calls).
-PARALLEL_PER_SOURCE = {"openalex": 4, "europepmc": 3, "semantic_scholar": 1, "arxiv": 1}
+PARALLEL_PER_SOURCE = {"openalex": 4, "europepmc": 3, "semantic_scholar": 1, "arxiv": 1,
+                       "pubmed": 2}   # pubmed: 2 requests a search, NCBI allows 3 a second (shared limiter)
 DEFAULT_PARALLEL = 2       # for any source not listed above
 
 
@@ -52,6 +55,7 @@ class SearchOutcome:
     errors: list[str]
     agent_queries: list[str] = field(default_factory=list)   # queries the search agent added
     agent_rounds: list[dict] = field(default_factory=list)   # what the agent decided each round
+    snowball: dict = field(default_factory=dict)             # citation chasing: seeds, new papers, requests
 
     @property
     def queries(self) -> list[str]:
@@ -63,7 +67,8 @@ class DiscoveryService:
     def __init__(self, sources: dict[str, SourceClient], planner: PlanningService,
                  unit_of_work: UnitOfWork, results_per_query: int = 15,
                  search_timeout_s: float = 20.0, total_budget_s: float = 30.0,
-                 agent: SearchAgent | CodeSearchAgent | None = None, agent_rounds: int = 2):
+                 agent: SearchAgent | CodeSearchAgent | None = None, agent_rounds: int = 2,
+                 chaser: CitationChaser | None = None):
         self.sources = sources            # {"openalex": OpenAlexClient(...), ...}
         self.planner = planner
         self.unit_of_work = unit_of_work  # opens ONE database transaction
@@ -72,11 +77,13 @@ class DiscoveryService:
         self.total_budget_s = total_budget_s       # time budget for the WHOLE search phase (per round)
         self.agent = agent                         # None = one round only; CodeSearchAgent = no LLM calls
         self.agent_rounds = agent_rounds           # extra rounds the agent may add at most
+        self.chaser = chaser                       # None = no citation chasing
 
-    async def search_only(self, topic: str, plan: ResearchPlan | None = None,
-                          say: Progress | None = None) -> SearchOutcome:
+    async def search_only(self, topic: str, plan: ResearchPlan | None = None, say: Progress | None = None,
+                          exclude_seeds: list[PaperRecord] | None = None) -> SearchOutcome:
         """Plan and search, WITHOUT saving anything (the search-recall eval runs this live).
-        A given `plan` is reused instead of asking the planner (evals: same queries every run)."""
+        A given `plan` is reused instead of asking the planner (evals: same queries every run).
+        `exclude_seeds`: papers citation chasing must not start from (the eval's gold-source reviews)."""
         plan = plan or await self.planner.plan(topic)
         source_names = self.choose_sources(plan)
         log.info("plan: field=%s sources=%s queries=%s", plan.field, source_names, plan.queries)
@@ -86,7 +93,27 @@ class DiscoveryService:
             say = say or quiet
             await say(f"round 1: {len(outcome.candidates)} papers from {len(plan.queries)} queries")
             await self._agent_rounds(outcome, say)
+        if self.chaser is not None and "openalex" in self.sources:
+            await self._chase(outcome, exclusion_keys(exclude_seeds or []), say or quiet)
         return outcome
+
+    async def _chase(self, outcome: SearchOutcome, exclude: set[str], say: Progress) -> None:
+        """Citation chasing after the keyword rounds; a failure only skips it (updates `outcome`)."""
+        core = core_term(outcome.queries)
+        try:
+            found = await asyncio.wait_for(self.chaser.chase(outcome.candidates, outcome.queries, core, exclude),
+                                           timeout=self.total_budget_s)
+        except TimeoutError:
+            outcome.errors.append(f"citations: skipped after {self.total_budget_s:.0f}s")
+            return
+        outcome.errors += found.errors
+        outcome.records += found.records
+        before = len(outcome.candidates)
+        outcome.candidates = sort_candidates(merge_records(outcome.records))
+        outcome.snowball = {"seeds": len(found.seeds), "links": len(found.records),
+                            "new_papers": len(outcome.candidates) - before, "requests": found.requests}
+        await say(f"citations: {len(found.seeds)} best papers' references and citing papers, "
+                  f"+{len(outcome.candidates) - before} new papers")
 
     async def _agent_rounds(self, outcome: SearchOutcome, say: Progress) -> None:
         """The agent loop: review the results -> search its new queries -> repeat (updates `outcome`).
@@ -150,10 +177,10 @@ class DiscoveryService:
         )
 
     def choose_sources(self, plan: ResearchPlan) -> list[str]:
-        """OpenAlex and Semantic Scholar for everything; Europe PMC / arXiv only when the field fits."""
+        """OpenAlex and Semantic Scholar for everything; Europe PMC, PubMed / arXiv only when the field fits."""
         wanted = ["openalex", "semantic_scholar"]
         if plan.is_biomedical:
-            wanted.append("europepmc")
+            wanted += ["europepmc", "pubmed"]
         if plan.is_cs_math_physics:
             wanted.append("arxiv")
         return [name for name in wanted if name in self.sources]   # only sources that are configured

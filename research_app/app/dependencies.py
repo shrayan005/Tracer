@@ -22,6 +22,7 @@ from app.domain.schemas import LlmCallRecord
 from app.integrations.job_events import JobEvents
 from app.integrations.llm.gateway import LlmGateway
 from app.services.search_agent import CodeSearchAgent, SearchAgent
+from app.services.snowball import CitationChaser
 from app.integrations.llm.providers import build_providers
 from app.integrations.sources.arxiv import ArxivClient
 from app.integrations.sources.base import SourceClient
@@ -59,6 +60,7 @@ from app.services.health_service import HealthService
 from app.services.job_service import JobService
 from app.services.index_service import IndexService
 from app.services.planning_service import PlanningService
+from app.services.prefilter import semantic_rank_options
 from app.services.research_service import ResearchService
 from app.services.retrieval_service import RetrievalService
 from app.services.screening_service import ScreeningService
@@ -143,7 +145,7 @@ def get_http_client() -> httpx.AsyncClient:
     return httpx.AsyncClient(follow_redirects=True, limits=httpx.Limits(max_connections=20))
 
 
-KNOWN_SOURCES = ("openalex", "europepmc", "arxiv", "semantic_scholar")
+KNOWN_SOURCES = ("openalex", "europepmc", "arxiv", "semantic_scholar", "pubmed")
 
 
 @lru_cache
@@ -166,6 +168,8 @@ def get_source_clients() -> dict[str, SourceClient]:
         clients["openalex"] = OpenAlexClient(http, api_key=settings.openalex_api_key, timeout=timeout)
     if "europepmc" in enabled:
         clients["europepmc"] = EuropePmcClient(http, timeout=timeout)
+    if "pubmed" in enabled:                  # off by default: measured, it did not help (config.py, snowball)
+        clients["pubmed"] = PubMedClient(http, timeout=timeout, api_key=settings.ncbi_api_key, limiter=get_ncbi_limit())
     if "arxiv" in enabled:
         clients["arxiv"] = ArxivClient(http, timeout=timeout)
     if "semantic_scholar" in enabled:
@@ -211,7 +215,18 @@ def get_discovery_service() -> DiscoveryService:
                             results_per_query=settings.results_per_query,
                             search_timeout_s=settings.search_timeout_seconds,
                             total_budget_s=settings.search_total_budget_seconds,
-                            agent=get_search_agent(), agent_rounds=settings.search_agent_rounds)
+                            agent=get_search_agent(), agent_rounds=settings.search_agent_rounds,
+                            chaser=get_citation_chaser())
+
+
+def get_citation_chaser() -> CitationChaser | None:
+    """Citation chasing over OpenAlex (None when SNOWBALL_ENABLED=false or OpenAlex is not enabled)."""
+    s = get_settings()
+    openalex = get_source_clients().get("openalex")
+    if not s.snowball_enabled or openalex is None:
+        return None
+    return CitationChaser(openalex, seeds=s.snowball_seeds, seed_reviews=s.snowball_seed_reviews,
+                          max_references=s.snowball_max_references, citing=s.snowball_citing)
 
 
 def get_search_agent() -> SearchAgent | CodeSearchAgent | None:
@@ -232,7 +247,7 @@ def get_screening_service() -> ScreeningService:
     if not (s.screen_gate_enabled and s.gemini_api_key):
         return ScreeningService(get_llm_gateway())
     return ScreeningService(get_llm_gateway(), embedder=get_embedder(), include_at=s.screen_include_at,
-                            exclude_below=s.screen_exclude_below)
+                            exclude_below=s.screen_exclude_below, borderline_sim=s.screen_borderline_sim)
 
 
 def get_summary_service() -> SummaryService:
@@ -251,7 +266,9 @@ def get_research_service() -> ResearchService:
                            synthesis=get_synthesis_service() if settings.analysis_enabled else None,
                            indexer=get_index_service() if settings.index_enabled else None,
                            screen_enough_factor=settings.screen_enough_factor,
-                           screen_min_yield=settings.screen_min_yield, abstracts=get_abstract_filler())
+                           screen_min_yield=settings.screen_min_yield, abstracts=get_abstract_filler(),
+                           semantic_rank=semantic_rank_options(settings))
+
 
 
 def get_api_embedder() -> GeminiEmbedder:

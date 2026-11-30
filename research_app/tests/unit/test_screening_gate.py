@@ -107,3 +107,46 @@ def test_study_type_from_tags_and_phrases():
     assert guess_study_type(paper("Creatine in older men", "A randomised, placebo-controlled study.")) == \
         "randomized_trial"
     assert guess_study_type(paper("Triceps EMG during push-downs", "Twelve men performed push-downs.")) is None
+
+
+# ---------- borderline rule (30 Nov 2026): an LLM 5/10 close to the brief counts as relevant ----------
+
+async def test_a_borderline_five_close_to_the_brief_counts_as_relevant():
+    papers = [paper("Elbow torque strategies"), paper("Rat triceps EMG"), paper("Triceps tendon repair")]
+    sims = {"Elbow torque strategies": 0.72, "Rat triceps EMG": 0.66, "Triceps tendon repair": 0.73}
+    replies = [json.dumps({"results": [
+        {"id": 0, "relevance": 5, "reason": "partly", "study_type": "lab_experiment"},
+        {"id": 1, "relevance": 5, "reason": "animals", "study_type": "lab_experiment"},
+        {"id": 2, "relevance": 4, "reason": "surgery", "study_type": "cohort"}]})]
+    provider = FakeProvider("fake", replies)
+    screener = ScreeningService(LlmGateway([provider], sleep=no_sleep), embedder=FakeEmbedder(sims),
+                                include_at=0.75, exclude_below=0.62, borderline_sim=0.70)
+    results = await screener.screen(BRIEF, papers)
+    assert results[0].relevance == 6 and "borderline 5/10" in results[0].reason      # raised
+    assert results[1].relevance == 5                                                 # 5/10 but not close enough
+    assert results[2].relevance == 4                                                 # only 5/10 is borderline
+    assert screener.gate_counts["borderline_raised"] == 1
+
+
+async def test_borderline_rule_off_or_without_embeddings_keeps_the_llm_score():
+    sims = {"Elbow torque strategies": 0.72}
+    screener, _ = service(FakeEmbedder(sims), [llm_reply(0)])                  # borderline_sim None: off
+    assert (await screener.screen(BRIEF, [paper("Elbow torque strategies")]))[0].relevance == 5
+    provider = FakeProvider("fake", [llm_reply(0)])
+    failing = ScreeningService(LlmGateway([provider], sleep=no_sleep), embedder=FakeEmbedder({}, fail=True),
+                               include_at=0.75, exclude_below=0.62, borderline_sim=0.70)
+    assert (await failing.screen(BRIEF, [paper("Elbow torque strategies")]))[0].relevance == 5
+
+
+async def test_borderline_rule_works_without_the_gate_thresholds():
+    provider = FakeProvider("fake", [llm_reply(0)])
+    screener = ScreeningService(LlmGateway([provider], sleep=no_sleep), embedder=FakeEmbedder({"x": 0.71}),
+                                borderline_sim=0.70)
+    results = await screener.screen(BRIEF, [paper("x")])
+    assert provider.calls == 1 and results[0].relevance == 6
+
+
+def test_screen_prompt_asks_for_direct_evidence_not_reviews_first():
+    from app.services.screening_service import SCREEN_PROMPT
+    assert "primary study" in SCREEN_PROMPT and "{brief}" in SCREEN_PROMPT
+    assert "animals" in SCREEN_PROMPT

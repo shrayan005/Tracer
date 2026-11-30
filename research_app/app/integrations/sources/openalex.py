@@ -50,6 +50,42 @@ class OpenAlexClient:
             records += [r for r in (to_record(w, "") for w in response.json().get("results", [])) if r]
         return records
 
+    async def reference_lists(self, openalex_ids: list[str]) -> dict[str, list[str]]:
+        """{work id: the ids of the works it cites} for many works at once (50 per request): the citation
+        chasing step (snowball.py) reads the reference lists of its seed papers with one request."""
+        lists: dict[str, list[str]] = {}
+        ids = list(dict.fromkeys(i for i in openalex_ids if i))
+        for start in range(0, len(ids), 50):
+            batch = ids[start:start + 50]
+            response = await http_get(self.client, self.name, BASE_URL, timeout=self.timeout, params={
+                "filter": "openalex_id:" + "|".join(batch), "select": "id,referenced_works",
+                "per-page": 50, **self._key()})
+            for work in response.json().get("results", []):
+                refs = [last_path_part(w) for w in work.get("referenced_works") or []]
+                lists[last_path_part(work.get("id")) or ""] = [r for r in refs if r]
+        return lists
+
+    async def citing(self, openalex_ids: list[str], limit: int = 50,
+                     search: str | None = None) -> list[tuple[PaperRecord, list[str]]]:
+        """Works that cite ANY of these works (one request, at most 50 ids): (record, the ids it cites), so the
+        caller can count how many of its seeds each one cites. `search` ranks the citing works by relevance to
+        some words (without it OpenAlex returns them in no useful order)."""
+        ids = list(dict.fromkeys(i for i in openalex_ids if i))[:50]
+        if not ids:
+            return []
+        params = {"filter": "cites:" + "|".join(ids) + ",type:article|review|preprint",
+                  "per-page": min(limit, 200), **self._key()}
+        if search:
+            params["search"] = search
+        response = await http_get(self.client, self.name, BASE_URL, params=params, timeout=self.timeout)
+        out = []
+        for work in response.json().get("results", []):
+            record = to_record(work, "")
+            if record is not None:
+                refs = [last_path_part(w) for w in work.get("referenced_works") or []]
+                out.append((record, [r for r in refs if r]))
+        return out
+
     def _key(self) -> dict:
         return {"api_key": self.api_key} if self.api_key else {}
 
