@@ -13,6 +13,8 @@ Command line (presentation layer, like the HTTP controllers).
     python -m app.cli analyze 12 --synthesis-only        # connections + gaps again, from the stored analyses
     python -m app.cli paper 12 3                         # detailed page for the paper ranked 3 in topic 12
     python -m app.cli index 12 [--refresh]               # prepare topic 12's papers for questions
+    python -m app.cli models fetch                       # download the local embedding + reranking models once
+    python -m app.cli reindex                            # after switching embedding model: embed every paper again
     python -m app.cli jobs submit research "topic"       # queue a background job (workers: arq app.worker.WorkerSettings + arq app.worker.UploadWorkerSettings)
     python -m app.cli jobs status 42 | jobs list | jobs retry 42
     python -m app.cli jobs timeline 42 [--min-ms 300] [--depth 4]   # where job 42 spent its time
@@ -85,6 +87,10 @@ def main() -> None:
     pp.add_argument("topic_id", type=int)
     pp.add_argument("rank", type=int, help="the paper's rank in the topic's report (1 = best)")
     pp.add_argument("--out", default=None, help="folder for the page (default: REPORTS_DIR)")
+    sub.add_parser("reindex", help="embed again every paper indexed by another embedding model (after switching "
+                                   "EMBEDDING_PROVIDER or the local model)")
+    mo = sub.add_parser("models", help="local embedding + reranking models (EMBEDDING_PROVIDER=local, RERANK_ENABLED)")
+    mo.add_argument("models_command", choices=["fetch"], help="fetch: download them once into LOCAL_MODEL_DIR")
     ix = sub.add_parser("index", help="prepare a topic's papers for questions (passages + embeddings)")
     ix.add_argument("topic_id", type=int)
     ix.add_argument("--refresh", action="store_true", help="re-index even if already indexed")
@@ -194,6 +200,13 @@ async def dispatch(args: argparse.Namespace) -> None:
         except NotFoundError as e:
             sys.exit(f"error: {e}")
         save_paper(detail, args.out)
+    elif args.command == "models":
+        from app.integrations.embeddings.local import fetch
+        s = get_settings()
+        print(f"downloading into {s.local_model_dir} ...")
+        fetch([("embed", s.local_embedding_model), ("rerank", s.rerank_model)], s.local_model_dir)
+    elif args.command == "reindex":
+        await run_reindex()
     elif args.command == "index":
         try:
             report = await get_research_service().load(args.topic_id, await get_current_user_id())
@@ -225,6 +238,22 @@ async def dispatch(args: argparse.Namespace) -> None:
         await run_jobs(args, await get_current_user_id())
     elif args.command == "users":
         await run_users(args)
+
+
+async def run_reindex() -> None:
+    """Every paper whose passages another embedding model made, embedded again with the current one."""
+    import time
+    from app.repositories.chunk_repository import ChunkRepository
+    indexer = get_index_service()
+    async with session_scope() as session:
+        stale = await ChunkRepository(session).stale(indexer.version)
+    print(f"{len(stale)} papers to embed again with {indexer.version}")
+    started = time.perf_counter()
+    result = await indexer.index(stale, progress=printer())
+    print(f"done in {time.perf_counter() - started:.0f}s: {result.indexed} papers ({result.passages} passages), "
+          f"{result.empty} without text, {len(result.failed)} failed")
+    for failure in result.failed[:10]:
+        print("  failed:", failure)
 
 
 async def run_reextract(topic_id: int) -> None:

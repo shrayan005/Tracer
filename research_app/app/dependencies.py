@@ -35,6 +35,7 @@ from app.integrations.sources.unpaywall import UnpaywallClient
 from app.integrations.downloader import SafeDownloader
 from app.integrations.embeddings.cached import CachedEmbedder, shared_memory
 from app.integrations.embeddings.gemini import Embedder, GeminiEmbedder
+from app.integrations.embeddings.local import LocalEmbedder, LocalReranker
 from app.integrations.extraction.ocr import OcrMyPdf, find_ocr
 from app.integrations.locate_cache import LocateCache
 from app.integrations.miss_cache import MissCache
@@ -244,12 +245,26 @@ def get_search_agent() -> SearchAgent | CodeSearchAgent | None:
 # ---------- Milestone 3: screening, summaries, research pipeline ----------
 
 def get_screening_service() -> ScreeningService:
-    """With the embedding gate (and a Gemini key), clear-cut papers are decided without an LLM call."""
+    """With the embedding gate (and an embedding model), clear-cut papers are decided without an LLM call. The
+    thresholds belong to the embedding model (similarities are on each model's own scale): gate_thresholds()."""
     s = get_settings()
-    if not (s.screen_gate_enabled and s.gemini_api_key):
+    if not (s.screen_gate_enabled and embeddings_available(s, screening_provider(s))):
         return ScreeningService(get_llm_gateway())
-    return ScreeningService(get_llm_gateway(), embedder=get_embedder(), include_at=s.screen_include_at,
-                            exclude_below=s.screen_exclude_below, borderline_sim=s.screen_borderline_sim)
+    include_at, exclude_below, borderline = gate_thresholds(s)
+    return ScreeningService(get_llm_gateway(), embedder=get_embedder(screening_provider(s)), include_at=include_at,
+                            exclude_below=exclude_below, borderline_sim=borderline)
+
+
+def embeddings_available(s, provider: str | None = None) -> bool:
+    """A local model needs nothing else; Gemini needs its key."""
+    return (provider or s.embedding_provider) == "local" or bool(s.gemini_api_key)
+
+
+def gate_thresholds(s) -> tuple[float | None, float | None, float | None]:
+    """(include_at, exclude_below, borderline_sim) for the model the screening gate uses."""
+    if screening_provider(s) == "local":
+        return s.local_screen_include_at, s.local_screen_exclude_below, s.local_screen_borderline_sim
+    return s.screen_include_at, s.screen_exclude_below, s.screen_borderline_sim
 
 
 def get_summary_service() -> SummaryService:
@@ -273,21 +288,34 @@ def get_research_service() -> ResearchService:
 
 
 
-def get_api_embedder() -> GeminiEmbedder:
-    """The Gemini embedder itself, no cache: every call is an API call."""
+def get_api_embedder(provider: str | None = None) -> Embedder:
+    """The embedding model itself, no cache: the local one (loaded once per process) or Gemini's API (every call
+    is an API call). provider: "local" | "gemini"; None = EMBEDDING_PROVIDER (passages and questions)."""
     s = get_settings()
+    if (provider or s.embedding_provider) == "local":
+        return get_local_embedder()
     if not s.gemini_api_key:
         raise RuntimeError("questions over papers need GEMINI_API_KEY (Gemini embeddings)")
     return GeminiEmbedder(get_http_client(), s.gemini_api_key, model=s.embedding_model,
                           dimensions=EMBEDDING_DIMENSIONS, usage_sink=save_llm_call)
 
 
-def get_embedder() -> Embedder:
-    """Screening gate, Ask/retrieval: behind the persistent embedding cache (unless EMBEDDING_CACHE_ENABLED=false)."""
+def get_embedder(provider: str | None = None) -> Embedder:
+    """Ask/retrieval (and, with a provider, the screening gate): behind the persistent embedding cache (unless
+    EMBEDDING_CACHE_ENABLED=false). The cache keys name the model, so two models never mix."""
     s = get_settings()
     if not s.embedding_cache_enabled:
-        return get_api_embedder()
-    return CachedEmbedder(get_api_embedder(), session_scope, memory=shared_memory(s.embedding_cache_memory_items))
+        return get_api_embedder(provider)
+    return CachedEmbedder(get_api_embedder(provider), session_scope,
+                          memory=shared_memory(s.embedding_cache_memory_items))
+
+
+def screening_provider(s) -> str:
+    """Which model compares papers with the topic (screening gate + semantic ranking): SCREENING_EMBEDDING_PROVIDER,
+    else the same as EMBEDDING_PROVIDER. Separate on purpose: these are their own vectors (topic vs paper), not the
+    passages questions search, so the heavy, quota-bound research run can use the local model while questions
+    keep Gemini (embedding benchmark, 1 Dec 2026)."""
+    return s.screening_embedding_provider or s.embedding_provider
 
 
 def get_index_service() -> IndexService:
@@ -295,8 +323,26 @@ def get_index_service() -> IndexService:
     return IndexService(session_scope, get_api_embedder())
 
 
+@lru_cache
+def get_local_embedder() -> LocalEmbedder:
+    """ONE per process: the model (~130 MB) loads on first use and stays (app/integrations/embeddings/local.py)."""
+    s = get_settings()
+    return LocalEmbedder(s.local_embedding_model, s.local_embedding_dimensions, cache_dir=s.local_model_dir,
+                         threads=s.local_model_threads)
+
+
+@lru_cache
+def get_reranker() -> LocalReranker | None:
+    """The cross-encoder that re-orders a search's best passages (RERANK_ENABLED), one per process; None = off."""
+    s = get_settings()
+    if not s.rerank_enabled:
+        return None
+    return LocalReranker(s.rerank_model, cache_dir=s.local_model_dir, threads=s.local_model_threads)
+
+
 def get_retrieval_service() -> RetrievalService:
-    return RetrievalService(session_scope, get_embedder())
+    return RetrievalService(session_scope, get_embedder(), index_version=get_index_service().version,
+                            reranker=get_reranker(), rerank_candidates=get_settings().rerank_candidates)
 
 
 def get_ask_service() -> AskService:

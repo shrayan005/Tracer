@@ -159,16 +159,17 @@ class TopicPaper(Base):
     adjusted_trust: Mapped[dict | None] = mapped_column(JSONB)      # trust + quality (5.2), always from `trust`
 
 
-EMBEDDING_DIMENSIONS = 768       # changing it needs a migration (the column type) and a re-index
+EMBEDDING_DIMENSIONS = 768       # Gemini's vector size (the column takes any size since c4e8a1f7b2d9)
 
 
 class PaperChunk(Base):
     """
     One passage of a paper, ready for questions (step 7.6a). Shared by every topic and user that has the
     paper (like analyses): embedded once. Two ways to find it:
-      embedding  meaning search (pgvector, HNSW index, cosine distance)
+      embedding  meaning search (pgvector, cosine distance, exact: a search is filtered to a topic's papers first)
       tsv        keyword search (Postgres full text, GIN index), kept up to date BY THE DATABASE
-    index_version = embedding model + dimensions + chunker version: a change re-indexes the paper.
+    index_version = embedding model + dimensions + chunker version: a change re-indexes the paper, and a search
+    compares only vectors of the current model (any size: Gemini 768, bge-small 384).
     """
     __tablename__ = "paper_chunks"
 
@@ -178,7 +179,7 @@ class PaperChunk(Base):
     kind: Mapped[str] = mapped_column(String(30))                    # abstract / methods / results / table ...
     title: Mapped[str | None] = mapped_column(Text)                  # the section title
     text: Mapped[str] = mapped_column(Text)
-    embedding: Mapped[list[float]] = mapped_column(Vector(EMBEDDING_DIMENSIONS))
+    embedding: Mapped[list[float]] = mapped_column(Vector())
     tsv = mapped_column(TSVECTOR, Computed("to_tsvector('english', text)", persisted=True))
     index_version: Mapped[str] = mapped_column(String(100))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

@@ -34,6 +34,13 @@ class ChunkRepository:
                              for p, v in zip(passages, vectors, strict=True))
         await self.session.flush()
 
+    async def stale(self, version: str) -> list[int]:
+        """Papers whose passages were made by another embedding model or chunker (re-index them after a switch)."""
+        rows = await self.session.scalars(
+            select(PaperChunk.paper_id).where(PaperChunk.index_version != version).distinct()
+            .order_by(PaperChunk.paper_id))
+        return list(rows)
+
     async def count(self, paper_ids: list[int]) -> int:
         return await self.session.scalar(select(func.count()).where(PaperChunk.paper_id.in_(paper_ids))) or 0
 

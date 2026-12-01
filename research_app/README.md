@@ -61,6 +61,8 @@ python -m app.cli paper 57 3             # detailed page for the paper ranked 3
 python -m app.cli jobs submit research "topic" | analyze 57 | index 57   # the same, as background jobs
 python -m app.cli jobs status 42 · jobs list · jobs retry 42 · jobs usage
 python -m app.cli jobs timeline 42           # where a finished job spent its time (docs/job_timeline.md)
+python -m app.mcp_server                     # Tracer as an MCP server for Claude Code and other agents (docs/mcp_server.md)
+python -m app.cli models fetch && python -m app.cli reindex   # local embeddings: download once, embed papers again (docs/local_models.md)
 python -m app.cli users add you@example.com --name You · users set-password <email>
 python -m app.cli usage                  # recent LLM calls + total cost
 

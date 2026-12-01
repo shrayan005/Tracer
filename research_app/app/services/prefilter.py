@@ -132,7 +132,9 @@ class SemanticRank:
 def semantic_rank_options(settings) -> SemanticRank | None:
     """From the app settings (config.py SEMANTIC_RANK_*); None = the word prefilter only. It embeds with the
     screening gate's embedder, so it needs the gate on and a Gemini key."""
-    if not (settings.semantic_rank_enabled and settings.screen_gate_enabled and settings.gemini_api_key):
+    if not (settings.semantic_rank_enabled and settings.screen_gate_enabled
+            and ((getattr(settings, "screening_embedding_provider", None)
+                  or getattr(settings, "embedding_provider", "gemini")) == "local" or settings.gemini_api_key)):
         return None
     return SemanticRank(weight=settings.semantic_rank_weight, pool=settings.semantic_rank_pool,
                         timeout_s=settings.semantic_rank_timeout_seconds)

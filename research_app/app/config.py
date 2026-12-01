@@ -7,6 +7,7 @@ so all configuration lives in one typed, validated place.
 
 from functools import lru_cache
 from pathlib import Path
+from typing import Literal
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -138,6 +139,26 @@ class Settings(BaseSettings):
     index_enabled: bool = True                    # research/analyze also prepare passages for questions
     embedding_model: str = "gemini-embedding-001" # Gemini's embedding API (uses GEMINI_API_KEY)
     # the vector size is fixed by the database column (EMBEDDING_DIMENSIONS in models.py): 768
+    # Local models (1 Dec 2026, app/integrations/embeddings/local.py): FastEmbed on this machine's CPU, no quota.
+    # gemini = the API (90 texts/minute on the free tier); local = local_embedding_model. Switching re-indexes
+    # papers (their index_version names the model) and needs the screening gate thresholds of that model.
+    embedding_provider: Literal["gemini", "local"] = "gemini"
+    # the screening gate + semantic ranking (topic vs paper: their own vectors, not the passages): None = the same
+    # as embedding_provider. Benchmark 1 Dec 2026 (evals/results/*-embeddings.md): Gemini searches passages better
+    # (meaning MRR 0.83 vs bge-small 0.75), but these research-run steps are the quota-bound ones (job 2582 slept
+    # 2.5 min of 3.6 on them): local here, Gemini for questions.
+    # search-recall eval, back to back (evals/results/20261201-0830*): selected recall 0.205 local vs 0.226 Gemini
+    # (Gemini's own runs today: 0.192 and 0.226: within run-to-run noise), 204 s vs 297 s, 15% fewer papers sent to
+    # the LLM. Needs `python -m app.cli models fetch` once; a missing model falls back like an API outage.
+    screening_embedding_provider: Literal["gemini", "local"] | None = "local"
+    local_embedding_model: str = "BAAI/bge-small-en-v1.5"
+    local_embedding_dimensions: int = 384
+    local_model_dir: str = "data/models"          # downloaded once: python -m app.cli models fetch
+    local_model_threads: int | None = None        # ONNX Runtime threads (None = all cores)
+    # Reranking: a cross-encoder re-orders the best rerank_candidates passages of a search before the answer
+    rerank_enabled: bool = False
+    rerank_model: str = "Xenova/ms-marco-MiniLM-L-6-v2"
+    rerank_candidates: int = 30
     # Embedding cache (30 Nov 2026): vectors kept in embedding_cache, so the same text (a paper for the screening
     # gate, a question for Ask) is embedded once, not once per run. Chunk indexing doesn't use it (paper_chunks
     # already keeps those vectors). memory_items: an in-process LRU in front of the database (~3 KB each).
@@ -176,6 +197,13 @@ class Settings(BaseSettings):
     screen_gate_enabled: bool = True
     screen_include_at: float = 0.75
     screen_exclude_below: float = 0.62
+    # The same three for EMBEDDING_PROVIDER=local (local_embedding_model's own similarity scale), set by the same rule
+    # with `python -m app.evals.embedding_eval` (its "gate" table). None = that part of the gate is off.
+    # bge-small-en-v1.5 on the 60 labelled papers (1 Dec 2026): relevant >= 0.693, not relevant <= 0.794 -> 0.824 /
+    # 0.673 decide 30% of them without an LLM call (Gemini's 0.75 / 0.62: 32%; the same rule reproduces those).
+    local_screen_include_at: float | None = 0.824
+    local_screen_exclude_below: float | None = 0.673
+    local_screen_borderline_sim: float | None = 0.748
     # Borderline screening (30 Nov 2026): an LLM 5/10 with similarity >= this counts as relevant (6/10). Measured on
     # the dev cases (every kept paper LLM-screened twice): triceps gold marked relevant 10 -> 12 of 12, labelled false
     # positives 2/2 -> 3/2 (one animal study at 0.71), creatine unchanged; free (the gate's similarities). None = off.

@@ -63,9 +63,16 @@ def fuse(meaning: list[int], keyword: list[int]) -> list[tuple[int, float]]:
 
 
 class RetrievalService:
-    def __init__(self, unit_of_work: UnitOfWork, embedder: Embedder):
+    def __init__(self, unit_of_work: UnitOfWork, embedder: Embedder, index_version: str | None = None,
+                 reranker=None, rerank_candidates: int = CANDIDATES):
         self.unit_of_work = unit_of_work
         self.embedder = embedder
+        # only passages embedded by THIS model are compared with the question's vector (1 Dec 2026: with a local
+        # model next to Gemini, two models' vectors can sit in the table; comparing them would be noise).
+        # None = every passage (tests, old callers).
+        self.index_version = index_version
+        self.reranker = reranker                  # LocalReranker or None: re-orders the fused best passages
+        self.rerank_candidates = rerank_candidates
 
     async def search(self, question: str, paper_ids: list[int], k: int = 8, snippets: bool = False,
                      notes: list[str] | None = None, timings: Timings | None = None) -> list[Hit]:
@@ -89,8 +96,9 @@ class RetrievalService:
                 await session.execute(text("SET LOCAL hnsw.iterative_scan = relaxed_order"))
                 meaning: list[int] = []
                 if vector is not None:
+                    same_model = [PaperChunk.index_version == self.index_version] if self.index_version else []
                     meaning = list(await session.scalars(
-                        select(PaperChunk.id).where(PaperChunk.paper_id.in_(paper_ids))
+                        select(PaperChunk.id).where(PaperChunk.paper_id.in_(paper_ids), *same_model)
                         .order_by(PaperChunk.embedding.cosine_distance(vector)).limit(CANDIDATES)))
                 keyword: list[int] = []
                 if query:
@@ -116,16 +124,36 @@ class RetrievalService:
                             meaning_rank=meaning.index(cid) + 1 if cid in meaning else None,
                             keyword_rank=keyword.index(cid) + 1 if cid in keyword else None,
                             snippet=row[5] if len(row) > 5 else row[4][:300]))
-        return diversify(sorted(hits, key=lambda h: -h.score), k, PER_PAPER)
+        hits = sorted(hits, key=lambda h: -h.score)
+        if self.reranker is not None:
+            with timings.stage("rerank"):
+                hits = await self._rerank(question, hits)
+        return diversify(hits, k, PER_PAPER)
+
+    async def _rerank(self, question: str, hits: list[Hit]) -> list[Hit]:
+        """The cross-encoder reads the question with each of the best passages and re-orders them (introductions
+        still count less). A failure keeps the fused order: reranking is an improvement, never a requirement."""
+        head, tail = hits[:self.rerank_candidates], hits[self.rerank_candidates:]
+        try:
+            scores = await self.reranker.scores(question, [h.text for h in head])
+        except Exception as e:                             # noqa: BLE001
+            log.warning("reranking unavailable, keeping the fused order: %s", e)
+            return hits
+        low = min(scores)
+        for h, s in zip(head, scores):                     # shifted above 0, so KIND_WEIGHT still lowers a score
+            h.score = (s - low + 1e-6) * KIND_WEIGHT.get(h.kind, 1.0)
+        return sorted(head, key=lambda h: -h.score) + tail
 
     async def indexed(self, paper_ids: list[int]) -> tuple[int, int]:
-        """(papers with passages, passages) among these papers."""
+        """(papers with passages, passages) among these papers, counting only passages of the current model:
+        papers indexed by another model must be prepared again before their meaning search works."""
         if not paper_ids:
             return 0, 0
+        same_model = [PaperChunk.index_version == self.index_version] if self.index_version else []
         async with self.unit_of_work() as session:
             row = (await session.execute(
                 select(func.count(func.distinct(PaperChunk.paper_id)), func.count())
-                .where(PaperChunk.paper_id.in_(paper_ids)))).one()
+                .where(PaperChunk.paper_id.in_(paper_ids), *same_model))).one()
         return int(row[0]), int(row[1])
 
 

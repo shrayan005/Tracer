@@ -1,0 +1,88 @@
+{
+  "bge-small": {
+    "passages_per_s": 8.1,
+    "embed_all_seconds": 455.4,
+    "gold": {
+      "recall@8": 0.9583333333333334,
+      "mrr": 0.8010912698412698,
+      "meaning_mrr": 0.7493856837606838
+    },
+    "titles": {
+      "hit@1": 0.8035714285714286,
+      "hit@5": 0.9464285714285714,
+      "mrr": 0.8592974532447536
+    },
+    "gate": {
+      "labelled": 60,
+      "min_relevant": 0.693,
+      "max_not_relevant": 0.794,
+      "include_at": 0.824,
+      "exclude_below": 0.673,
+      "borderline_sim": 0.748,
+      "decided_without_llm": 0.3
+    },
+    "gold+rerank": {
+      "recall@8": 0.9583333333333334,
+      "mrr": 0.7930555555555556,
+      "meaning_mrr": 0.7493856837606838
+    },
+    "peak_memory_mb": 1545
+  },
+  "bge-base": {
+    "passages_per_s": 3.1,
+    "embed_all_seconds": 1191.3,
+    "gold": {
+      "recall@8": 0.9583333333333334,
+      "mrr": 0.8010912698412698,
+      "meaning_mrr": 0.7523809523809524
+    },
+    "titles": {
+      "hit@1": 0.7857142857142857,
+      "hit@5": 0.9464285714285714,
+      "mrr": 0.8586064596394747
+    },
+    "gate": {
+      "labelled": 60,
+      "min_relevant": 0.679,
+      "max_not_relevant": 0.754,
+      "include_at": 0.784,
+      "exclude_below": 0.659,
+      "borderline_sim": 0.722,
+      "decided_without_llm": 0.4
+    },
+    "gold+rerank": {
+      "recall@8": 0.9583333333333334,
+      "mrr": 0.7909722222222223,
+      "meaning_mrr": 0.7523809523809524
+    },
+    "peak_memory_mb": 2227
+  },
+  "gemini": {
+    "query_seconds": 66.8,
+    "gold": {
+      "recall@8": 0.9583333333333334,
+      "mrr": 0.8298611111111112,
+      "meaning_mrr": 0.8298611111111112
+    },
+    "titles": {
+      "hit@1": 0.9196428571428571,
+      "hit@5": 0.9821428571428571,
+      "mrr": 0.9453515234765234
+    },
+    "gate": {
+      "labelled": 60,
+      "min_relevant": 0.644,
+      "max_not_relevant": 0.715,
+      "include_at": 0.745,
+      "exclude_below": 0.624,
+      "borderline_sim": 0.684,
+      "decided_without_llm": 0.317
+    },
+    "gold+rerank": {
+      "recall@8": 0.9583333333333334,
+      "mrr": 0.7930555555555556,
+      "meaning_mrr": 0.8298611111111112
+    },
+    "peak_memory_mb": 2227
+  }
+}
