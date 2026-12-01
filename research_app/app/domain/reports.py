@@ -30,6 +30,8 @@ class ReportPaper(BaseModel):
     analysis: AnalyzedPaper | None = None             # claims + appraisal (milestone 5)
     uploaded: bool = False                           # the user's own uploaded PDF (rated like the others)
     filename: str | None = None                      # ... and the file's name
+    document_id: int | None = None                   # its stored file the topic's owner may open (PDF viewer)
+    pdf: bool = False                                # ... and it is a PDF ("View PDF"); False: none, or XML
 
 
 class SearchAgentRound(BaseModel):

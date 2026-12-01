@@ -20,6 +20,7 @@ from app.common.logging import get_logger
 from app.common.progress import Progress
 from app.domain.errors import AppError, ConflictError, LlmError, NotFoundError, NotReadyError
 from app.domain.schemas import DraftBrief, DraftInfo, DraftOutline, DraftSummary
+from app.repositories.document_repository import DocumentRepository
 from app.repositories.draft_repository import DraftRepository
 from app.repositories.models import Draft
 from app.repositories.session import UnitOfWork
@@ -71,7 +72,14 @@ class DraftService:
             if job.status == "failed":
                 await self._mark_failed(draft_id, job.error or "the job stopped")
                 draft = await self._owned(draft_id, user_id)
-        return to_info(draft)
+        info = to_info(draft)
+        parts = [*info.lead, *(p for section in info.sections for p in section.parts)]
+        if any(p.citation is not None and p.citation.document_id is None for p in parts):
+            # written before the PDF viewer: fill each citation's document_id / pdf (not saved: cheap to redo)
+            from app.services.ask_service import fill_documents          # (ask_service imports a lot)
+            async with self.unit_of_work() as session:
+                await fill_documents(DocumentRepository(session), user_id, parts)
+        return info
 
     async def update_outline(self, draft_id: int, user_id: int, outline: DraftOutline) -> DraftInfo:
         """Save the user's edits (renamed, reordered, added or deleted sections) before writing."""

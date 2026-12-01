@@ -1639,6 +1639,181 @@
      }
     }
    }
+  },
+  "/api/documents/{document_id}/pdf": {
+   "get": {
+    "tags": [
+     "documents"
+    ],
+    "summary": "Get Pdf",
+    "operationId": "get_pdf_api_documents__document_id__pdf_get",
+    "parameters": [
+     {
+      "name": "document_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "maximum": 2147483647,
+       "minimum": 1,
+       "title": "Document Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "the PDF",
+      "content": {
+       "application/pdf": {
+        "schema": {
+         "type": "string",
+         "format": "binary"
+        }
+       }
+      }
+     },
+     "206": {
+      "description": "one byte range of the PDF (Range: bytes=...)"
+     },
+     "304": {
+      "description": "not modified (If-None-Match matched the ETag)"
+     },
+     "404": {
+      "description": "no such document, not a PDF, or not yours to open"
+     },
+     "416": {
+      "description": "the requested range is outside the file"
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/documents/{document_id}/locate": {
+   "post": {
+    "tags": [
+     "documents"
+    ],
+    "summary": "Locate Quote",
+    "description": "Where the quote sits on the PDF's pages (method exact / fuzzy / passage / none).",
+    "operationId": "locate_quote_api_documents__document_id__locate_post",
+    "parameters": [
+     {
+      "name": "document_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "maximum": 2147483647,
+       "minimum": 1,
+       "title": "Document Id"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/LocateRequest"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/PdfLocation"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/papers/{paper_id}/document": {
+   "get": {
+    "tags": [
+     "documents"
+    ],
+    "summary": "Paper Document",
+    "description": "The paper's stored file you may open ({document_id, pdf}); 404 if the paper is in none of your topics.",
+    "operationId": "paper_document_api_papers__paper_id__document_get",
+    "parameters": [
+     {
+      "name": "paper_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "maximum": 2147483647,
+       "minimum": 1,
+       "title": "Paper Id"
+      }
+     },
+     {
+      "name": "topic_id",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "integer",
+         "maximum": 2147483647,
+         "minimum": 1
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Topic Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/PaperDocument"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
   }
  },
  "components": {
@@ -2111,6 +2286,22 @@
       "type": "string",
       "title": "Passage",
       "default": ""
+     },
+     "document_id": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Document Id"
+     },
+     "pdf": {
+      "type": "boolean",
+      "title": "Pdf",
+      "default": false
      }
     },
     "type": "object",
@@ -3237,6 +3428,33 @@
     "title": "LlmTrace",
     "description": "One traced LLM call: exactly what the model was sent and what it answered."
    },
+   "LocateRequest": {
+    "properties": {
+     "quote": {
+      "type": "string",
+      "maxLength": 2000,
+      "minLength": 1,
+      "title": "Quote"
+     },
+     "passage": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 20000
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Passage"
+     }
+    },
+    "type": "object",
+    "required": [
+     "quote"
+    ],
+    "title": "LocateRequest"
+   },
    "OutlineSection": {
     "properties": {
      "key": {
@@ -3373,6 +3591,29 @@
     ],
     "title": "PaperDetail",
     "description": "Everything known about ONE selected paper of a topic."
+   },
+   "PaperDocument": {
+    "properties": {
+     "document_id": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Document Id"
+     },
+     "pdf": {
+      "type": "boolean",
+      "title": "Pdf",
+      "default": false
+     }
+    },
+    "type": "object",
+    "title": "PaperDocument",
+    "description": "The stored file a paper's text came from, as far as THIS user may open it."
    },
    "PaperRecord": {
     "properties": {
@@ -3662,6 +3903,67 @@
     "title": "PaperSummary",
     "description": "What the LLM returns for ONE paper (from the full text if we have it, else the abstract)."
    },
+   "PdfLocation": {
+    "properties": {
+     "page_count": {
+      "type": "integer",
+      "title": "Page Count"
+     },
+     "method": {
+      "type": "string",
+      "enum": [
+       "exact",
+       "fuzzy",
+       "passage",
+       "none"
+      ],
+      "title": "Method"
+     },
+     "matches": {
+      "items": {
+       "$ref": "#/components/schemas/PdfMatch"
+      },
+      "type": "array",
+      "title": "Matches"
+     }
+    },
+    "type": "object",
+    "required": [
+     "page_count",
+     "method"
+    ],
+    "title": "PdfLocation",
+    "description": "Where a quote is on a PDF's pages: the pages of the ONE best placement, in reading order."
+   },
+   "PdfMatch": {
+    "properties": {
+     "page": {
+      "type": "integer",
+      "title": "Page"
+     },
+     "rects": {
+      "items": {
+       "items": {
+        "type": "number"
+       },
+       "type": "array"
+      },
+      "type": "array",
+      "title": "Rects"
+     },
+     "score": {
+      "type": "number",
+      "title": "Score"
+     }
+    },
+    "type": "object",
+    "required": [
+     "page",
+     "rects",
+     "score"
+    ],
+    "title": "PdfMatch"
+   },
    "PerspectiveQuestion": {
     "properties": {
      "perspective": {
@@ -3925,6 +4227,22 @@
        }
       ],
       "title": "Filename"
+     },
+     "document_id": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Document Id"
+     },
+     "pdf": {
+      "type": "boolean",
+      "title": "Pdf",
+      "default": false
      }
     },
     "type": "object",

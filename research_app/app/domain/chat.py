@@ -49,6 +49,8 @@ class Citation(BaseModel):
     quote: str
     chunk_id: int
     passage: str = ""               # the whole passage the quote is from (the UI highlights the quote in it)
+    document_id: int | None = None   # the paper's stored file this user may open (None: none / not filled yet)
+    pdf: bool = False                # True only if that file is a PDF this user may open (the PDF viewer)
 
 
 class AnswerPart(BaseModel):

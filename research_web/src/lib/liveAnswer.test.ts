@@ -9,7 +9,7 @@ const start: Live = { question: "Did creatine help?", stage: null, sentences: []
 const checked = (text: string, flags: string[] = []): AnswerPart => ({
   text, flags,
   citation: { paper_id: 10, rank: 4, uploaded: false, label: "(Brose et al., 2003)", section: "results", quote: "greater", chunk_id: 1,
-              passage: "CrM resulted in significantly greater increases" },
+              passage: "CrM resulted in significantly greater increases", pdf: false },
 });
 
 describe("applyEvent", () => {

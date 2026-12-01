@@ -8,6 +8,8 @@ import { PaperTable } from "../components/PaperTable";
 import { AskView } from "../components/ask/AskView";
 import { SkeletonRows } from "../components/Skeleton";
 import type { Citation } from "../api/types";
+import type { OpenPaper } from "../components/CitationChip";
+import { CitationViewer, citationTarget, type PdfTarget } from "../components/pdf/CitationViewer";
 import { ConnectionsView, GapsView, OverviewView } from "../components/ReportViews";
 import { UploadPanel } from "../components/UploadPanel";
 import { UploadsView } from "../components/UploadsView";
@@ -38,14 +40,30 @@ export function TopicPage() {
   useEffect(() => { if (report) open({ id: report.topic_id, title: report.topic }); }, [report, open]);
 
   const suffix = search.toString() ? `?${search}` : "";          // keep the view (and the open chat)
-  // a citation clicked in Ask: the panel shows its passage with the quote highlighted
+  // "Paper details" from the PDF viewer: the paper panel shows the cited passage with the quote highlighted
   const [highlight, setHighlight] = useState<Citation | null>(null);
-  const openPaper = (r: number | null, citation?: Citation) => {
-    setHighlight(citation ?? null);
+  // a citation clicked in Ask or a draft: the PDF viewer, with the passage highlighted, in the right-hand panel.
+  // The page underneath stays where it was (no navigation); another citation swaps the viewer's content.
+  const [viewing, setViewing] = useState<{ target: PdfTarget; trigger: HTMLElement | null } | null>(null);
+  const [viewedTopic, setViewedTopic] = useState(id);
+  if (viewedTopic !== id) {            // another topic (same page component): its citations aren't this one's
+    setViewedTopic(id);
+    setViewing(null);
+  }
+  const titleOf = (paperId: number) =>
+    report?.papers.find((p) => p.paper_id === paperId)?.paper.title
+    ?? (uploads.data ?? []).find((u) => u.paper_id === paperId)?.title ?? null;
+  const openPaper: OpenPaper = (r, citation, trigger) => {
+    if (citation) {
+      setViewing({ target: citationTarget(citation, id, titleOf(citation.paper_id)), trigger: trigger ?? null });
+      return;
+    }
+    setViewing(null);
+    setHighlight(null);
     if (r) navigate(`/app/topics/${id}/papers/${r}${suffix}`);
-    else if (citation?.uploaded) navigate(`/app/topics/${id}/uploads/${citation.paper_id}${suffix}`);  // not rated yet
   };
   const openUpload = (paperId: number) => {
+    setViewing(null);
     setHighlight(null);
     navigate(`/app/topics/${id}/uploads/${paperId}${suffix}`);
   };
@@ -58,15 +76,32 @@ export function TopicPage() {
   // on every render would loop forever.
   useEffect(() => {
     const go = (path: string) => navigate(path);
+    if (viewing) {
+      const { target, trigger } = viewing;
+      const citation = target.citation ?? null;
+      const rank = citation?.rank ?? report?.papers.find((p) => p.paper_id === target.paperId)?.rank ?? null;
+      // "Paper details": the paper (or your PDF) in the panel, with the cited passage marked in its text
+      const details = () => {
+        setViewing(null);
+        setHighlight(citation);
+        if (rank) go(`/app/topics/${id}/papers/${rank}${suffix}`);
+        else go(`/app/topics/${id}/uploads/${target.paperId}${suffix}`);
+      };
+      // the SAME element type at the same place: another citation swaps the content, the panel stays open
+      setPanel(<CitationViewer target={target} returnFocus={trigger} onClose={() => setViewing(null)}
+                               onDetails={rank || citation?.uploaded ? details : undefined} />);
+      return;
+    }
     setPanel(report && selected
       ? <PaperPanel report={report} paper={selected} onClose={() => go(`/app/topics/${id}${suffix}`)}
                     onOpen={(r) => go(`/app/topics/${id}/papers/${r}${suffix}`)}
+                    onViewPdf={(target, trigger) => setViewing({ target, trigger })}
                     highlight={highlight && highlight.rank === selected.rank ? highlight : null} />
       : selectedUpload
         ? <UploadPanel topicId={id} upload={selectedUpload} onClose={() => go(`/app/topics/${id}${suffix}`)}
                        highlight={highlight && highlight.paper_id === selectedUpload.paper_id ? highlight : null} />
         : null);
-  }, [report, selected, selectedUpload, id, suffix, navigate, setPanel, highlight]);
+  }, [report, selected, selectedUpload, id, suffix, navigate, setPanel, highlight, viewing]);
   useEffect(() => () => setPanel(null), [setPanel]); // leaving the page closes the panel
 
   return (

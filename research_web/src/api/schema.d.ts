@@ -668,6 +668,63 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/documents/{document_id}/pdf": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Pdf */
+        get: operations["get_pdf_api_documents__document_id__pdf_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/documents/{document_id}/locate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Locate Quote
+         * @description Where the quote sits on the PDF's pages (method exact / fuzzy / passage / none).
+         */
+        post: operations["locate_quote_api_documents__document_id__locate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/papers/{paper_id}/document": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Paper Document
+         * @description The paper's stored file you may open ({document_id, pdf}); 404 if the paper is in none of your topics.
+         */
+        get: operations["paper_document_api_papers__paper_id__document_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -870,6 +927,13 @@ export interface components {
              * @default
              */
             passage: string;
+            /** Document Id */
+            document_id?: number | null;
+            /**
+             * Pdf
+             * @default false
+             */
+            pdf: boolean;
         };
         /**
          * Claim
@@ -1367,6 +1431,13 @@ export interface components {
             /** Response */
             response?: string | null;
         };
+        /** LocateRequest */
+        LocateRequest: {
+            /** Quote */
+            quote: string;
+            /** Passage */
+            passage?: string | null;
+        };
         /**
          * OutlineSection
          * @description One section of the outline; the user may rename, reorder, delete or add sections before writing.
@@ -1423,6 +1494,19 @@ export interface components {
                 [key: string]: number;
             };
             document?: components["schemas"]["DocumentInfo"] | null;
+        };
+        /**
+         * PaperDocument
+         * @description The stored file a paper's text came from, as far as THIS user may open it.
+         */
+        PaperDocument: {
+            /** Document Id */
+            document_id?: number | null;
+            /**
+             * Pdf
+             * @default false
+             */
+            pdf: boolean;
         };
         /**
          * PaperRecord
@@ -1512,6 +1596,30 @@ export interface components {
              * @description one sentence on how the paper relates to the research brief
              */
             why_relevant: string;
+        };
+        /**
+         * PdfLocation
+         * @description Where a quote is on a PDF's pages: the pages of the ONE best placement, in reading order.
+         */
+        PdfLocation: {
+            /** Page Count */
+            page_count: number;
+            /**
+             * Method
+             * @enum {string}
+             */
+            method: "exact" | "fuzzy" | "passage" | "none";
+            /** Matches */
+            matches?: components["schemas"]["PdfMatch"][];
+        };
+        /** PdfMatch */
+        PdfMatch: {
+            /** Page */
+            page: number;
+            /** Rects */
+            rects: number[][];
+            /** Score */
+            score: number;
         };
         /**
          * PerspectiveQuestion
@@ -1618,6 +1726,13 @@ export interface components {
             uploaded: boolean;
             /** Filename */
             filename?: string | null;
+            /** Document Id */
+            document_id?: number | null;
+            /**
+             * Pdf
+             * @default false
+             */
+            pdf: boolean;
         };
         /**
          * ResearchPlan
@@ -3070,6 +3185,133 @@ export interface operations {
                 };
                 content: {
                     "application/vnd.openxmlformats-officedocument.wordprocessingml.document": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_pdf_api_documents__document_id__pdf_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                document_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description the PDF */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/pdf": string;
+                };
+            };
+            /** @description one byte range of the PDF (Range: bytes=...) */
+            206: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description not modified (If-None-Match matched the ETag) */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description no such document, not a PDF, or not yours to open */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description the requested range is outside the file */
+            416: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    locate_quote_api_documents__document_id__locate_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                document_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LocateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PdfLocation"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    paper_document_api_papers__paper_id__document_get: {
+        parameters: {
+            query?: {
+                topic_id?: number | null;
+            };
+            header?: never;
+            path: {
+                paper_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaperDocument"];
                 };
             };
             /** @description Validation Error */

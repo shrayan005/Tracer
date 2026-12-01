@@ -14,6 +14,7 @@ export type ReportPaper = S["ReportPaper"];
 export type PaperDetail = S["PaperDetail"];
 export type Answer = S["Answer"];
 export type AnswerPart = S["AnswerPart"];
+/** A cited passage. `document_id` + `pdf` say whether the PDF viewer can show it (pdf_highlight_contract.md). */
 export type Citation = S["Citation"];
 export type AgentStepInfo = S["AgentStepInfo"];
 export type AskResult = S["AskResult"];

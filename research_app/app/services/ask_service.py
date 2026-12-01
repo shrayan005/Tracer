@@ -108,7 +108,7 @@ class AskService:
                 chats = ChatRepository(session)
                 chat = await self._own_chat(chats, chat_id, user_id, topic_id) if chat_id else None
                 history = await chats.messages(chat.id) if chat else []
-                files = await DocumentRepository(session).upload_names(user_id, list(papers))   # your PDFs
+                files = await DocumentRepository(session).paper_files(user_id, list(papers))   # your PDFs, viewer
         return self._ask_steps(question, papers, prepared, chat, history, user_id, topic_id, timings, files,
                                detail)
 
@@ -278,7 +278,10 @@ class AskService:
         async with self.unit_of_work() as session:
             chats = ChatRepository(session)
             chat = await self._own_chat(chats, chat_id, user_id)
-            return to_chat(chat, [to_message(m) for m in await chats.messages(chat.id)])
+            messages = [to_message(m) for m in await chats.messages(chat.id)]
+            await fill_documents(DocumentRepository(session), user_id,
+                                 [p for m in messages if m.answer for p in m.answer.parts])
+            return to_chat(chat, messages)
 
     async def delete_chat(self, chat_id: int, user_id: int) -> None:
         async with self.unit_of_work() as session:
@@ -382,6 +385,8 @@ class Checker:
         self.excerpts = excerpts
         self.papers = papers
         self.files = files or {}                 # the user's own uploads: paper id -> filename (or None)
+        # PaperFiles also knows each paper's stored file this user may open (the PDF viewer); a plain dict doesn't
+        self.docs: dict[int, tuple[int, bool]] = getattr(files, "docs", None) or {}
         self.used: set[tuple[str, str]] = set()
 
     def _repoint(self, quote: str, named: Hit) -> Hit:
@@ -409,10 +414,11 @@ class Checker:
             flags.append("quote not found in the passage")
         flags += [f"number not in the passage: {n}" for n in numbers_missing([s.text], hit.text)]
         rank, label = self.papers[hit.paper_id]
+        document_id, pdf = self.docs.get(hit.paper_id, (None, False))
         return AnswerPart(text=s.text, flags=flags, citation=Citation(
             paper_id=hit.paper_id, rank=rank, uploaded=hit.paper_id in self.files, filename=self.files.get(hit.paper_id),
             label=label, section=hit.kind, quote=s.quote, chunk_id=hit.chunk_id,
-            passage=hit.text))
+            passage=hit.text, document_id=document_id, pdf=pdf))
 
 
 def check(draft: AnswerDraft, excerpts: dict[str, Hit], papers: dict[int, tuple[int | None, str]],
@@ -422,6 +428,17 @@ def check(draft: AnswerDraft, excerpts: dict[str, Hit], papers: dict[int, tuple[
     parts = [p for s in draft.sentences if (p := checker.check(s)) is not None]
     return Answer(parts=parts, answered=draft.answered and bool(parts), missing=draft.missing,
                   passages_searched=len(excerpts))
+
+
+async def fill_documents(documents: DocumentRepository, user_id: int, parts: list[AnswerPart]) -> None:
+    """Citations saved before the PDF viewer have no document_id / pdf: fill them in when they are read. Also
+    re-checks access: a citation only says pdf=True for a file this user may open NOW."""
+    cited = [p.citation for p in parts if p.citation is not None]
+    if not cited:
+        return
+    docs = await documents.paper_docs(user_id, list({c.paper_id for c in cited}))
+    for citation in cited:
+        citation.document_id, citation.pdf = docs.get(citation.paper_id, (None, False))
 
 
 def no_passages() -> Answer:

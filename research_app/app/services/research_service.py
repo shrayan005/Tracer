@@ -446,8 +446,10 @@ class ResearchService:
                 raise NotReadyError(f"topic {topic_id} has no research results yet (still running, or it failed)")
             rows = await topics.selected(topic_id)
             analyses = await AnalysisRepository(session).get_many([paper.id for _, paper in rows])
-            files = await DocumentRepository(session).upload_names(
+            documents = DocumentRepository(session)
+            files = await documents.upload_names(
                 topic.user_id, [paper.id for _, paper in rows if paper.owner_user_id is not None])
+            docs = await documents.paper_docs(topic.user_id, [paper.id for _, paper in rows])   # "View PDF"
             synthesis = await topics.get_synthesis(topic_id)
 
             records = [to_record(paper) for _, paper in rows]
@@ -468,6 +470,7 @@ class ResearchService:
                     apa=apa(record), in_text=in_text(record), bibtex_key=key, bibtex=bibtex(record, key),
                     analysis=analyzed,
                     uploaded=paper.id in files, filename=files.get(paper.id),
+                    document_id=docs.get(paper.id, (None, False))[0], pdf=docs.get(paper.id, (None, False))[1],
                 ))
             stats = topic.run_stats
             return ResearchReport(

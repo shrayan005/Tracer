@@ -506,8 +506,11 @@ a, button, .nav-item, .chip, .tab, .view-tab, .side-tab, .input, .source, .sugge
   display: none; position: absolute; left: 50%; top: calc(100% + 8px); transform: translateX(-50%); z-index: 30;
   width: 300px; background: #fff; border: 1px solid var(--line-strong); border-radius: 12px; padding: 12px 14px;
   box-shadow: var(--shadow-md); font-size: 12.5px; line-height: 1.5; text-align: left;
+  pointer-events: none;            /* never in the way of the chip (or text) under it */
 }
-.cite-wrap:hover .cite-pop, .cite-wrap:focus-within .cite-pop { display: block; animation: rise 0.12s ease-out; }
+/* keyboard focus shows it; a click doesn't pin it: focus comes back to the chip when the PDF viewer closes, and
+   on a phone the open preview then covered the next chips (a tap on one hit the preview) */
+.cite-wrap:hover .cite-pop, .cite-wrap:has(:focus-visible) .cite-pop { display: block; animation: rise 0.12s ease-out; }
 .cite-pop-head { display: block; font-weight: 600; margin-bottom: 4px; }
 .cite-pop-quote { display: block; color: #3f3f46; }
 .cite-pop-foot { display: block; margin-top: 8px; color: var(--muted); font-size: 11.5px; }
@@ -1269,3 +1272,174 @@ a, button, .nav-item, .chip, .tab, .view-tab, .side-tab, .input, .source, .sugge
   .draft-text { font-size: 14.5px; }
   .cite-pop { width: min(300px, calc(100vw - 48px)); }
 }
+
+/* ==========================================================================
+   The PDF viewer: a citation's passage highlighted in the real PDF, in the right-hand panel
+   (wider than the paper panel, no padding: the pages run edge to edge) or a full-screen sheet on phones.
+   ========================================================================== */
+:root {
+  --pdf-panel-width: 560px;
+  --pdf-desk: #f1f1ef;                              /* the grey the pages sit on */
+  --hl-fill: rgba(250, 204, 21, 0.5);               /* a highlighter yellow, multiplied onto the page */
+  --hl-ring: color-mix(in srgb, var(--brand) 55%, transparent);   /* a thin brand ring; it pulses on open */
+}
+/* No dark override: the app has one (light) theme, and a pale "dark mode" ring on these white panels only lost
+   contrast for readers whose system is set to dark. The pages are always drawn white either way. */
+
+.panel:has(> .pdf-viewer) { width: var(--pdf-panel-width); padding: 0; display: flex; overflow: hidden; }
+.pdf-viewer { display: flex; flex: 1; min-width: 0; min-height: 0; outline: none; }
+.pdf-shell { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; }
+
+.pdf-head { flex: none; padding: 10px 16px 8px; border-bottom: 1px solid var(--line); display: grid; gap: 6px; }
+.pdf-head-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.pdf-head-row .icon-button { width: 30px; height: 30px; display: inline-grid; place-items: center; }
+.pdf-label { max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: inline-block; }
+.pdf-title {
+  margin: 0; font-size: 14.5px; font-weight: 600; line-height: 1.35; letter-spacing: -0.01em;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+}
+.pdf-quote {
+  margin: 0; padding: 5px 6px 5px 10px; border-left: 3px solid #facc15; background: #fffbeb; border-radius: 0 8px 8px 0;
+  font-size: 13px; line-height: 1.5; color: #3f3f46; display: flex; align-items: flex-end; gap: 6px; min-width: 0;
+}
+.pdf-quote.is-clamped { cursor: pointer; }
+.pdf-quote-text { flex: 1; min-width: 0; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.pdf-quote.open { max-height: 30vh; overflow: auto; align-items: flex-end; }
+.pdf-quote.open .pdf-quote-text { display: block; -webkit-line-clamp: unset; overflow: visible; }
+.pdf-quote-more {
+  flex: none; align-self: flex-end; border: 0; background: none; padding: 1px 6px; border-radius: 6px;
+  font-size: 12.5px; font-weight: 500; color: var(--brand); line-height: 1.5;
+}
+.pdf-quote-more:hover { background: rgba(250, 204, 21, 0.22); }
+.pdf-meta { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pdf-note {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin: 0; font-size: 12.5px; color: #1e3a8a;
+}
+.pdf-note::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--brand); flex: none; }
+.pdf-note.muted { color: var(--muted); }
+.pdf-note.muted::before { display: none; }
+.pdf-note-warn { color: var(--warn); }
+.pdf-note-warn::before { background: var(--warn); }
+.pdf-note-action { display: inline-flex; align-items: center; gap: 4px; color: var(--brand); font-weight: 500; }
+.pdf-toolbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
+.pdf-toolbar .seg { padding: 4px 12px; font-size: 12.5px; }
+.pdf-toolbar .seg:disabled { opacity: 0.45; cursor: default; }
+.pdf-tool-group { display: inline-flex; align-items: center; gap: 2px; padding: 2px; border: 1px solid var(--line-strong);
+  border-radius: 9px; background: var(--bg); }
+.pdf-tool-group .icon-button { width: 26px; height: 26px; border-radius: 6px; }
+.pdf-tool-text { min-width: 44px; text-align: center; font-size: 12.5px; font-variant-numeric: tabular-nums; color: #3f3f46; }
+.pdf-zoom { border: 0; background: none; padding: 3px 4px; border-radius: 6px; }
+.pdf-zoom:hover { background: var(--bg-hover); }
+
+.pdf-body { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--pdf-desk); position: relative; }
+.pdf-scroller { flex: 1; min-height: 0; overflow: auto; position: relative; outline: none; overscroll-behavior: contain; }
+.pdf-scroller:focus-visible { box-shadow: inset 0 0 0 2px var(--brand); }
+.pdf-column { position: relative; margin: 0 auto; }
+.pdf-page {
+  position: absolute; background: #fff; border-radius: 2px; overflow: hidden;
+  box-shadow: 0 0 0 1px rgba(24, 24, 27, 0.06), 0 2px 8px -2px rgba(24, 24, 27, 0.12);
+}
+.pdf-page:has(> .pdf-canvas:empty) { background: #fff linear-gradient(90deg, #f6f6f4 25%, #fbfbfa 50%, #f6f6f4 75%) 0 0 / 200% 100%;
+  animation: shimmer 1.3s ease-in-out infinite; }
+.pdf-canvas, .pdf-text, .pdf-highlights { position: absolute; inset: 0; }
+.pdf-canvas canvas { display: block; width: 100%; height: 100%; }
+.pdf-highlights { pointer-events: none; z-index: 2; }
+.pdf-hl { position: absolute; border-radius: 2px; background: var(--hl-fill); mix-blend-mode: multiply;
+  box-shadow: 0 0 0 1.5px var(--hl-ring); }
+.is-current > .pdf-hl { animation: hl-pulse 1.4s ease-out 1; }
+@keyframes hl-pulse {
+  0% { box-shadow: 0 0 0 1.5px var(--hl-ring), 0 0 0 0 color-mix(in srgb, var(--hl-ring) 45%, transparent); }
+  35% { box-shadow: 0 0 0 1.5px var(--hl-ring), 0 0 0 7px color-mix(in srgb, var(--hl-ring) 0%, transparent); }
+  55% { box-shadow: 0 0 0 1.5px var(--hl-ring), 0 0 0 0 color-mix(in srgb, var(--hl-ring) 45%, transparent); }
+  100% { box-shadow: 0 0 0 1.5px var(--hl-ring), 0 0 0 7px color-mix(in srgb, var(--hl-ring) 0%, transparent); }
+}
+@media (prefers-reduced-motion: reduce) { .is-current > .pdf-hl, .pdf-page { animation: none !important; } }
+
+/* pdf.js appends a 300x150 canvas to <body> for colour measuring (pdf_viewer.css hides it): without this rule the
+   whole app gained a scrollbar and slid up by 150px once a PDF was drawn */
+.hiddenCanvasElement { position: absolute; top: 0; left: 0; width: 0; height: 0; display: none; }
+
+/* pdf.js text layer (selectable text over the drawing): the few rules of pdf_viewer.css it needs */
+.pdf-text { z-index: 1; }
+.pdf-text .textLayer {
+  position: absolute; inset: 0; overflow: clip; line-height: 1; text-align: initial; opacity: 1;
+  text-size-adjust: none; -webkit-text-size-adjust: none; forced-color-adjust: none; transform-origin: 0 0;
+  caret-color: CanvasText; --min-font-size: 1; --text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size));
+  --min-font-size-inv: calc(1 / var(--min-font-size));
+}
+.pdf-text .textLayer :is(span, br) {
+  color: transparent; position: absolute; white-space: pre; cursor: text; transform-origin: 0% 0%;
+}
+.pdf-text .textLayer > :not(.markedContent), .pdf-text .textLayer .markedContent span:not(.markedContent) {
+  z-index: 1; --font-height: 0; font-size: calc(var(--text-scale-factor) * var(--font-height));
+  --scale-x: 1; --rotate: 0deg; transform: rotate(var(--rotate)) scaleX(var(--scale-x)) scale(var(--min-font-size-inv));
+}
+.pdf-text .textLayer .markedContent { display: contents; }
+.pdf-text .textLayer span[role="img"] { user-select: none; cursor: default; }
+.pdf-text .textLayer ::selection { background: rgba(47, 91, 234, 0.25); }
+.pdf-text .textLayer br::selection { background: transparent; }
+.pdf-text .textLayer .endOfContent {
+  display: block; position: absolute; inset: 100% 0 0; z-index: 0; cursor: default; user-select: none;
+}
+
+/* loading, failures, and the extracted text */
+.pdf-skeleton { flex: 1; padding: 16px; overflow: hidden; }
+.pdf-skeleton-inline { position: absolute; inset: 0; }
+.pdf-skeleton-page {
+  background: #fff; border-radius: 2px; padding: 28px 26px; display: grid; gap: 10px; aspect-ratio: 1 / 1.3;
+  align-content: start; box-shadow: 0 0 0 1px rgba(24, 24, 27, 0.06);
+}
+.pdf-skeleton-gap { height: 10px; }
+.pdf-state { margin: auto; max-width: 340px; padding: 32px 20px; text-align: center; display: grid; justify-items: center; gap: 4px; }
+.pdf-state p { margin: 0 0 10px; line-height: 1.5; color: #3f3f46; }
+.pdf-state-icon { color: var(--warn); margin-bottom: 4px; }
+.pdf-state-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+.pdf-state-actions .primary-button, .pdf-state-actions .btn-outline { display: inline-flex; align-items: center; gap: 6px; }
+.pdf-text-view { flex: 1; overflow: auto; padding: 16px; background: var(--bg); display: flex; flex-direction: column;
+  align-items: flex-start; gap: 10px; }
+.pdf-text-view .quoted { margin: 0; align-self: stretch; }
+.pdf-text-view .notice { margin: 0; align-self: stretch; }
+.pdf-text-view .btn-outline { display: inline-flex; align-items: center; gap: 6px; }
+.chip-primary { display: inline-flex; align-items: center; gap: 5px; border-color: var(--brand); color: var(--brand); font-weight: 500; }
+.chip-primary:hover { background: var(--brand-soft); }
+
+@media (max-width: 1200px) {
+  .panel:has(> .pdf-viewer) { width: min(var(--pdf-panel-width), calc(100vw - 16px)); padding: 0; }
+}
+/* laptops: the viewer sits BESIDE the page (as on a desktop), narrower, instead of floating over it. Floating, it
+   covered the very sentence and chip that were clicked: the claim and its source couldn't be read side by side */
+@media (min-width: 1000px) and (max-width: 1200px) {
+  .panel:has(> .pdf-viewer) {
+    position: static; box-shadow: var(--shadow-sm);
+    width: clamp(420px, calc(100vw - var(--side-width) - 400px), var(--pdf-panel-width));
+  }
+}
+/* phones: a full-screen sheet */
+@media (max-width: 768px) {
+  .panel:has(> .pdf-viewer) { inset: 0; width: 100%; border-radius: 0; border: 0; z-index: 40; animation: sheet-up 0.18s ease-out; }
+  /* the page gets the room: one line each for the title (the full one is in Details) and the quote (tap: all of
+     it), the section beside the page number, the toggle and zoom in one row. Every button stays >= 40px. */
+  .pdf-head { padding: 4px 8px 6px 12px; gap: 4px; }
+  .pdf-head-row { gap: 0; }
+  .pdf-head-row .icon-button { width: 40px; height: 40px; }
+  .pdf-label { max-width: calc(100% - 172px); }
+  .pdf-title { -webkit-line-clamp: 1; font-size: 14px; line-height: 1.3; margin-right: 4px; }
+  .pdf-quote { padding: 0 0 0 10px; align-items: center; margin-right: 4px; }
+  .pdf-quote-text { -webkit-line-clamp: 1; padding: 0; }
+  .pdf-quote.open .pdf-quote-text { padding: 6px 0; }
+  .pdf-quote-more { min-height: 40px; padding: 0 10px; }
+  .pdf-toolbar { gap: 6px; margin-right: 4px; }
+  .pdf-toolbar .segmented { padding: 2px; }
+  .pdf-toolbar .seg { min-height: 40px; }
+  .pdf-tool-group { padding: 0; gap: 0; }
+  .pdf-tool-group .icon-button { width: 40px; height: 40px; display: inline-grid; place-items: center; }
+  .pdf-tool-group .pdf-tool-text { min-width: 40px; min-height: 40px; }
+  .pdf-toolbar .seg { min-width: 40px; padding: 0 10px; }
+  /* beside the toggle and zoom there's ~130px: two short lines ("p. 13 of 25 ·" / "Discussion") rather than "p. 13 of…" */
+  .pdf-toolbar .pdf-meta + .spacer { display: none; }      /* the meta takes the free room itself */
+  .pdf-meta { flex: 1 1 0; white-space: normal; line-height: 1.3; display: -webkit-box; -webkit-line-clamp: 2;
+              -webkit-box-orient: vertical; overflow-wrap: anywhere; }
+  .pdf-toolbar > .spacer { display: none; }          /* the meta takes the free space itself */
+}
+@keyframes sheet-up { from { transform: translateY(16px); opacity: 0; } to { transform: none; opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .panel:has(> .pdf-viewer) { animation: none; } }

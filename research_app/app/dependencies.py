@@ -36,6 +36,7 @@ from app.integrations.downloader import SafeDownloader
 from app.integrations.embeddings.cached import CachedEmbedder, shared_memory
 from app.integrations.embeddings.gemini import Embedder, GeminiEmbedder
 from app.integrations.extraction.ocr import OcrMyPdf, find_ocr
+from app.integrations.locate_cache import LocateCache
 from app.integrations.miss_cache import MissCache
 from app.integrations.storage.file_storage import FileStorage, LocalFileStorage
 from app.repositories.llm_call_repository import LlmCallRepository
@@ -59,6 +60,7 @@ from app.services.fulltext_service import FullTextService
 from app.services.health_service import HealthService
 from app.services.job_service import JobService
 from app.services.index_service import IndexService
+from app.services.pdf_view_service import PdfViewService
 from app.services.planning_service import PlanningService
 from app.services.prefilter import semantic_rank_options
 from app.services.research_service import ResearchService
@@ -350,6 +352,13 @@ def get_upload_service() -> UploadService:
     s = get_settings()
     return UploadService(get_file_storage(), session_scope, get_job_service(),
                          max_bytes=s.upload_max_mb * 1024 * 1024, max_per_user=s.upload_max_per_user)
+
+
+def get_pdf_view_service() -> PdfViewService:
+    """The citation viewer: serve a stored PDF, find a quote on its pages (cached in Redis)."""
+    s = get_settings()
+    return PdfViewService(session_scope, get_file_storage(), LocateCache(get_redis()),
+                          memory_mb=min(s.pdf_parse_memory_mb, 1024))
 
 
 def get_upload_processor() -> UploadProcessor:

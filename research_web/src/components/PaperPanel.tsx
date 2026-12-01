@@ -1,7 +1,8 @@
 import {
-  AlertTriangle, ArrowRight, Check, ExternalLink, FileText, Link as LinkIcon, Minus, TrendingDown, TrendingUp, X,
-  type LucideIcon,
+  AlertTriangle, ArrowRight, Check, ExternalLink, FileSearch, FileText, Link as LinkIcon, Minus, TrendingDown, TrendingUp,
+  X, type LucideIcon,
 } from "lucide-react";
+import { usePaperDocument } from "../api/documents";
 import type { Citation, Claim, ReportPaper, ResearchReport } from "../api/types";
 import {
   authorsShort, bareCitation, capitalize, FACT_LIST, highlightParts, paperLink, parseQuality, STANCE_TEXT, studyName,
@@ -9,10 +10,11 @@ import {
 } from "../lib/format";
 import { safeUrl } from "../lib/url";
 import { CopyButton } from "./CopyButton";
+import type { PdfTarget } from "./pdf/CitationViewer";
 import { TrustDots } from "./TrustDots";
 
 type Props = { report: ResearchReport; paper: ReportPaper; onClose: () => void; onOpen: (rank: number) => void;
-               highlight?: Citation | null };
+               highlight?: Citation | null; onViewPdf?: (target: PdfTarget, trigger: HTMLElement) => void };
 
 const DIRECTION: Record<Claim["direction"], { icon: LucideIcon; text: string; tone: string }> = {
   increase: { icon: TrendingUp, text: "increased", tone: "up" },
@@ -23,7 +25,7 @@ const DIRECTION: Record<Claim["direction"], { icon: LucideIcon; text: string; to
 };
 
 /** Everything about one paper, from the topic already loaded (no extra request). */
-export function PaperPanel({ report, paper: p, onClose, onOpen, highlight }: Props) {
+export function PaperPanel({ report, paper: p, onClose, onOpen, highlight, onViewPdf }: Props) {
   const link = safeUrl(paperLink(p));               // metadata from outside: http(s) links only
   const pdf = safeUrl(p.paper.pdf_url);
   const s = p.summary?.summary ?? null;
@@ -54,6 +56,7 @@ export function PaperPanel({ report, paper: p, onClose, onOpen, highlight }: Pro
         {p.paper.is_retracted && <strong className="danger"> · RETRACTED</strong>}
       </p>
       <div className="chips">
+        {onViewPdf && <ViewPdfButton report={report} paper={p} onViewPdf={onViewPdf} />}
         {link && <a className="chip" href={link} target="_blank" rel="noreferrer"><ExternalLink size={13} /> Paper</a>}
         {pdf && <a className="chip" href={pdf} target="_blank" rel="noreferrer"><ExternalLink size={13} /> PDF</a>}
         <CopyButton text={p.apa} label="APA" />
@@ -191,6 +194,28 @@ export function PaperPanel({ report, paper: p, onClose, onOpen, highlight }: Pro
         </section>
       )}
     </article>
+  );
+}
+
+/** "View PDF": the stored PDF in the viewer. The report says whether there is one; an older report doesn't, so the
+ *  server is asked (the button shows meanwhile). Hidden when there isn't (the external "PDF" link may still be). */
+function ViewPdfButton({ report, paper: p, onViewPdf }: {
+  report: ResearchReport; paper: ReportPaper; onViewPdf: (target: PdfTarget, trigger: HTMLElement) => void;
+}) {
+  const known = p.pdf !== undefined;
+  const doc = usePaperDocument(p.paper_id, report.topic_id, !known);
+  const documentId = known ? p.document_id : doc.data?.document_id;
+  const pdf = known ? p.pdf : doc.data?.pdf;
+  if (pdf === false || (!known && doc.error)) return null;
+  const open = (trigger: HTMLElement) => onViewPdf({
+    key: `p:${p.paper_id}`, topicId: report.topic_id, paperId: p.paper_id, label: bareCitation(p.in_text),
+    title: p.paper.title, citation: null, documentId, pdf,
+  }, trigger);
+  return (
+    <button type="button" className="chip chip-primary" data-pdf-return onClick={(e) => open(e.currentTarget)}
+            aria-busy={!known && doc.isPending}>
+      <FileSearch size={13} /> View PDF
+    </button>
   );
 }
 

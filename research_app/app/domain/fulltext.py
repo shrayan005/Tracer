@@ -70,3 +70,29 @@ class ExtractionResult(BaseModel):
     scanned: bool = False                              # failed because the PDF has no text layer (OCR may help)
     garbled: bool = False                              # ... or a broken one (old OCR): OCR must replace it
     first_page: str = ""                               # after OCR: page 1's recognised text (for the metadata)
+
+
+# ---------- The PDF viewer: open a stored PDF, find a citation's quote on its pages ----------
+
+class PaperDocument(BaseModel):
+    """The stored file a paper's text came from, as far as THIS user may open it."""
+    document_id: int | None = None   # None: no stored file (abstract only)
+    pdf: bool = False                # True only for a PDF this user may open (False: none, or JATS/PMC XML)
+
+
+class LocateRequest(BaseModel):
+    quote: str = Field(min_length=1, max_length=2000)
+    passage: str | None = Field(default=None, max_length=20000)   # where the quote came from (the fallback)
+
+
+class PdfMatch(BaseModel):
+    page: int                                          # 1-based
+    rects: list[list[float]]                           # [x0, y0, x1, y1] as 0..1 of the page, origin top-left
+    score: float                                       # 1.0 exact; fuzzy / passage: word similarity
+
+
+class PdfLocation(BaseModel):
+    """Where a quote is on a PDF's pages: the pages of the ONE best placement, in reading order."""
+    page_count: int
+    method: Literal["exact", "fuzzy", "passage", "none"]
+    matches: list[PdfMatch] = Field(default_factory=list)

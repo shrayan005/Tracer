@@ -72,7 +72,7 @@ export function AnswerView({ answer, onOpen, live }: { answer: AnswerContent; on
         <div className="sources">
           {sources.map((s) => (
             <button key={s.n} className={s.flagged ? "source flagged-source" : "source"}
-                    onClick={() => onOpen(s.citation.rank ?? null, s.citation)}>
+                    onClick={(e) => onOpen(s.citation.rank ?? null, s.citation, e.currentTarget)}>
               <span className="source-n">{s.n}</span>
               <span className="source-body">
                 <span className="source-head">

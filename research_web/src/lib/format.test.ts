@@ -10,7 +10,7 @@ const paper = (rank: number, title: string, extra: Partial<ReportPaper["paper"]>
   rank, paper_id: rank, relevance: 8, relevance_reason: "", study_type: "lab_experiment",
   trust: { level, label: ["", "very low", "low", "moderate", "high", "very high"][level], reasons: [] },
   base_trust: base === undefined ? null : { level: base, label: ["", "very low", "low", "moderate", "high"][base], reasons: [] },
-  score: 0.5, score_parts: {}, summary: null, apa: "", in_text: "", bibtex_key: "", bibtex: "", analysis: null, uploaded: false,
+  score: 0.5, score_parts: {}, summary: null, apa: "", in_text: "", bibtex_key: "", bibtex: "", analysis: null, uploaded: false, pdf: false,
   paper: { source: "db", title, authors: [], pub_types: [], is_retracted: false, ...extra },
 }) as ReportPaper;
 

@@ -10,6 +10,7 @@ import pytest
 from app.domain.errors import AllProvidersFailed, NotFoundError
 from app.domain.schemas import (Answer, AnswerPart, AnswerSentence, Citation, DraftOutline, OutlineSection,
                                 PaperRecord)
+from app.repositories.document_repository import PaperFiles
 from app.services import draft_pipeline as dp
 from app.services.ask_service import AskService
 from app.services.draft_pipeline import (BatchAnswers, DraftPipeline, Fix, Fixes, LeadSentence, OutlineIdea,
@@ -89,6 +90,10 @@ class FakeDocuments:
 
     async def upload_names(self, user_id, paper_ids):
         return {}
+
+    async def paper_files(self, user_id, paper_ids):
+        # the PDF viewer: paper 10 has a PDF this user may open, paper 20 only its JATS XML
+        return PaperFiles({}, {10: (501, True), 20: (502, False)})
 
 
 RECORDS = {10: PaperRecord(source="x", title="Creatine in older adults", authors=["Adam Brose"], year=2003),
@@ -309,6 +314,10 @@ async def test_write_checks_rewrites_once_removes_what_still_fails_and_polishes(
                                                         "The trial enrolled 47 women."]      # S5 was a repeat
     assert [p["text"] for p in draft.lead] == ["Creatine added 1.4 kg of lean mass in older men."]
     assert draft.lead[0]["citation"]["chunk_id"] == 1
+    # the PDF viewer: each citation knows the paper's stored file (paper 10: a PDF; paper 20: XML only)
+    cited = {p["citation"]["paper_id"]: (p["citation"]["document_id"], p["citation"]["pdf"])
+             for section in draft.sections for p in section["parts"] if p["citation"]}
+    assert cited == {10: (501, True), 20: (502, False)}
     assert draft.references == ["Brose, A. (2003). Creatine in older adults.",
                                 "Gualano, B. (2014). Creatine in women."]
     assert draft.stats == {"sentences": 4, "checked": 4, "flagged": 0, "removed": 1, "rewritten": 1,

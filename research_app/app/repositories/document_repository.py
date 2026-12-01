@@ -1,10 +1,23 @@
 """Data access for documents (stored files) and who may see them."""
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, exists, func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.repositories.models import Document, DocumentSection, UserDocument
+from app.repositories.models import Document, DocumentSection, Paper, Topic, TopicPaper, UserDocument
+
+PDF = "application/pdf"
+
+
+class PaperFiles(dict):
+    """The user's own uploads among some papers ({paper id: filename or None}, as upload_names), plus `.docs`:
+    {paper id: (document id, is a PDF)} for every paper with a stored file THIS user may open. Citations take
+    both (ask_service.Checker); being a dict, it passes through every place that took upload_names before."""
+
+    def __init__(self, names: dict[int, str | None] | None = None,
+                 docs: dict[int, tuple[int, bool]] | None = None):
+        super().__init__(names or {})
+        self.docs: dict[int, tuple[int, bool]] = docs or {}
 
 
 class DocumentRepository:
@@ -80,6 +93,65 @@ class DocumentRepository:
         query = (select(DocumentSection).where(DocumentSection.document_id == document_id)
                  .order_by(DocumentSection.position))
         return list(await self.session.scalars(query))
+
+    # ---------- the PDF viewer: who may open a stored file ----------
+    #
+    # A user may open a document if they uploaded it (user_documents), OR they own a topic that contains the paper
+    # the document belongs to (documents.paper_id; that paper shared, or their own). Everyone else: as if it
+    # didn't exist (the API answers 404, never 403).
+
+    def _in_own_topic(self, user_id: int, paper_id):
+        """SQL: this paper is in one of the user's topics, and is not another user's private paper."""
+        return exists().where(TopicPaper.paper_id == paper_id, TopicPaper.topic_id == Topic.id,
+                              Topic.user_id == user_id, Paper.id == paper_id,
+                              Paper.owner_user_id.is_(None) | (Paper.owner_user_id == user_id))
+
+    async def openable(self, user_id: int, document_id: int) -> Document | None:
+        """The document if this user may open it, else None (missing and forbidden look the same)."""
+        uploaded = exists().where(UserDocument.user_id == user_id, UserDocument.document_id == Document.id)
+        query = select(Document).where(Document.id == document_id,
+                                       uploaded | self._in_own_topic(user_id, Document.paper_id))
+        return await self.session.scalar(query)
+
+    async def paper_docs(self, user_id: int, paper_ids: list[int]) -> dict[int, tuple[int, bool]]:
+        """{paper id: (document id, is a PDF)}: the best stored file of each paper that THIS user may open: a PDF
+        first (extracted before failed), else the XML its text came from. Papers with no such file are left out."""
+        if not paper_ids:
+            return {}
+        rows = list(await self.session.execute(
+            select(UserDocument.paper_id, Document.id, Document.content_type, Document.status)
+            .join(Document, Document.id == UserDocument.document_id)
+            .where(UserDocument.user_id == user_id, UserDocument.paper_id.in_(paper_ids))))
+        rows += list(await self.session.execute(
+            select(Document.paper_id, Document.id, Document.content_type, Document.status)
+            .where(Document.paper_id.in_(paper_ids), self._in_own_topic(user_id, Document.paper_id))))
+        best: dict[int, tuple[tuple, int, bool]] = {}
+        for paper_id, document_id, content_type, status in rows:
+            rank = (content_type != PDF, status == "failed", document_id)
+            if paper_id not in best or rank < best[paper_id][0]:
+                best[paper_id] = (rank, document_id, content_type == PDF)
+        return {pid: (document_id, pdf) for pid, (_, document_id, pdf) in best.items()}
+
+    async def paper_files(self, user_id: int, paper_ids: list[int]) -> PaperFiles:
+        """upload_names + paper_docs in one object (what citations need)."""
+        return PaperFiles(await self.upload_names(user_id, paper_ids), await self.paper_docs(user_id, paper_ids))
+
+    async def paper_visible(self, user_id: int, paper_id: int, topic_id: int | None = None) -> bool:
+        """Is this paper in one of the user's topics (in `topic_id`, if given), or one of their own uploads?"""
+        in_topic = select(TopicPaper.paper_id).join(Topic, Topic.id == TopicPaper.topic_id).join(
+            Paper, Paper.id == TopicPaper.paper_id).where(
+            TopicPaper.paper_id == paper_id, Topic.user_id == user_id,
+            Paper.owner_user_id.is_(None) | (Paper.owner_user_id == user_id))
+        if topic_id is not None:
+            in_topic = in_topic.where(TopicPaper.topic_id == topic_id)
+        elif await self.session.scalar(select(UserDocument.paper_id).where(
+                UserDocument.user_id == user_id, UserDocument.paper_id == paper_id).limit(1)) is not None:
+            return True
+        return await self.session.scalar(in_topic.limit(1)) is not None
+
+    async def upload_name(self, user_id: int, document_id: int) -> str | None:
+        link = await self.get_link(user_id, document_id)
+        return link.original_filename if link else None
 
     async def visible_to(self, user_id: int, document_id: int) -> bool:
         """Open-access files: everyone. Uploads: only users who uploaded them."""

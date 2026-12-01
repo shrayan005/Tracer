@@ -612,9 +612,10 @@ class DraftPipeline:
             await DraftRepository(session).update(draft_id, **fields)
 
     async def _files(self, user_id: int, papers: dict) -> dict:
-        """The user's own uploads among the papers (paper id -> filename), shown on citations like in Ask."""
+        """The user's own uploads among the papers (paper id -> filename), shown on citations like in Ask, and
+        each paper's stored file the user may open (PaperFiles.docs: the citation's PDF viewer)."""
         async with self.unit_of_work() as session:
-            return await DocumentRepository(session).upload_names(user_id, list(papers))
+            return await DocumentRepository(session).paper_files(user_id, list(papers))
 
     async def _chunks(self, chunk_ids: list[int]) -> list[Hit]:
         """Passages by id (those the perspective answers cited), in the given order."""

@@ -23,8 +23,8 @@ from app.config import get_settings
 from app.dependencies import close_resources
 from app.domain.errors import (AuthError, ConflictError, FileTooLargeError, ForbiddenError, InvalidInputError,
                                NotFoundError, NotReadyError, TooManyAttemptsError)
-from app.presentation.api import (ask_controller, auth_controller, drafts_controller, health_controller,
-                                  jobs_controller, topics_controller, uploads_controller)
+from app.presentation.api import (ask_controller, auth_controller, documents_controller, drafts_controller,
+                                  health_controller, jobs_controller, topics_controller, uploads_controller)
 
 
 @asynccontextmanager
@@ -68,6 +68,7 @@ def create_app() -> FastAPI:
     app.include_router(ask_controller.router)
     app.include_router(uploads_controller.router)
     app.include_router(drafts_controller.router)
+    app.include_router(documents_controller.router)
     return app
 
 
