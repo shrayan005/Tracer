@@ -52,6 +52,14 @@ OVERLAP_CAP = 12             # the "many scattered words" bonus is capped
 CITATION_SOURCE = "citations"   # snowball.py's found_by source: one entry per seed paper pointing to a candidate
 CITATION_WEIGHT = 4.0        # per seed pointing to a paper
 CITATION_CAP = 3             # seeds counted at most
+# Shared foundations (1 Dec 2026): "Attention Is All You Need" was found by citation chasing for the topic
+# "transformer" (7 of 12 seed papers cite it, 128k citations) but ranked #113 of 333 by words (its title has no
+# query word; the citation term above counts 3 seeds at most, halved without a title match) and never reached
+# screening. A paper most of the field's best papers cite is a foundation whatever its title says: up to
+# CONSENSUS_MAX of them, each cited by >= CONSENSUS_LINKS seed papers, go first in the screening order (the
+# LLM still judges them: an off-topic classic, e.g. an optimizer paper every field cites, is screened out).
+CONSENSUS_LINKS = 4          # of ~12 seeds (snowball.py): a third of the field's best papers cite it
+CONSENSUS_MAX = 5            # promoted at most per run (they cost a screening place each)
 SEMANTIC_WEIGHT = 1.0        # combined ranking: similarity weight vs the word score, both standardised (config.py
                              # SEMANTIC_RANK_*: creatine top-60 gold 21 -> 23 of 25, top-20 7 -> 9; weights 0.5-2 tie)
 
@@ -85,10 +93,24 @@ def word_scores(candidates: list[Candidate], queries: list[str]) -> list[float]:
 
 
 def prefilter(candidates: list[Candidate], queries: list[str], keep: int = 40) -> list[Candidate]:
-    """Rank candidates by cheap word signals and keep the top `keep`."""
+    """Rank candidates by cheap word signals and keep the top `keep` (shared foundations first)."""
     scores = word_scores(candidates, queries)
     order = sorted(range(len(candidates)), key=lambda i: scores[i], reverse=True)
-    return [candidates[i] for i in order[:keep]]
+    return promote_foundations([candidates[i] for i in order])[:keep]
+
+
+def seed_links(candidate: Candidate) -> int:
+    """How many seed papers of citation chasing point to this candidate (cite it, or are cited by it)."""
+    return sum(1 for f in candidate.found_by if f.source == CITATION_SOURCE)
+
+
+def promote_foundations(ranked: list[Candidate], min_links: int = CONSENSUS_LINKS,
+                        most: int = CONSENSUS_MAX) -> list[Candidate]:
+    """`ranked` (best first) with its shared foundations moved to the front: the candidates pointed to by at
+    least `min_links` seed papers, the most-linked first, at most `most`. Everything else keeps its order."""
+    core = sorted((c for c in ranked if seed_links(c) >= min_links), key=seed_links, reverse=True)[:most]
+    chosen = {id(c) for c in core}
+    return core + [c for c in ranked if id(c) not in chosen]
 
 
 def _standardise(values: list[float]) -> list[float]:
@@ -168,4 +190,4 @@ async def rank_for_screening(candidates: list[Candidate], queries: list[str], ke
     pool_candidates = [candidates[i] for i in head]
     ranked = semantic_prefilter(pool_candidates, queries, sims, keep=len(pool_candidates), weight=weight)
     ranked += [candidates[i] for i in by_words[len(head):]]
-    return Ranking(ranked[:keep], semantic=True, embedded=len(head))
+    return Ranking(promote_foundations(ranked)[:keep], semantic=True, embedded=len(head))
