@@ -8,8 +8,9 @@ Pure code (no LLM, no database): deterministic, explainable, easy to test.
 3. Balanced:  best score first -> a SHORTLIST, but near-duplicates of a picked paper wait, at most
               MAX_REVIEW_SHARE of the places go to reviews while primary studies are left, and one place among
               the final ones is kept for the best relevant systematic review / meta-analysis (if there is one).
-4. Full text: from the shortlist, papers whose full text we could actually READ come first; abstract-only
-              papers only fill places that are left (prefer_full_text, after the full texts were fetched).
+4. Full text: from a slightly bigger pool, a paper whose full text we could actually READ may take the place
+              of an abstract-only one, but only if it is nearly as good (score margin), never one of the best
+              places and never the only systematic review (prefer_full_text, after the full texts were fetched).
 """
 
 from dataclasses import dataclass, field
@@ -188,10 +189,12 @@ def why_not_picked(s: ScoredPaper, picked: list[ScoredPaper], max_reviews: int |
 def select_best(papers: list[PaperRecord], screenings: dict[int, PaperScreening],
                 field: FieldFamily = "general", k_max: int = 10, k_min: int = 5,
                 today: date | None = None, signals: dict[int, SearchSignals] | None = None,
-                k_final: int | None = None) -> Selection:
+                k_final: int | None = None, review_places: int | None = None) -> Selection:
     """Entry point: trust -> gate -> score -> balanced pick. `screenings` is the output of ScreeningService.screen.
     `signals`: search_signals() per index (missing: all 0). `k_final`: how many of the `k_max` picked are kept in
-    the end (the review floor applies to them; default k_max)."""
+    the end (the review floor applies to them; default k_max). `review_places`: the places the review limit is a
+    share of (default k_max): a bigger full-text pool keeps the shortlist's limit, so its first places stay the
+    same (the pick is greedy) and no extra review gets in through the pool."""
     warnings: list[str] = []
     scored: list[ScoredPaper] = []
     for i, screening in screenings.items():
@@ -210,7 +213,7 @@ def select_best(papers: list[PaperRecord], screenings: dict[int, PaperScreening]
     if len(passing) < k_min:
         warnings.append(f"only {len(passing)} relevant papers found; try a broader topic")
 
-    cap = review_cap(k_max) if MAX_REVIEW_SHARE < 1 else None
+    cap = review_cap(review_places or k_max) if MAX_REVIEW_SHARE < 1 else None
     picked = select_diverse(passing, k_max, max_reviews=cap, review_floor_at=min(k_final or k_max, k_max))
     chosen = {s.index for s in picked}
     passed_over = {s.index: why_not_picked(s, picked, cap) for s in passing if s.index not in chosen}
@@ -234,16 +237,102 @@ def selection_stats(shortlist: Selection, picked: list[ScoredPaper], limit: int 
     }
 
 
-def prefer_full_text(shortlist: list[ScoredPaper], with_text: set[int], k: int) -> Selection:
-    """The final `k` papers from a shortlist (best first). `with_text`: indexes of the papers whose full text
-    was downloaded AND extracted. Those come first; the best abstract-only papers fill the places left, with a
-    warning. The shortlist's order is kept, so the rank still means "best", not "has full text"."""
-    readable = [s.index for s in shortlist if s.index in with_text][:k]
-    fill = [s.index for s in shortlist if s.index not in with_text][:k - len(readable)]
-    chosen = set(readable) | set(fill)
-    picked = [s for s in shortlist if s.index in chosen]
+@dataclass
+class Swap:
+    """One full-text paper that took the place of an abstract-only one (prefer_full_text)."""
+    taken: ScoredPaper        # has a readable full text, from below the best k
+    dropped: ScoredPaper      # abstract only, was among the best k
+
+    @property
+    def gap(self) -> float:
+        return round(self.dropped.score - self.taken.score, 4)
+
+
+@dataclass
+class FullTextPick(Selection):
+    swaps: list[Swap] = field(default_factory=list)
+    blocked: int = 0          # full-text papers in the pool that were NOT swapped in (margin / protected places)
+
+
+def _keeps_review_floor(s: ScoredPaper, picked: list[ScoredPaper], incoming: ScoredPaper) -> bool:
+    """True if dropping `s` would remove the picks' only systematic review / meta-analysis (the review floor of
+    select_diverse puts one there for context; a swap must not quietly undo that)."""
+    floor_type = FLOOR_REVIEW_TYPES
+    return (REVIEW_FLOOR_RELEVANCE is not None and s.screening.study_type in floor_type
+            and incoming.screening.study_type not in floor_type
+            and not any(p is not s and p.screening.study_type in floor_type for p in picked))
+
+
+# Full-text pool + margin (1 Dec 2026, offline replay of the 4 runs whose pool and scores are stored: topics
+# 9096/9196/9593/9594, sports science; full text known from stored documents + the Redis miss cache). The old rule
+# (12 papers, full text always wins) gave 7 full texts in 4x10 picks. Pool papers 13-16 were never looked up, so
+# their full text is unknown: at the rate measured among looked-up papers (12-25%) the pool of 16 with margin 0.04
+# and the best 5 places kept gives ~9.0 (upper bound, all unknown = full text: 15); 0 more on known data alone.
+# Cost: mean score of the 10 -0.0016, largest gap 0.039, LLM relevance unchanged (mean 8.6, min 7). Margin 0.03
+# gave ~7.8, 0.05 ~9.2 (gap up to 0.048), none ~9.2 (gap 0.063); a pool of 20 adds nothing at 0.04.
+def prefer_full_text(pool: list[ScoredPaper], with_text: set[int], k: int, *, margin: float | None = None,
+                     keep_top: int = 0) -> FullTextPick:
+    """The final `k` papers from a pool (best first, as select_best ordered it). `with_text`: indexes of the
+    papers whose full text was downloaded AND extracted.
+    Start from the best `k`. Then each full-text paper below them (best first) takes the place of the
+    LOWEST-scored abstract-only paper among the picks, but only if it is nearly as good: its score at most
+    `margin` below that paper's (None = no limit: full text always wins, the old rule). The best `keep_top`
+    places and the picks' only systematic review / meta-analysis (the review floor) are never given away.
+    The pool's order is kept, so the rank still means "best", not "has full text"; abstract-only papers left in
+    the final `k` get a warning."""
+    picked = list(pool[:k])
+    order = {s.index: n for n, s in enumerate(pool)}
+    swaps: list[Swap] = []
+    blocked = 0
+    for s in pool[k:]:
+        if s.index not in with_text:
+            continue
+        out = min((p for p in picked[keep_top:] if p.index not in with_text and not _keeps_review_floor(p, picked, s)),
+                  key=lambda p: (p.score, -order[p.index]), default=None)
+        if out is None or (margin is not None and out.score - s.score > margin + 1e-9):
+            blocked += 1
+            continue
+        picked.remove(out)
+        picked.append(s)                       # pool order: everything below the best k comes after them
+        swaps.append(Swap(taken=s, dropped=out))
+    picked.sort(key=lambda p: order[p.index])
+    readable = sum(p.index in with_text for p in picked)
     warnings = []
-    if fill:
-        warnings.append(f"only {len(readable)} of {len(picked)} selected papers have a readable free full text; "
-                        f"{len(fill)} are abstract only")
-    return Selection(picked=picked, warnings=warnings)
+    if readable < len(picked):
+        warnings.append(f"only {readable} of {len(picked)} selected papers have a readable free full text; "
+                        f"{len(picked) - readable} are abstract only")
+    return FullTextPick(picked=picked, warnings=warnings, swaps=swaps, blocked=blocked)
+
+
+def full_text_wanted(pool: list[ScoredPaper], with_text: set[int], k: int, *, start: int,
+                     margin: float | None = None, keep_top: int = 0) -> list[ScoredPaper]:
+    """The papers of pool[start:] worth a full-text lookup, once the full texts of pool[:start] are known
+    (`with_text`): only those that could still take a place in prefer_full_text, i.e. scored at most `margin`
+    below the lowest abstract-only paper that may still be given away. None if every such place is taken
+    by a full text already (e.g. a computer-science topic where nearly everything is open access): then the
+    bigger pool costs no lookup at all. A paper's own full text cannot change this bound (it only rises
+    with each swap), so nothing that could be swapped in is skipped."""
+    if start >= len(pool):
+        return []
+    first = prefer_full_text(pool[:start], with_text, k, margin=margin, keep_top=keep_top).picked
+    open_places = [p.score for p in first[keep_top:] if p.index not in with_text]
+    if not open_places:
+        return []
+    bound = min(open_places) - (margin if margin is not None else float("inf"))
+    return [s for s in pool[start:] if s.score >= bound - 1e-9]
+
+
+def full_text_stats(pick: FullTextPick, pool: list[ScoredPaper], with_text: set[int], looked_up: set[int], k: int,
+                    margin: float | None, keep_top: int) -> dict:
+    """For run_stats: enough to replay the full-text pick offline later (which pool places were looked up and
+    which had a readable full text, what was swapped and at what score cost). The pool's scores themselves are
+    in selection.shortlist (same places)."""
+    return {
+        "pool": len(pool), "k": k, "margin": margin, "keep_top": keep_top,
+        "looked_up_places": [n for n, s in enumerate(pool, 1) if s.index in looked_up],
+        "with_text_places": [n for n, s in enumerate(pool, 1) if s.index in with_text],
+        "swaps": [{"taken": s.taken.paper.title[:80], "taken_score": s.taken.score,
+                   "dropped": s.dropped.paper.title[:80], "dropped_score": s.dropped.score, "gap": s.gap}
+                  for s in pick.swaps],
+        "blocked": pick.blocked,
+    }

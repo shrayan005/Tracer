@@ -4,9 +4,12 @@ Full-text fetcher (step 4.3): get ONE stored copy of a paper's full text.
     already stored for this paper?  -> reuse it (no download at all)
     stored but unreadable?          -> skip it for good (abstract only; `fetch --retry` tries again)
     failed permanently recently?    -> skip it (remembered in Redis for 24 h, step 4.7)
-    else: links = finder.find_links(paper)            (step 4.2, best first)
+    else: links = finder.find(paper)                  (step 4.2, best first)
           try each link with the SafeDownloader       (first one that works wins)
           fingerprint (SHA-256) -> save to FileStorage -> row in `documents`
+
+A paper is remembered as "no free full text" only if every failure was permanent AND every lookup answered:
+a lookup that timed out (or a 5xx) may have hidden the one link that works, so the next run must try again.
 
 Same bytes = same fingerprint = stored once, even if two papers or two users lead to the same file.
 The file is saved BEFORE the database row: if the row fails, the file is just an unused copy that
@@ -19,7 +22,7 @@ from typing import Protocol
 from app.common.logging import get_logger
 from app.common.tracing import slot, span
 from app.domain.errors import DownloadError
-from app.domain.schemas import FetchResult, FullTextLink, PaperRecord
+from app.domain.schemas import FetchResult, FoundLinks, PaperRecord
 from app.integrations.downloader import Downloaded, Kind
 from app.integrations.miss_cache import is_permanent
 from app.integrations.storage.file_storage import FileStorage, make_key, sha256_of
@@ -29,8 +32,8 @@ from app.repositories.session import UnitOfWork
 log = get_logger(__name__)
 
 
-class LinkFinder(Protocol):
-    async def find_links(self, paper: PaperRecord) -> list[FullTextLink]: ...
+class LinkFinder(Protocol):                   # FullTextFinder (or a fake in tests)
+    async def find(self, paper: PaperRecord) -> FoundLinks: ...
 
 
 class Downloader(Protocol):
@@ -63,10 +66,13 @@ class FullTextFetcher:
                 return FetchResult(paper_id=paper_id, failures=[f"skipped, failed recently: {reason}"])
 
         failures: list[str] = []
-        for link in await self.finder.find_links(paper):
+        found = await self.finder.find(paper)
+        for link in found.links:
             try:
-                downloaded = (await self.downloader.download_via_landing(link.url) if link.kind == "landing"
-                              else await self.downloader.download(link.url, link.kind))
+                # one 'http' span per link (host + path only): the job timeline shows which routes were tried
+                with span(f"download {link.via}", kind="http", source=link.via, path=_host_and_path(link.url)):
+                    downloaded = (await self.downloader.download_via_landing(link.url) if link.kind == "landing"
+                                  else await self.downloader.download(link.url, link.kind))
             except DownloadError as e:
                 failures.append(f"{link.via}: {e.reason}")
                 continue
@@ -75,7 +81,8 @@ class FullTextFetcher:
                                url=downloaded.final_url, size_bytes=len(downloaded.data), failures=failures)
         if not failures:
             failures.append("no free full text found")
-        if self.misses is not None and is_permanent(failures):
+        failures += found.lookup_failures                     # e.g. "unpaywall lookup: timed out after 23s"
+        if self.misses is not None and is_permanent(failures) and not found.incomplete:
             await self.misses.remember(paper_id, "; ".join(failures))
         return FetchResult(paper_id=paper_id, failures=failures)
 
@@ -126,3 +133,8 @@ class FullTextFetcher:
             log.info("stored full text for paper %d: %s, %d KB", paper_id, downloaded.kind,
                      len(downloaded.data) // 1024)
             return document.id
+
+
+def _host_and_path(url: str) -> str:
+    """'https://repo.org/a.pdf?token=x' -> 'repo.org/a.pdf' (for the timeline: a query can hold a key)."""
+    return url.split("://", 1)[-1].split("?", 1)[0][:120]

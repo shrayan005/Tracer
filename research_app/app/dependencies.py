@@ -26,6 +26,8 @@ from app.services.snowball import CitationChaser
 from app.integrations.llm.providers import build_providers
 from app.integrations.sources.arxiv import ArxivClient
 from app.integrations.sources.base import SourceClient
+from app.integrations.sources.core import CoreClient
+from app.integrations.sources.core import auth_headers as core_auth_headers
 from app.integrations.sources.europepmc import EuropePmcClient
 from app.integrations.sources.ncbi_pmc import MIN_INTERVAL_S, MIN_INTERVAL_WITH_KEY_S, NcbiPmcClient, NcbiRateLimit
 from app.integrations.sources.pubmed import PubMedClient
@@ -57,6 +59,7 @@ from app.services.draft_service import DraftService
 from app.services.extraction_service import ExtractionService
 from app.services.fulltext_fetcher import FullTextFetcher
 from app.services.fulltext_finder import FullTextFinder
+from app.services.fulltext_refresh import DbStore, FullTextRefresher
 from app.services.fulltext_service import FullTextService
 from app.services.health_service import HealthService
 from app.services.job_service import JobService
@@ -279,6 +282,9 @@ def get_research_service() -> ResearchService:
                            screen_first=settings.screen_first, screen_step=settings.screen_step,
                            select_max=settings.select_max, select_min=settings.select_min,
                            fulltext_shortlist=settings.fulltext_shortlist,
+                           fulltext_pool_extra=settings.fulltext_pool_extra,
+                           fulltext_swap_margin=settings.fulltext_swap_margin,
+                           fulltext_keep_top_share=settings.fulltext_keep_top_share,
                            fulltext=get_fulltext_service() if settings.fulltext_enabled else None,
                            synthesis=get_synthesis_service() if settings.analysis_enabled else None,
                            indexer=get_index_service() if settings.index_enabled else None,
@@ -357,15 +363,19 @@ def get_synthesis_service() -> SynthesisService:
 
 def get_fulltext_finder() -> FullTextFinder:
     """NCBI PubMed Central (unless NCBI_PMC_FULLTEXT=false) + Unpaywall (only if UNPAYWALL_EMAIL is set)
-    + Europe PMC (only if EUROPEPMC_FULLTEXT=true)."""
+    + Europe PMC (only if EUROPEPMC_FULLTEXT=true) + OpenAlex open-access locations (unless OPENALEX_FULLTEXT=false)
+    + CORE (only if CORE_API_KEY is set)."""
     settings = get_settings()
     http = get_http_client()
     timeout = settings.fulltext_lookup_timeout_seconds
     unpaywall = UnpaywallClient(http, settings.unpaywall_email, timeout=timeout) if settings.unpaywall_email else None
     europepmc = EuropePmcClient(http, timeout=timeout) if settings.europepmc_fulltext else None
     ncbi = NcbiPmcClient(http, timeout=timeout, limiter=get_ncbi_limit()) if settings.ncbi_pmc_fulltext else None
+    openalex = (OpenAlexClient(http, api_key=settings.openalex_api_key, timeout=timeout)
+                if settings.openalex_fulltext else None)
+    core = CoreClient(http, settings.core_api_key, timeout=timeout) if settings.core_api_key else None
     return FullTextFinder(europepmc, unpaywall, lookup_timeout_s=timeout, pmc_xml=settings.europepmc_fulltext,
-                          ncbi=ncbi)
+                          ncbi=ncbi, openalex=openalex, core=core)
 
 
 def get_file_storage() -> FileStorage:
@@ -376,7 +386,10 @@ def get_file_storage() -> FileStorage:
 def get_fulltext_fetcher() -> FullTextFetcher:
     settings = get_settings()
     downloader = SafeDownloader(get_http_client(), max_bytes=settings.download_max_mb * 1024 * 1024,
-                                timeout_s=settings.download_timeout_seconds)
+                                timeout_s=settings.download_timeout_seconds,
+                                read_timeout_s=settings.download_read_timeout_seconds,
+                                host_headers=core_auth_headers(settings.core_api_key) if settings.core_api_key
+                                else None)                         # CORE's key goes to api.core.ac.uk only
     misses = MissCache(get_redis(), ttl_seconds=int(settings.fulltext_miss_ttl_hours * 3600))
     return FullTextFetcher(get_fulltext_finder(), downloader, get_file_storage(), session_scope,
                            max_parallel=settings.download_max_parallel, misses=misses)
@@ -434,6 +447,14 @@ def get_gap_service() -> GapService:
 
 def get_fulltext_service() -> FullTextService:
     return FullTextService(get_fulltext_fetcher(), get_extraction_service(), session_scope)
+
+
+def get_fulltext_refresher() -> FullTextRefresher:
+    """`cli fulltext refresh`: full text for existing topics' abstract-only papers, and their results updated."""
+    research = get_research_service()
+    return FullTextRefresher(get_fulltext_fetcher(), get_extraction_service(), research.reader,
+                             DbStore(session_scope), load=research.load, synthesis=research.synthesis,
+                             indexer=research.indexer)
 
 
 # ---------- login (step 7.3) ----------

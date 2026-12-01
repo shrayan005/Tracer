@@ -10,7 +10,12 @@ The URLs come from outside (APIs today, users tomorrow), so every download is tr
                because an automatic redirect could jump to a private address unchecked.
   Size limit   streamed in pieces; stops as soon as it passes the limit (a 5 GB "PDF" is refused
                without ever being held in memory).
-  Time limit   one deadline for the whole download, redirects included.
+  Time limit   one deadline for the whole download, redirects included, and a limit on each wait for bytes.
+  One retry    a dropped connection, a stalled read or an HTTP 5xx is tried once more after a short pause
+               (1 Dec 2026: 2-3 of 22 failed open-access papers failed on a ReadTimeout). Not retried: HTTP 4xx,
+               a bot-check page (HTTP 202), a page instead of a PDF (asking again changes nothing), and the whole
+               deadline running out (a second try would double a 60 s wait; the paper is not remembered as a miss,
+               so the next run tries again anyway). Nothing here gets around a bot check or a paywall.
   Type check   the bytes must really be what we expected: a PDF starts with "%PDF-", JATS XML with
                "<?xml"/"<article". Publishers often answer with an HTML login page instead.
 
@@ -31,6 +36,7 @@ from urllib.parse import urljoin, urlsplit
 
 import httpx
 
+from app.common.tracing import wait as traced_wait
 from app.domain.errors import DownloadError
 from app.integrations.sources.base import USER_AGENT
 
@@ -59,30 +65,47 @@ async def system_resolver(host: str, port: int) -> list[str]:
 
 class SafeDownloader:
     def __init__(self, client: httpx.AsyncClient, *, max_bytes: int = 50 * 1024 * 1024,
-                 timeout_s: float = 60.0, resolver: Resolver = system_resolver):
+                 timeout_s: float = 60.0, resolver: Resolver = system_resolver, read_timeout_s: float = 20.0,
+                 retries: int = 1, retry_pause_s: float = 2.0, host_headers: dict[str, dict[str, str]] | None = None):
         self.client = client              # the SHARED async HTTP client (redirects handled here, by hand)
         self.max_bytes = max_bytes
-        self.timeout_s = timeout_s
+        self.timeout_s = timeout_s        # one deadline per attempt, redirects (and a landing page) included
         self.resolver = resolver          # injectable: tests use a fake DNS
+        # each wait to connect / for the next bytes. The shared client's default is httpx's 5 s, which slow
+        # publisher and repository pages missed (ReadTimeout); the whole download still has timeout_s
+        self.read_timeout = httpx.Timeout(read_timeout_s, connect=min(read_timeout_s, 10.0))
+        self.retries = retries            # extra tries after a temporary failure (see the module docstring)
+        self.retry_pause_s = retry_pause_s
+        # extra headers for ONE exact host, e.g. CORE's API key for api.core.ac.uk (core.auth_headers). Checked on
+        # every hop: a redirect to another host never carries them. The User-Agent stays ours.
+        self.host_headers = host_headers or {}
 
     async def download(self, url: str, expect: Kind) -> Downloaded:
-        try:
-            return await asyncio.wait_for(self._download(url, expect), timeout=self.timeout_s)
-        except TimeoutError:
-            raise DownloadError(url, f"timed out after {self.timeout_s:.0f}s") from None
-        except httpx.HTTPError as e:
-            raise DownloadError(url, f"network error: {type(e).__name__}") from e
+        return await self._with_retry(url, lambda: self._download(url, expect))
 
     async def download_via_landing(self, url: str) -> Downloaded:
         """An open-access LANDING page (no direct PDF link known): read the PDF address the page itself publishes
         for indexers (<meta name="citation_pdf_url">, the Google Scholar tag used by repositories and journal
         platforms), then download that PDF. Same safety checks and one deadline for both requests."""
-        try:
-            return await asyncio.wait_for(self._via_landing(url), timeout=self.timeout_s)
-        except TimeoutError:
-            raise DownloadError(url, f"timed out after {self.timeout_s:.0f}s") from None
-        except httpx.HTTPError as e:
-            raise DownloadError(url, f"network error: {type(e).__name__}") from e
+        return await self._with_retry(url, lambda: self._via_landing(url))
+
+    async def _with_retry(self, url: str, attempt: Callable[[], Awaitable[Downloaded]]) -> Downloaded:
+        """attempt() under the deadline; once more after a temporary failure (network error, HTTP 5xx)."""
+        for number in range(self.retries + 1):
+            try:
+                return await asyncio.wait_for(attempt(), timeout=self.timeout_s)
+            except TimeoutError:
+                raise DownloadError(url, f"timed out after {self.timeout_s:.0f}s") from None
+            except httpx.HTTPError as e:                 # connection refused/reset, ReadTimeout, ConnectTimeout...
+                error = DownloadError(url, f"network error: {type(e).__name__}", retryable=True)
+                error.__cause__ = e
+            except DownloadError as e:
+                if not e.retryable:
+                    raise
+                error = e
+            if number < self.retries:
+                await traced_wait(asyncio.sleep, self.retry_pause_s, f"download retry ({error.reason})")
+        raise error
 
     async def _via_landing(self, url: str) -> Downloaded:
         # the full file limit, not the page cap: a landing URL often redirects straight to a PDF bigger than a
@@ -100,16 +123,17 @@ class SafeDownloader:
         page_max_bytes: the smaller cap for anything that is NOT a PDF (checked once its first bytes are in)."""
         for _ in range(MAX_REDIRECTS + 1):
             await self._check_url(url)
-            async with self.client.stream("GET", url, follow_redirects=False,
-                                          headers={"User-Agent": USER_AGENT}) as response:
+            headers = {**self.host_headers.get(urlsplit(url).hostname or "", {}), "User-Agent": USER_AGENT}
+            async with self.client.stream("GET", url, follow_redirects=False, timeout=self.read_timeout,
+                                          headers=headers) as response:
                 if response.is_redirect:
                     location = response.headers.get("location")
                     if not location:
                         raise DownloadError(url, "redirect without a location")
                     url = urljoin(url, location)              # relative redirects are allowed
                     continue                                  # the new URL is checked at the loop start
-                if response.status_code != 200:
-                    raise DownloadError(url, f"HTTP {response.status_code}")
+                if response.status_code != 200:                 # 202 = a bot-check page: given up, not worked around
+                    raise DownloadError(url, f"HTTP {response.status_code}", retryable=response.status_code >= 500)
                 return await self._read_limited(response, url, page_max_bytes), url
         raise DownloadError(url, f"more than {MAX_REDIRECTS} redirects")
 

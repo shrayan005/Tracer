@@ -11,7 +11,7 @@ from sqlalchemy.pool import NullPool
 
 from app.config import get_settings
 from app.domain.errors import DownloadError
-from app.domain.schemas import FullTextLink, PaperRecord
+from app.domain.schemas import FoundLinks, FullTextLink, PaperRecord
 from app.integrations.downloader import Downloaded
 from app.integrations.storage.file_storage import LocalFileStorage, make_key, sha256_of
 from app.repositories.document_repository import DocumentRepository
@@ -38,12 +38,13 @@ async def session():
 
 
 class FakeFinder:
-    def __init__(self, links):
+    def __init__(self, links, lookup_failures=(), incomplete=False):
         self.links, self.calls = links, 0
+        self.lookup_failures, self.incomplete = list(lookup_failures), incomplete
 
-    async def find_links(self, paper):
+    async def find(self, paper):
         self.calls += 1
-        return self.links
+        return FoundLinks(links=self.links, lookup_failures=self.lookup_failures, incomplete=self.incomplete)
 
 
 class FakeDownloader:
@@ -177,6 +178,38 @@ async def test_temporary_failure_is_not_remembered(session, tmp_path):
                                   FakeDownloader({"https://epmc/x.xml": "timed out after 60s"}), misses)
     await fetcher.fetch(paper.id, PaperRecord(source="x", title="T"))
     assert misses.data == {}                                              # will be tried again next run
+
+
+async def test_a_lookup_that_timed_out_is_never_remembered_as_no_full_text(session, tmp_path):
+    """1 Dec 2026: an Unpaywall lookup timing out left no links, and "no free full text found" looked permanent:
+    the paper was skipped for 24 h although a retry found its PDF."""
+    paper = await PaperRepository(session).add(Paper(title="Unpaywall slow"))
+    misses = FakeMisses()
+    finder = FakeFinder([], lookup_failures=["unpaywall lookup: timed out after 23s"], incomplete=True)
+    result = await fetcher_with_misses(session, tmp_path, finder, FakeDownloader({}), misses) \
+        .fetch(paper.id, PaperRecord(source="x", title="T"))
+    assert result.failures == ["no free full text found", "unpaywall lookup: timed out after 23s"]
+    assert misses.data == {}                                              # tried again next run
+
+
+async def test_an_incomplete_lookup_is_not_remembered_even_if_every_link_failed_for_good(session, tmp_path):
+    paper = await PaperRepository(session).add(Paper(title="Publisher 403, CORE was down"))
+    links = [FullTextLink(kind="pdf", url="https://pub/a.pdf", via="metadata")]
+    misses = FakeMisses()
+    finder = FakeFinder(links, lookup_failures=["core lookup: not JSON (text/html)"], incomplete=True)
+    result = await fetcher_with_misses(session, tmp_path, finder, FakeDownloader({"https://pub/a.pdf": "HTTP 403"}),
+                                       misses).fetch(paper.id, PaperRecord(source="x", title="T"))
+    assert result.failures == ["metadata: HTTP 403", "core lookup: not JSON (text/html)"]
+    assert misses.data == {}
+
+
+async def test_a_permanent_lookup_failure_does_not_stop_remembering(session, tmp_path):
+    paper = await PaperRepository(session).add(Paper(title="Bad DOI"))
+    misses = FakeMisses()
+    finder = FakeFinder([], lookup_failures=["unpaywall lookup: HTTP 422: bad DOI"], incomplete=False)
+    await fetcher_with_misses(session, tmp_path, finder, FakeDownloader({}), misses) \
+        .fetch(paper.id, PaperRecord(source="x", title="T"))
+    assert misses.data[paper.id] == "no free full text found; unpaywall lookup: HTTP 422: bad DOI"
 
 
 # ---------- an unreadable stored file is not downloaded (and OCR'd) again every run (30 Nov 2026) ----------

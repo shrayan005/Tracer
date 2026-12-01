@@ -80,10 +80,11 @@ class SourceError(AppError):
 class DownloadError(AppError):
     """A full-text download was refused or failed (blocked address, too big, not a PDF, HTTP error...)."""
 
-    def __init__(self, url: str, reason: str):
+    def __init__(self, url: str, reason: str, retryable: bool = False):
         super().__init__(f"{reason} ({url[:120]})")
         self.url = url
         self.reason = reason
+        self.retryable = retryable    # a server problem (HTTP 5xx, a dropped connection): worth one more try
 
 
 # ---------- Lookup errors ----------

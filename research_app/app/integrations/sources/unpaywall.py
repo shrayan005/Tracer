@@ -28,17 +28,20 @@ class UnpaywallResult:
 class UnpaywallClient:
     name = "unpaywall"
 
-    def __init__(self, client: httpx.AsyncClient, email: str, timeout: float = 30):
+    def __init__(self, client: httpx.AsyncClient, email: str, timeout: float = 30, retries: int = 1):
         self.client = client          # the SHARED async HTTP client
         self.email = email
         self.timeout = timeout
+        # one retry on a timeout / network error / HTTP 5xx or 429 (1 Dec 2026: the lookup itself hit ReadTimeouts);
+        # the finder's deadline leaves room for it
+        self.retries = retries
 
     async def lookup(self, doi: str) -> UnpaywallResult:
         """Free copies Unpaywall knows for a DOI. Empty result if none (or the DOI is unknown)."""
         url = f"{BASE_URL}/{quote(doi, safe='/')}"
         try:
             response = await http_get(self.client, self.name, url, params={"email": self.email},
-                                      timeout=self.timeout, retries=0)
+                                      timeout=self.timeout, retries=self.retries)
         except SourceError as e:
             if e.status == 404:                      # DOI unknown to Unpaywall: not an error for us
                 return UnpaywallResult()

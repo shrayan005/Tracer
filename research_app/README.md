@@ -111,6 +111,7 @@ Errors are the same everywhere: 401 not logged in · 404 missing **or another us
 | `FULLTEXT_SHORTLIST` | 12 | best papers whose free full text is tried; the final pick prefers the ones it could read |
 | `FULLTEXT_ENABLED` · `ANALYSIS_ENABLED` · `INDEX_ENABLED` | true | the optional pipeline stages |
 | `UNPAYWALL_EMAIL` | – | required to use Unpaywall (finds legal free copies) |
+| `CORE_API_KEY` · `OPENALEX_FULLTEXT` | – · true | CORE repository full texts (free key from core.ac.uk); OpenAlex's open-access copies as extra links |
 | `ENABLED_SOURCES` / `EUROPEPMC_FULLTEXT` | openalex, arxiv, semantic_scholar / false | search sources; Europe PMC is off (often down) |
 | `EMBEDDING_MODEL` | gemini-embedding-001 (768 dims, fixed by the DB column) | embeddings for questions |
 | `DAILY_TOKEN_BUDGET` | 250000 | LLM tokens per user per UTC day (embeddings not counted); 0 = no limit |

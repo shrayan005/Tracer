@@ -109,6 +109,14 @@ class Settings(BaseSettings):
     select_max: int = 10                         # most papers in the final selection
     fulltext_shortlist: int = 12                 # best papers whose full text is tried; the final pick
                                                  # prefers those we could read (measured: ~40-60% have one)
+    # Full-text pool (1 Dec 2026, offline replay of the 4 runs with a stored pool, see selection.prefer_full_text):
+    # papers just below the shortlist are looked up too, and one with a readable full text may take an abstract-
+    # only paper's place if its score is at most fulltext_swap_margin lower. Only pool papers that could still
+    # pass the margin are looked up (0 extra lookups when the 10 already have full text), at most this many.
+    fulltext_pool_extra: int = 4                 # 0 = the old shortlist only
+    fulltext_swap_margin: float = 0.04           # most score a swap may cost (0.04 = one trust level, or 0.8 of
+                                                 # one 0-10 relevance point); 1.0 = full text always wins (old)
+    fulltext_keep_top_share: float = 0.5         # this share of the final places (best first) is never swapped
     select_min: int = 5                          # fewer than this -> relax the gate + warn
     summary_max_parallel: int = 2                # summary LLM calls at the same time (free tier: keep low)
 
@@ -122,6 +130,14 @@ class Settings(BaseSettings):
     ncbi_pmc_fulltext: bool = True                # NCBI PubMed Central XML full texts (free, no key, reliable)
     europepmc_fulltext: bool = False              # Europe PMC XML full texts: best quality, but the service was
                                                   # often down (only 3 of 29 stored full texts came from it)
+    # More legal free full texts (1 Dec 2026). fulltext_lookup_timeout_seconds is now per REQUEST: each lookup gets
+    # one retry after a timeout / network error / HTTP 5xx, so a paper's lookup may take ~2x it plus a 2 s pause.
+    openalex_fulltext: bool = True                # OpenAlex's open-access copies of a work (repositories, Europe
+                                                  # PMC...) as extra links: one request per paper, free, no key
+    core_api_key: str | None = None               # CORE (core.ac.uk) repository full texts; free key from
+                                                  # https://core.ac.uk/services/api ; without it, CORE is skipped
+    download_read_timeout_seconds: float = 20     # longest wait to connect / for the next bytes of a download
+                                                  # (was httpx's 5 s: slow repository pages hit ReadTimeout)
     download_max_mb: int = 50                     # bigger files are refused while streaming
     download_timeout_seconds: float = 60          # whole download, redirects included
     download_max_parallel: int = 3                # downloads at the same time (be polite to publishers)

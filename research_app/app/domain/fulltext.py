@@ -13,8 +13,18 @@ class FullTextLink(BaseModel):
     kind: Literal["xml", "pdf", "landing"]   # xml = JATS, pdf = needs text extraction, landing = an open-access
                                              # page whose own citation_pdf_url tag names the PDF
     url: str
-    via: str                             # europepmc / arxiv / metadata / unpaywall
+    via: str                             # ncbi_pmc / europepmc / arxiv / metadata / openalex-location / unpaywall /
+                                         # core / unpaywall-landing
     license: str | None = None           # e.g. "cc-by", when the source says
+
+
+class FoundLinks(BaseModel):
+    """What the finder found for one paper (step 4.2): the links, best first, and which lookups failed.
+    incomplete=True: a lookup failed for a reason that may pass (timeout, network error, HTTP 5xx/429): an empty
+    or failing list then does NOT prove there is no free full text, so the miss cache must not remember it."""
+    links: list[FullTextLink] = Field(default_factory=list)
+    lookup_failures: list[str] = Field(default_factory=list)    # e.g. "unpaywall lookup: timed out after 23s"
+    incomplete: bool = False
 
 
 class FetchResult(BaseModel):
@@ -22,7 +32,7 @@ class FetchResult(BaseModel):
     paper_id: int
     document_id: int | None = None       # None: no free full text could be downloaded
     kind: Literal["xml", "pdf"] | None = None
-    via: str | None = None               # which link worked: europepmc / arxiv / metadata / unpaywall
+    via: str | None = None               # which link worked (FullTextLink.via), e.g. ncbi_pmc / openalex-location
     url: str | None = None
     size_bytes: int | None = None
     reused: bool = False                 # True: already stored earlier, nothing downloaded

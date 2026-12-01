@@ -114,12 +114,15 @@ class SynthesisService:
         self.unit_of_work = unit_of_work
 
     async def run(self, topic_id: int, brief: str, field_name: FieldFamily, papers: list[SynthesisInput], *,
-                  refresh: bool = False, progress: Progress | None = None) -> list[str]:
+                  refresh: bool = False, progress: Progress | None = None, keep_stored: bool = False) -> list[str]:
         """Analyse, connect and find gaps for a topic's selected papers; save everything.
+        keep_stored=True: every stored analysis is used as it is, even an outdated one (no LLM call per paper):
+        only connections + gaps are redone (`fulltext refresh`, after re-reading just the papers that changed).
         Returns warnings (also stored with the synthesis)."""
         say = progress or quiet
         with span("analyse papers", papers=len(papers)):
-            analyses, warnings = await self.analyse(topic_id, field_name, papers, refresh=refresh, progress=say)
+            analyses, warnings = await self.analyse(topic_id, field_name, papers, refresh=refresh, progress=say,
+                                                    keep_stored=keep_stored)
         analysed = [p for p in papers if p.paper_id in analyses]
         async with self.unit_of_work() as session:
             previous = await TopicRepository(session).get_synthesis(topic_id)
@@ -154,7 +157,7 @@ class SynthesisService:
         return flags
 
     async def analyse(self, topic_id: int, field_name: FieldFamily, papers: list[SynthesisInput], *,
-                      refresh: bool = False, progress: Progress | None = None
+                      refresh: bool = False, progress: Progress | None = None, keep_stored: bool = False
                       ) -> tuple[dict[int, AnalyzedPaper], list[str]]:
         """The per-paper part: analyse (or reuse) each paper and save its adjusted trust. Used by run(), and
         on its own for ONE uploaded paper (connections and gaps are redone separately, if at all)."""
@@ -165,7 +168,8 @@ class SynthesisService:
             stored = {pid: Stored(row.version, row.based_on, AnalyzedPaper.model_validate(row.analysis))
                       for pid, row in rows.items()}
 
-        todo = [p for p in papers if refresh or needs_analysis(stored.get(p.paper_id), p)]
+        todo = [p for p in papers if refresh or (p.paper_id not in stored if keep_stored
+                                                 else needs_analysis(stored.get(p.paper_id), p))]
         await say(f"analysing {len(papers)} papers ({len(papers) - len(todo)} reused)...")
         fresh, warnings = await self.analyzer.analyze({p.paper_id: p.paper for p in todo},
                                                       {p.paper_id: p.text for p in todo if p.text is not None})

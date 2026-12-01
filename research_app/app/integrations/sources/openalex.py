@@ -4,12 +4,26 @@ Docs: https://docs.openalex.org   Free API key (more daily budget): https://open
 """
 
 import asyncio
+import re
+from dataclasses import dataclass, field
+from urllib.parse import quote
+
 import httpx
 
+from app.domain.errors import SourceError
 from app.domain.schemas import PaperRecord
 from app.integrations.sources.base import http_get, last_path_part, normalize_doi, parse_date
 
 BASE_URL = "https://api.openalex.org/works"
+PMCID = re.compile(r"PMC\d{4,9}")
+PMC_NUMBER = re.compile(r"(?:PMC|/)(\d{4,9})/?$", re.IGNORECASE)     # the end of an OpenAlex ids.pmcid URL
+
+
+@dataclass
+class OpenAccessCopies:
+    """A work's open-access PDF copies as OpenAlex lists them (best_oa_location first, then every location)."""
+    pdfs: list[tuple[str, str | None]] = field(default_factory=list)   # (pdf url, license), best first
+    pmcid: str | None = None          # PubMed Central id, if OpenAlex knows one
 
 
 class OpenAlexClient:
@@ -89,8 +103,53 @@ class OpenAlexClient:
                 out.append((record, [r for r in refs if r]))
         return out
 
+    async def open_access_copies(self, *, openalex_id: str | None = None,
+                                 doi: str | None = None) -> OpenAccessCopies:
+        """Every open-access PDF copy OpenAlex knows for ONE work (by OpenAlex id, else DOI): one request.
+        Search results keep only primary_location.pdf_url (often a publisher site that answers 403 to scripts);
+        the other locations are mostly repository copies (university repositories, Europe PMC, ...)."""
+        ident = openalex_id or (f"doi:{doi}" if doi else None)
+        if not ident:
+            return OpenAccessCopies()
+        try:
+            response = await http_get(self.client, self.name, f"{BASE_URL}/{quote(ident, safe=':/')}",
+                                      timeout=self.timeout, retries=1,
+                                      params={"select": "id,ids,best_oa_location,locations", **self._key()})
+        except SourceError as e:
+            if e.status == 404:                      # not in OpenAlex: no copies, not an error
+                return OpenAccessCopies()
+            raise
+        try:
+            work = response.json()
+        except ValueError as e:                      # an HTML error page with HTTP 200
+            raise SourceError(self.name, "not JSON") from e
+        return parse_open_access_copies(work if isinstance(work, dict) else {})
+
     def _key(self) -> dict:
         return {"api_key": self.api_key} if self.api_key else {}
+
+
+def parse_open_access_copies(work: dict) -> OpenAccessCopies:
+    """OpenAlex work JSON -> its open-access PDF links + PMC id (pure function: easy to test).
+    Only locations marked is_oa count: a closed publisher location can have a pdf_url too."""
+    copies = OpenAccessCopies()
+    locations = [work.get("best_oa_location")] + list(work.get("locations") or [])
+    for location in locations:
+        if not isinstance(location, dict) or location.get("is_oa") is not True:
+            continue
+        pdf = location.get("pdf_url")
+        if (isinstance(pdf, str) and pdf.startswith(("http://", "https://"))
+                and pdf not in [url for url, _ in copies.pdfs]):
+            copies.pdfs.append((pdf, location.get("license")))
+        for url in (pdf, location.get("landing_page_url")):
+            if copies.pmcid is None and isinstance(url, str) and (match := PMCID.search(url)):
+                copies.pmcid = match.group(0)       # e.g. a Europe PMC / PMC location
+    ids = work.get("ids") if isinstance(work.get("ids"), dict) else {}
+    # ids.pmcid looks like "https://www.ncbi.nlm.nih.gov/pmc/articles/6729385" (live, 1 Dec 2026): digits, no "PMC"
+    pmcid_url = ids.get("pmcid")
+    if copies.pmcid is None and isinstance(pmcid_url, str) and (match := PMC_NUMBER.search(pmcid_url)):
+        copies.pmcid = f"PMC{match.group(1)}"
+    return copies
 
 
 def to_record(work: dict, query: str) -> PaperRecord | None:

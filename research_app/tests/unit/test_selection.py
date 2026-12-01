@@ -239,3 +239,88 @@ def test_review_floor_keeps_one_systematic_review_among_the_final_places():
     screens[12] = screening(12, 6, "meta_analysis")                   # not relevant enough for the floor
     sel = select_best(papers, screens, "biomedical", k_max=12, k_min=1, today=TODAY, k_final=10)
     assert "meta_analysis" not in [sp.screening.study_type for sp in sel.picked[:10]]
+
+
+# ---------- full-text pool with a score margin (1 Dec 2026) ----------
+
+def pooled(scores: list[float], types: dict[int, str] | None = None):
+    """A pool in select_best's order (best first) with exactly these scores; randomized trials unless `types`."""
+    from app.services.selection import ScoredPaper
+    out = []
+    for i, score in enumerate(scores):
+        p, s = paper(f"topic{i} word{i} thing{i}"), screening(i, 8, (types or {}).get(i, "randomized_trial"))
+        out.append(ScoredPaper(i, p, s, assess_trust(p, s.study_type, "biomedical", TODAY), score, {}))
+    return out
+
+
+TEN = [0.90, 0.88, 0.86, 0.84, 0.82, 0.80, 0.78, 0.76, 0.74, 0.72]     # the best 10 of a pool
+
+
+def test_full_text_swaps_in_only_within_the_margin():
+    pool = pooled(TEN + [0.71, 0.60])
+    sel = prefer_full_text(pool, {10, 11}, k=10, margin=0.03, keep_top=5)
+    assert [s.index for s in sel.picked] == list(range(9)) + [10]        # 0.71 for 0.72 (gap 0.01); 0.60 is too far
+    assert [(s.taken.index, s.dropped.index, s.gap) for s in sel.swaps] == [(10, 9, 0.01)]
+    assert sel.blocked == 1
+    assert sel.warnings == ["only 1 of 10 selected papers have a readable free full text; 9 are abstract only"]
+
+
+def test_a_gap_of_exactly_the_margin_is_allowed():
+    pool = pooled(TEN + [0.68])
+    assert [s.gap for s in prefer_full_text(pool, {10}, k=10, margin=0.04).swaps] == [0.04]
+    assert prefer_full_text(pool, {10}, k=10, margin=0.039).swaps == []
+
+
+def test_the_lowest_scored_abstract_only_paper_is_replaced_first():
+    pool = pooled(TEN + [0.73, 0.72])
+    sel = prefer_full_text(pool, {9, 10, 11}, k=10, margin=0.05)         # place 10 has a full text: keeps its place
+    assert [(s.taken.index, s.dropped.index) for s in sel.swaps] == [(10, 8), (11, 7)]
+    assert [s.index for s in sel.picked] == [0, 1, 2, 3, 4, 5, 6, 9, 10, 11]   # still best first: rank = best
+
+
+def test_the_best_places_are_never_given_away():
+    pool = pooled(TEN + [0.70] * 6)
+    sel = prefer_full_text(pool, set(range(10, 16)), k=10, margin=None, keep_top=5)   # no margin at all
+    assert [s.index for s in sel.picked] == [0, 1, 2, 3, 4, 10, 11, 12, 13, 14]
+    assert len(sel.swaps) == 5 and sel.blocked == 1                      # the 6th has no place left to take
+    assert sel.warnings == ["only 5 of 10 selected papers have a readable free full text; 5 are abstract only"]
+
+
+def test_the_only_systematic_review_keeps_its_place():
+    pool = pooled(TEN + [0.71], types={9: "systematic_review"})          # the review floor's place 10
+    sel = prefer_full_text(pool, {10}, k=10, margin=0.05)
+    assert [(s.taken.index, s.dropped.index) for s in sel.swaps] == [(10, 8)]   # place 9 goes instead
+    pool = pooled(TEN + [0.71], types={9: "systematic_review", 10: "meta_analysis"})
+    sel = prefer_full_text(pool, {10}, k=10, margin=0.05)                # a review for a review: allowed
+    assert [(s.taken.index, s.dropped.index) for s in sel.swaps] == [(10, 9)]
+
+
+def test_without_a_margin_it_is_the_old_rule():
+    pool = pooled(TEN + [0.50, 0.40])
+    sel = prefer_full_text(pool, {0, 10, 11}, k=10)
+    assert [s.index for s in sel.picked] == [0, 1, 2, 3, 4, 5, 6, 7, 10, 11]
+
+
+def test_only_pool_papers_that_could_still_be_swapped_in_are_looked_up():
+    from app.services.selection import full_text_wanted
+    pool = pooled(TEN + [0.71, 0.70, 0.69, 0.68, 0.65, 0.60])
+    wanted = full_text_wanted(pool, {10}, k=10, start=12, margin=0.03, keep_top=5)
+    # place 11 (with text) takes place 10's spot: the lowest open place is then 0.74, and 0.69 is too far below
+    assert [s.index for s in wanted] == []
+    wanted = full_text_wanted(pool, set(), k=10, start=12, margin=0.03, keep_top=5)
+    assert [s.index for s in wanted] == [12]                             # 0.69 >= 0.72 - 0.03; 0.68 is not
+    assert len(full_text_wanted(pool, set(), k=10, start=12, keep_top=5)) == 4   # no margin: the whole pool
+    assert full_text_wanted(pool, set(range(5, 10)), k=10, start=12, margin=0.03, keep_top=5) == []  # all read
+
+
+def test_a_bigger_pool_keeps_the_shortlist_and_its_review_limit():
+    papers = [distinct(i, "review") for i in range(6)] + [distinct(10 + i, "trial") for i in range(14)]
+    screens = {i: screening(i, 10, "meta_analysis") for i in range(6)}
+    screens.update({6 + i: screening(6 + i, 8, "randomized_trial") for i in range(14)})
+    short = select_best(papers, screens, "biomedical", k_max=12, k_min=1, today=TODAY, k_final=10).picked
+    pool = select_best(papers, screens, "biomedical", k_max=16, k_min=1, today=TODAY, k_final=10,
+                       review_places=12).picked
+    assert [s.index for s in pool[:12]] == [s.index for s in short]
+    assert sum(s.screening.study_type == "meta_analysis" for s in pool) == 2   # the shortlist's limit, not 16's
+    wider = select_best(papers, screens, "biomedical", k_max=16, k_min=1, today=TODAY, k_final=10).picked
+    assert sum(s.screening.study_type == "meta_analysis" for s in wider) == 3  # (without it: one more review)

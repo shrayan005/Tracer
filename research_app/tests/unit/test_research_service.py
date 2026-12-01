@@ -265,6 +265,64 @@ async def test_abstract_only_papers_fill_gaps_with_a_warning(saved):
     assert "only 1 of 3 selected papers have a readable free full text; 2 are abstract only" in run["warnings"]
 
 
+class CountingFullText(FakeFullText):
+    """Remembers every lookup round (the pool's papers below the shortlist are a second round, if any)."""
+
+    def __init__(self, paper_ids):
+        super().__init__(paper_ids)
+        self.rounds = []
+
+    async def texts_for(self, papers):
+        self.rounds.append(set(papers))
+        return await super().texts_for(papers)
+
+
+async def pool_pipeline(fulltext, margin) -> ResearchService:
+    """Keep 2 papers, the best place is never given away. Pool (scores): shortlist = torque 0.70, architecture
+    0.533, nerve transfer 0.517; below it: tendon 0.50, EMG 0.633 (a near-duplicate of torque: it waited)."""
+    service = ResearchService(FakeDiscovery(), FakeScreener(), FakeSummarizer(), fake_unit_of_work,
+                              prefilter_keep=40, select_max=2, select_min=1, fulltext_shortlist=3, fulltext=fulltext,
+                              fulltext_pool_extra=2, fulltext_swap_margin=margin, fulltext_keep_top_share=0.5)
+
+    async def fake_load(topic_id, user_id=None):
+        return "report"
+    service.load = fake_load
+    assert service.sizes().pool == 5 and service.sizes().shortlist == 3
+    await service.research("triceps", 3)
+    return service
+
+
+async def test_pool_papers_too_far_below_are_not_looked_up(saved):
+    ids = {title: 100 + i for i, title in enumerate(RELEVANCE)}
+    tendon, emg = ids["Triceps tendon anatomy and extension"], ids["Triceps elbow extension EMG in athletes"]
+    fulltext = CountingFullText({tendon})
+    await pool_pipeline(fulltext, margin=0.02)                       # tendon is 0.033 below architecture
+    assert len(fulltext.rounds[0]) == 3 and fulltext.rounds[1:] == [{emg}]   # only EMG could still take a place
+    assert set(saved["selection"]) == {ids["Triceps elbow extension torque"],
+                                       ids["Triceps muscle architecture ultrasound"]}   # the best 2: no swap
+    run = saved["run"][1]["run_stats"]
+    assert run["full_text"]["looked_up_places"] == [1, 2, 3, 5] and run["full_text"]["swaps"] == []
+    assert run["counts"]["shortlisted"] == 5 and len(run["selection"]["shortlist"]) == 5
+    assert "only 0 of 2 selected papers have a readable free full text; 2 are abstract only" in run["warnings"]
+
+
+async def test_a_pool_paper_with_full_text_takes_a_place_within_the_margin(saved):
+    ids = {title: 100 + i for i, title in enumerate(RELEVANCE)}
+    torque, tendon = ids["Triceps elbow extension torque"], ids["Triceps tendon anatomy and extension"]
+    fulltext = CountingFullText({tendon})
+    service = await pool_pipeline(fulltext, margin=0.04)
+    assert len(fulltext.rounds) == 2 and fulltext.rounds[1] == {tendon, ids["Triceps elbow extension EMG in athletes"]}
+    selection = saved["selection"]
+    assert set(selection) == {torque, tendon}
+    assert selection[torque]["rank"] == 1 and selection[tendon]["rank"] == 2         # rank still means "best"
+    assert set(service.reader.texts) == {tendon}
+    run = saved["run"][1]["run_stats"]
+    swap, = run["full_text"]["swaps"]
+    assert swap["dropped"] == "Triceps muscle architecture ultrasound" and 0 < swap["gap"] <= 0.04
+    assert run["full_text"]["looked_up_places"] == [1, 2, 3, 4, 5] and run["counts"]["full_text"] == 1
+    assert "only 1 of 2 selected papers have a readable free full text; 1 are abstract only" in run["warnings"]
+
+
 # ---------- milestone 5 synthesis inside the pipeline (step 5.5) ----------
 
 class FakeSynthesis:

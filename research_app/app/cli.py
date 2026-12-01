@@ -9,6 +9,8 @@ Command line (presentation layer, like the HTTP controllers).
     python -m app.cli report 12                          # rebuild topic 12's report (no LLM calls)
     python -m app.cli summarize 12                       # summaries again from the stored text (after reextract)
     python -m app.cli fetch 12 [--retry]                 # download + extract free full texts of topic 12's papers
+    python -m app.cli fulltext refresh --all [--dry-run] # existing topics: full text for abstract-only papers, re-read
+                                                         # only those, update their topics (or --topic 12)
     python -m app.cli analyze 12 [--refresh]             # claims, quality, connections, gaps (stored)
     python -m app.cli analyze 12 --synthesis-only        # connections + gaps again, from the stored analyses
     python -m app.cli paper 12 3                         # detailed page for the paper ranked 3 in topic 12
@@ -37,13 +39,15 @@ from app.common.progress import printer
 from app.integrations.llm.run_context import user_scope
 from app.config import get_settings
 from app.dependencies import (close_resources, get_auth_service, get_current_user_id, get_discovery_service,
-                              get_extraction_service, get_fulltext_fetcher, get_health_service, get_job_service,
+                              get_extraction_service, get_fulltext_fetcher, get_fulltext_refresher,
+                              get_health_service, get_job_service,
                               get_index_service, get_llm_gateway, get_research_service)
 from app.domain.errors import (ConflictError, ForbiddenError, InvalidInputError, NotFoundError,
                                QuotaExceededError)
 from app.domain.schemas import (DiscoveryResult, EvidenceGaps, ExtractionResult, FetchResult, JobInfo,
                                 PaperDetail, ResearchReport)
 from app.presentation.paper_markdown import render_paper
+from app.services.fulltext_refresh import RefreshReport
 from app.presentation.report_markdown import render, slugify
 from app.presentation.timeline_text import render as render_timeline
 from app.repositories.llm_call_repository import LlmCallRepository
@@ -77,6 +81,14 @@ def main() -> None:
     f = sub.add_parser("fetch", help="download the free full texts of a topic's selected papers")
     f.add_argument("topic_id", type=int)
     f.add_argument("--retry", action="store_true", help="also retry papers that failed recently")
+    ft = sub.add_parser("fulltext", help="full texts for EXISTING topics")
+    ftsub = ft.add_subparsers(dest="fulltext_command", required=True)
+    fr = ftsub.add_parser("refresh", help="look again for the full text of selected papers that are still abstract "
+                                          "only; re-read the ones found and update their topics")
+    which = fr.add_mutually_exclusive_group(required=True)
+    which.add_argument("--topic", type=int, help="one topic")
+    which.add_argument("--all", action="store_true", help="every topic (all users)")
+    fr.add_argument("--dry-run", action="store_true", help="fetch + extract only: no LLM calls, nothing re-read")
     an = sub.add_parser("analyze", help="claims, quality, connections and gaps for a topic (stored)")
     an.add_argument("topic_id", type=int)
     an.add_argument("--refresh", action="store_true", help="re-analyse even if a stored analysis is still valid")
@@ -177,6 +189,9 @@ async def dispatch(args: argparse.Namespace) -> None:
         extracted = {pid: await extractor.extract_or_ocr(r.document_id)   # one at a time: CPU work
                      for pid, r in results.items() if r.document_id is not None}
         print_fetch(report, results, extracted)
+    elif args.command == "fulltext":
+        result = await get_fulltext_refresher().refresh(args.topic, dry_run=args.dry_run, progress=printer())
+        print_refresh(result, args.dry_run)
     elif args.command == "analyze":
         service, user_id = get_research_service(), await get_current_user_id()
         try:
@@ -408,6 +423,31 @@ def print_fetch(report: ResearchReport, results: dict[int, FetchResult],
     stored = sum(r.document_id is not None for r in results.values())
     readable = sum(e.status == "extracted" for e in extracted.values())
     print(f"\n{stored} of {len(results)} papers have a stored full text, {readable} extracted to sections")
+
+
+def print_refresh(r: RefreshReport, dry_run: bool) -> None:
+    routes = ", ".join(f"{via} {n}" for via, n in r.by_route.most_common())
+    print(f"\nFull texts: {r.tried} papers without one tried again, {len(r.new_text)} readable now"
+          + (f" ({routes})" if routes else ""))
+    for paper_id, why in sorted(r.misses.items()):
+        print(f"  ✗ paper {paper_id}: {why[:120]}")
+    print("\nPer topic, selected papers with a full text (before -> after):")
+    for topic_id, (before, after, total) in r.topics.items():
+        gained = f"  +{after - before}" if after > before else ""
+        print(f"  #{topic_id:<6} {before:>2} -> {after:>2} of {total}{gained}")
+    before, after, total = r.papers
+    print(f"  distinct selected papers: {before} -> {after} of {total} with a full text")
+    print(f"\n{len(r.to_read)} papers have a full text but results from the abstract: {r.to_read}")
+    if dry_run:
+        print(f"dry run: nothing read. A real run would take at most ~{r.estimate_tokens:,} LLM tokens")
+    else:
+        print(f"re-read from full text: {len(r.reread)} papers {r.reread}\n"
+              f"topic summaries replaced: {r.summaries_saved} in topics {r.updated_topics}\n"
+              f"connections + gaps redone: {r.resynthesised}\n"
+              f"re-indexed: {r.reindexed} papers ({r.passages} passages)")
+    for warning in r.warnings:
+        print("  warning:", warning)
+    print(f"LLM tokens used: {'?' if r.tokens is None else f'{r.tokens:,}'} · took {r.seconds:.0f}s")
 
 
 ARROWS = {"increase": "↑", "decrease": "↓", "no difference": "=", "association": "~", "other": "·"}

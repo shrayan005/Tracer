@@ -14,7 +14,7 @@ from app.domain.papers import (  # noqa: F401
     ScreeningBatch, TrustLabel, FieldFamily, TrustAssessment, Finding, PaperSummary, SummarizedPaper,
 )
 from app.domain.fulltext import (  # noqa: F401
-    FullTextLink, FetchResult, UploadMetadata, UploadInfo, ExtractionResult, PaperDocument, LocateRequest,
+    FullTextLink, FoundLinks, FetchResult, UploadMetadata, UploadInfo, ExtractionResult, PaperDocument, LocateRequest,
     PdfMatch, PdfLocation,
 )
 from app.domain.analysis import (  # noqa: F401

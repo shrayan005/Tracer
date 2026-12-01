@@ -45,8 +45,8 @@ from app.services.fulltext_service import FullTextService
 from app.services.index_service import IndexService
 from app.services.prefilter import Ranking, SemanticRank, rank_for_screening
 from app.services.screening_service import ScreeningService
-from app.services.selection import (MIN_RELEVANCE, prefer_full_text, score_paper, search_signals, select_best,
-                                    selection_stats)
+from app.services.selection import (MIN_RELEVANCE, full_text_stats, full_text_wanted, prefer_full_text, score_paper,
+                                    search_signals, select_best, selection_stats)
 from app.services.study_type import checked_design, reconcile
 from app.services.reading_service import PaperReader, topic_summary
 from app.services.synthesis_service import SynthesisInput, SynthesisService
@@ -62,7 +62,9 @@ class ResearchService:
                  screen_step: int = 20, select_max: int = 10, select_min: int = 5, fulltext_shortlist: int = 12,
                  fulltext: FullTextService | None = None, synthesis: SynthesisService | None = None,
                  indexer: IndexService | None = None, screen_enough_factor: int = 1, screen_min_yield: float = 0.0,
-                 abstracts: AbstractFiller | None = None, semantic_rank: SemanticRank | None = None):
+                 abstracts: AbstractFiller | None = None, semantic_rank: SemanticRank | None = None,
+                 fulltext_pool_extra: int = 0, fulltext_swap_margin: float | None = None,
+                 fulltext_keep_top_share: float = 0.0):
         self.discovery = discovery
         self.screener = screener
         self.reader = reader                     # summary + analysis of each paper, one call, stored per paper
@@ -80,6 +82,10 @@ class ResearchService:
         self.screen_enough_factor = screen_enough_factor   # stop screening at this many x the shortlist relevant
         self.screen_min_yield = screen_min_yield           # ...or when a later round's share relevant falls below
         self.semantic_rank = semantic_rank       # None: the word prefilter alone decides the cut and screening order
+        # the final pick's full-text swap (selection.prefer_full_text); the defaults are the old rule
+        self.fulltext_pool_extra = fulltext_pool_extra       # pool papers below the shortlist, looked up if useful
+        self.fulltext_swap_margin = fulltext_swap_margin     # most score a swap may cost (None: no limit)
+        self.fulltext_keep_top_share = fulltext_keep_top_share   # share of the final places never swapped
 
     @property
     def shortlist_size(self) -> int:
@@ -92,11 +98,14 @@ class ResearchService:
         The defaults (10 papers) stay exactly as before; other counts scale the same margins: a shortlist
         `fulltext_shortlist - select_max` bigger (swap papers without full text), and at least 3 candidates
         per final paper kept for screening."""
+        pool_extra = max(0, self.fulltext_pool_extra) if self.fulltext is not None else 0
         if not papers or papers == self.select_max:
-            return RunSizes(self.select_max, self.shortlist_size, self.prefilter_keep, self.select_min)
+            return RunSizes(self.select_max, self.shortlist_size, self.prefilter_keep, self.select_min,
+                            pool=self.shortlist_size + pool_extra)
         extra = max(0, self.fulltext_shortlist - self.select_max) if self.fulltext is not None else 0
         return RunSizes(select_max=papers, shortlist=papers + extra,
-                        prefilter_keep=max(self.prefilter_keep, papers * 3), select_min=min(self.select_min, papers))
+                        prefilter_keep=max(self.prefilter_keep, papers * 3), select_min=min(self.select_min, papers),
+                        pool=papers + extra + pool_extra)
 
     async def research(self, topic: str, user_id: int, progress: Progress | None = None, *,
                        index: bool = True, papers: int | None = None) -> ResearchReport:
@@ -146,22 +155,39 @@ class ResearchService:
         with stage("selection"):
             signals = search_signals(kept, list(screenings), await screened_similarities(self.screener, brief,
                                                                                          papers, screenings))
-            shortlist = select_best(papers, screenings, field, k_max=size.shortlist, k_min=size.select_min,
-                                    signals=signals, k_final=size.select_max)
+            # the pool: the shortlist + a few papers just below it (same first places: the review limit stays the
+            # shortlist's), which may only take a place with a readable full text (prefer_full_text)
+            shortlist = select_best(papers, screenings, field, k_max=max(size.pool, size.shortlist),
+                                    k_min=size.select_min, signals=signals, k_final=size.select_max,
+                                    review_places=size.shortlist)
         warnings += shortlist.warnings
-        picked = shortlist.picked[:size.select_max]
+        pool = shortlist.picked
+        picked = pool[:size.select_max]
 
         texts: dict[int, PaperText] = {}
-        if self.fulltext is not None and shortlist.picked:
-            await say(f"looking for free full texts of the best {len(shortlist.picked)} papers...")
-            with stage("full text", papers=len(shortlist.picked)):
-                by_paper = await self.fulltext.texts_for({paper_ids[sp.index]: sp.paper
-                                                          for sp in shortlist.picked})
-            final = prefer_full_text(shortlist.picked, {sp.index for sp in shortlist.picked
-                                                        if paper_ids[sp.index] in by_paper}, size.select_max)
+        full_text_run: dict | None = None
+        if self.fulltext is not None and pool:
+            margin, keep_top = self.fulltext_swap_margin, int(size.select_max * self.fulltext_keep_top_share)
+            first = pool[:size.shortlist]
+            await say(f"looking for free full texts of the best {len(first)} papers...")
+            with stage("full text", papers=len(first)):
+                by_paper = await self.fulltext.texts_for({paper_ids[sp.index]: sp.paper for sp in first})
+                looked_up = {sp.index for sp in first}
+                more = full_text_wanted(pool, {sp.index for sp in first if paper_ids[sp.index] in by_paper},
+                                        size.select_max, start=len(first), margin=margin, keep_top=keep_top)
+                if more:     # only papers nearly as good as an abstract-only pick: each one is a lookup (time)
+                    await say(f"looking for free full texts of {len(more)} more papers nearly as good...")
+                    by_paper |= await self.fulltext.texts_for({paper_ids[sp.index]: sp.paper for sp in more})
+                    looked_up |= {sp.index for sp in more}
+                annotate(looked_up=len(looked_up))
+            with_text = {sp.index for sp in pool if sp.index in looked_up and paper_ids[sp.index] in by_paper}
+            final = prefer_full_text(pool, with_text, size.select_max, margin=margin, keep_top=keep_top)
             picked, warnings = final.picked, warnings + final.warnings
             texts = {sp.index: by_paper[paper_ids[sp.index]] for sp in picked if paper_ids[sp.index] in by_paper}
-            await say(f"full text for {len(texts)} of {len(picked)} selected papers")
+            full_text_run = full_text_stats(final, pool, with_text, looked_up, size.select_max, margin, keep_top)
+            await say(f"full text for {len(texts)} of {len(picked)} selected papers"
+                      + (f" ({len(final.swaps)} swapped in for slightly better abstract-only ones)"
+                         if final.swaps else ""))
 
         await say(f"reading {len(picked)} selected papers (summary, claims and study quality)...")
         with stage("summaries", papers=len(picked)):
@@ -212,6 +238,7 @@ class ResearchService:
                                 "embedded": ranking.embedded, **({"error": ranking.error} if ranking.error else {})},
                     "warnings": warnings,
                     "selection": selection_stats(shortlist, picked),   # why each paper was (not) shortlisted
+                    **({"full_text": full_text_run} if full_text_run is not None else {}),   # lookups + swaps
                 })
         await say("saved")
         return await self.load(found.topic_id, user_id)
@@ -511,6 +538,8 @@ class RunSizes:
     shortlist: int           # best papers whose full text is tried before the final pick
     prefilter_keep: int      # candidates that may be screened by the LLM
     select_min: int          # fewer relevant than this -> relax the gate + warn
+    pool: int = 0            # shortlist + the papers just below it, looked up only if one could still be swapped
+                             # in (screening still aims at `shortlist`: the pool costs lookups, never LLM calls)
 
 
 @dataclass
