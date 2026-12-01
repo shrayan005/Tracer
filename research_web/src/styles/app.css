@@ -361,6 +361,48 @@ blockquote { margin: 4px 0 0; padding-left: 10px; border-left: 2px solid var(--l
   max-height: 360px; overflow: auto; font-size: 12px; line-height: 1.5; margin: 0;
 }
 
+/* ---------- job timeline (tracing) ---------- */
+
+.timeline { margin-top: 16px; }
+.tl-head { margin: 0 0 10px; }
+.tl-shares { display: grid; gap: 5px; margin-bottom: 12px; }
+.tl-share { display: grid; grid-template-columns: minmax(104px, 150px) 1fr 66px; align-items: center; gap: 10px; }
+.tl-share-label { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tl-share-track { height: 8px; background: var(--bg-hover); border-radius: 4px; overflow: hidden; }
+.tl-share-fill { display: block; height: 100%; border-radius: 4px; }
+.tl-share-num, .tl-num { text-align: right; font-variant-numeric: tabular-nums; color: var(--muted); white-space: nowrap; }
+.tl-waits { margin: 0 0 12px; color: var(--warn); }
+.tl-chart { border-top: 1px solid var(--line); max-height: 420px; overflow: auto; }
+/* two lines per span: name + time, then the bar across the full width (the side panel is narrow) */
+.tl-row {
+  display: grid; grid-template-columns: 1fr auto; grid-template-areas: "name num" "track track";
+  column-gap: 10px; row-gap: 2px; padding: 4px 0 5px; border-bottom: 1px solid #f3f3f1; font-size: 12px;
+}
+.tl-row .tl-name { grid-area: name; }
+.tl-row .tl-num { grid-area: num; white-space: nowrap; }
+.tl-row .tl-track { grid-area: track; }
+.tl-row.depth-1 .tl-name { font-weight: 550; }
+.tl-row:hover { background: var(--bg-hover); }
+.tl-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tl-failed { color: var(--danger); }
+.tl-track { position: relative; height: 8px; background: #fafafa; border-radius: 3px; }
+.tl-bar { position: absolute; top: 0; bottom: 0; border-radius: 3px; min-width: 2px; }
+.tl-bar.failed { outline: 1.5px solid var(--danger); outline-offset: -1.5px; }
+.tl-foot { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: 8px; font-size: 12px; }
+.tl-legend { color: var(--muted); display: flex; align-items: center; gap: 4px 12px; flex-wrap: wrap; }
+.tl-legend > span { white-space: nowrap; }
+.tl-legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; vertical-align: -1px; }
+/* one colour per kind of work; doing nothing (waits) is striped so it stands out */
+.k-stage { background: #c7cbd6; }
+.k-llm { background: #d9d0f5; }
+.k-attempt { background: #7c5cdb; }
+.k-http { background: #2a9d8f; }
+.k-embed { background: #d4a017; }
+.k-wait { background: repeating-linear-gradient(135deg, #e8590c 0 3px, #fbd5bd 3px 6px); }
+.k-queue { background: repeating-linear-gradient(135deg, #9a9aa3 0 2px, #e4e4e8 2px 5px); }
+.k-other { background: #d4d4d8; }
+.k-job { background: var(--line-strong); }
+
 /* ---------- ask + search (7.6) ---------- */
 
 .ask { display: flex; flex-direction: column; height: 100%; max-width: 860px; }

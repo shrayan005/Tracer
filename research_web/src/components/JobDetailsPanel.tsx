@@ -3,9 +3,10 @@ import { useState } from "react";
 import { useJobDetails } from "../api/queries";
 import type { JobInfo, LlmTrace } from "../api/types";
 import { isActive } from "../lib/status";
+import { JobTimeline } from "./JobTimeline";
 
-/** "What happened inside": LLM calls per step (errors, tokens, time) and, for traced steps such as the
- *  search agent, the exact prompt and answer. Closed by default; loads only when opened. */
+/** "What happened inside": where the time went (the timeline), LLM calls per step (errors, tokens, time) and,
+ *  for traced steps such as the search agent, the exact prompt and answer. Closed by default; loads only when opened. */
 export function JobDetailsPanel({ job }: { job: JobInfo }) {
   const [open, setOpen] = useState(false);
   const running = isActive(job);
@@ -13,7 +14,8 @@ export function JobDetailsPanel({ job }: { job: JobInfo }) {
 
   return (
     <details className="job-details" onToggle={(e) => setOpen((e.target as HTMLDetailsElement).open)}>
-      <summary><ChevronRight size={14} className="chev" /> Details: AI calls per step</summary>
+      <summary><ChevronRight size={14} className="chev" /> Details: timeline and AI calls per step</summary>
+      {open && <JobTimeline job={job} open={open} />}
       {details.isPending && open && <p className="muted">Loading…</p>}
       {details.error && <p className="error">{details.error.message}</p>}
       {details.data && (

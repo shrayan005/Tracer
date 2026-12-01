@@ -171,8 +171,8 @@ export function describeNotes(notes: SearchNote[]): string {
   return parts.join(", ");
 }
 
-const STAGE_ORDER = ["planning", "plan", "discovery", "screening", "selection", "full text", "fulltext",
-                     "summaries", "analysis", "index"];
+const STAGE_ORDER = ["planning", "plan", "discovery", "ranking", "abstracts", "screening", "selection", "full text",
+                     "fulltext", "summaries", "analysis", "index"];
 
 /** The pipeline's timings in pipeline order (unknown stages last), without zero-second stages. */
 export function orderTimings(timings: Record<string, number>): [string, number][] {

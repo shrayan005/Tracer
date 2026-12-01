@@ -189,6 +189,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/jobs/{job_id}/timeline": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Job Timeline
+         * @description Where the job spent its time: every span (stages, LLM calls and their retries, searches, waits on rate
+         *     limits, waits for a free slot) with its start and length, plus a summary. Saved when the job ends, so a
+         *     running job has no timeline yet (summary null).
+         */
+        get: operations["get_job_timeline_api_jobs__job_id__timeline_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/jobs/{job_id}/events": {
         parameters: {
             query?: never;
@@ -1404,6 +1426,18 @@ export interface components {
             /** Last Error */
             last_error?: string | null;
         };
+        /** JobTimeline */
+        JobTimeline: {
+            /** Job Id */
+            job_id: number;
+            /** Kind */
+            kind: string;
+            /** Status */
+            status: string;
+            summary?: components["schemas"]["TimelineSummary"] | null;
+            /** Spans */
+            spans?: components["schemas"]["TimelineSpan"][];
+        };
         /**
          * LlmTrace
          * @description One traced LLM call: exactly what the model was sent and what it answered.
@@ -1892,6 +1926,80 @@ export interface components {
             /** Flags */
             flags?: string[];
         };
+        /** TimeShare */
+        TimeShare: {
+            /** Label */
+            label: string;
+            /** Ms */
+            ms: number;
+            /**
+             * Count
+             * @default 1
+             */
+            count: number;
+        };
+        /**
+         * TimelineSpan
+         * @description One timed piece of work inside a job (an OpenTelemetry span, saved in job_spans).
+         */
+        TimelineSpan: {
+            /** Span Id */
+            span_id: string;
+            /** Parent Id */
+            parent_id?: string | null;
+            /** Name */
+            name: string;
+            /** Kind */
+            kind: string;
+            /** Start Ms */
+            start_ms: number;
+            /** Duration Ms */
+            duration_ms: number;
+            /**
+             * Status
+             * @default ok
+             * @enum {string}
+             */
+            status: "ok" | "error";
+            /** Attrs */
+            attrs?: {
+                [key: string]: unknown;
+            };
+        };
+        /**
+         * TimelineSummary
+         * @description Where a job's time went. Spans run at the same time (parallel searches, two LLM calls at once), so the
+         *     *_ms totals are the UNION of their intervals: "seconds with at least one X going on", never more than
+         *     total_ms.
+         */
+        TimelineSummary: {
+            /** Total Ms */
+            total_ms: number;
+            /** Llm Ms */
+            llm_ms: number;
+            /** Http Ms */
+            http_ms: number;
+            /** Embed Ms */
+            embed_ms: number;
+            /** Wait Ms */
+            wait_ms: number;
+            /** Queue Ms */
+            queue_ms: number;
+            /** Other Ms */
+            other_ms: number;
+            /** Llm Calls */
+            llm_calls: number;
+            /** Llm Attempts */
+            llm_attempts: number;
+            /** Failed Attempts */
+            failed_attempts: number;
+            /** Stages */
+            stages: components["schemas"]["TimeShare"][];
+            /** Waits */
+            waits: components["schemas"]["TimeShare"][];
+            /** Slowest */
+            slowest: components["schemas"]["TimelineSpan"][];
+        };
         /**
          * TopicSummary
          * @description One row of 'my topics'.
@@ -2274,6 +2382,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["JobDetails"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_job_timeline_api_jobs__job_id__timeline_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobTimeline"];
                 };
             };
             /** @description Validation Error */

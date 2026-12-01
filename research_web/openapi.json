@@ -325,6 +325,49 @@
     }
    }
   },
+  "/api/jobs/{job_id}/timeline": {
+   "get": {
+    "tags": [
+     "jobs"
+    ],
+    "summary": "Get Job Timeline",
+    "description": "Where the job spent its time: every span (stages, LLM calls and their retries, searches, waits on rate\nlimits, waits for a free slot) with its start and length, plus a summary. Saved when the job ends, so a\nrunning job has no timeline yet (summary null).",
+    "operationId": "get_job_timeline_api_jobs__job_id__timeline_get",
+    "parameters": [
+     {
+      "name": "job_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "title": "Job Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/JobTimeline"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/api/jobs/{job_id}/events": {
    "get": {
     "tags": [
@@ -3367,6 +3410,46 @@
     "title": "JobStepUsage",
     "description": "One step (purpose) of a job on one provider: how many calls, how many failed, tokens, time."
    },
+   "JobTimeline": {
+    "properties": {
+     "job_id": {
+      "type": "integer",
+      "title": "Job Id"
+     },
+     "kind": {
+      "type": "string",
+      "title": "Kind"
+     },
+     "status": {
+      "type": "string",
+      "title": "Status"
+     },
+     "summary": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/TimelineSummary"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "spans": {
+      "items": {
+       "$ref": "#/components/schemas/TimelineSpan"
+      },
+      "type": "array",
+      "title": "Spans"
+     }
+    },
+    "type": "object",
+    "required": [
+     "job_id",
+     "kind",
+     "status"
+    ],
+    "title": "JobTimeline"
+   },
    "LlmTrace": {
     "properties": {
      "id": {
@@ -4635,6 +4718,171 @@
     ],
     "title": "SummarizedPaper",
     "description": "A summary plus what CODE knows about it: what it was based on, and any warnings."
+   },
+   "TimeShare": {
+    "properties": {
+     "label": {
+      "type": "string",
+      "title": "Label"
+     },
+     "ms": {
+      "type": "integer",
+      "title": "Ms"
+     },
+     "count": {
+      "type": "integer",
+      "title": "Count",
+      "default": 1
+     }
+    },
+    "type": "object",
+    "required": [
+     "label",
+     "ms"
+    ],
+    "title": "TimeShare"
+   },
+   "TimelineSpan": {
+    "properties": {
+     "span_id": {
+      "type": "string",
+      "title": "Span Id"
+     },
+     "parent_id": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Parent Id"
+     },
+     "name": {
+      "type": "string",
+      "title": "Name"
+     },
+     "kind": {
+      "type": "string",
+      "title": "Kind"
+     },
+     "start_ms": {
+      "type": "integer",
+      "title": "Start Ms"
+     },
+     "duration_ms": {
+      "type": "integer",
+      "title": "Duration Ms"
+     },
+     "status": {
+      "type": "string",
+      "enum": [
+       "ok",
+       "error"
+      ],
+      "title": "Status",
+      "default": "ok"
+     },
+     "attrs": {
+      "additionalProperties": true,
+      "type": "object",
+      "title": "Attrs"
+     }
+    },
+    "type": "object",
+    "required": [
+     "span_id",
+     "name",
+     "kind",
+     "start_ms",
+     "duration_ms"
+    ],
+    "title": "TimelineSpan",
+    "description": "One timed piece of work inside a job (an OpenTelemetry span, saved in job_spans)."
+   },
+   "TimelineSummary": {
+    "properties": {
+     "total_ms": {
+      "type": "integer",
+      "title": "Total Ms"
+     },
+     "llm_ms": {
+      "type": "integer",
+      "title": "Llm Ms"
+     },
+     "http_ms": {
+      "type": "integer",
+      "title": "Http Ms"
+     },
+     "embed_ms": {
+      "type": "integer",
+      "title": "Embed Ms"
+     },
+     "wait_ms": {
+      "type": "integer",
+      "title": "Wait Ms"
+     },
+     "queue_ms": {
+      "type": "integer",
+      "title": "Queue Ms"
+     },
+     "other_ms": {
+      "type": "integer",
+      "title": "Other Ms"
+     },
+     "llm_calls": {
+      "type": "integer",
+      "title": "Llm Calls"
+     },
+     "llm_attempts": {
+      "type": "integer",
+      "title": "Llm Attempts"
+     },
+     "failed_attempts": {
+      "type": "integer",
+      "title": "Failed Attempts"
+     },
+     "stages": {
+      "items": {
+       "$ref": "#/components/schemas/TimeShare"
+      },
+      "type": "array",
+      "title": "Stages"
+     },
+     "waits": {
+      "items": {
+       "$ref": "#/components/schemas/TimeShare"
+      },
+      "type": "array",
+      "title": "Waits"
+     },
+     "slowest": {
+      "items": {
+       "$ref": "#/components/schemas/TimelineSpan"
+      },
+      "type": "array",
+      "title": "Slowest"
+     }
+    },
+    "type": "object",
+    "required": [
+     "total_ms",
+     "llm_ms",
+     "http_ms",
+     "embed_ms",
+     "wait_ms",
+     "queue_ms",
+     "other_ms",
+     "llm_calls",
+     "llm_attempts",
+     "failed_attempts",
+     "stages",
+     "waits",
+     "slowest"
+    ],
+    "title": "TimelineSummary",
+    "description": "Where a job's time went. Spans run at the same time (parallel searches, two LLM calls at once), so the\n*_ms totals are the UNION of their intervals: \"seconds with at least one X going on\", never more than\ntotal_ms."
    },
    "TopicSummary": {
     "properties": {

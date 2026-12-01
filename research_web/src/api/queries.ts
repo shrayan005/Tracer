@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { isActive, jobsPollMs, withJob } from "../lib/status";
 import { api, post, postStream } from "./client";
-import type { AskResult, ChatInfo, StreamEvent, JobDetails, JobInfo, Readiness, ResearchReport, SearchHit, TopicSummary, UploadInfo,
+import type { AskResult, ChatInfo, StreamEvent, JobDetails, JobInfo, JobTimeline, Readiness, ResearchReport, SearchHit, TopicSummary, UploadInfo,
   UsageInfo, UserInfo } from "./types";
 import type { DraftBrief, DraftInfo, DraftOutline, DraftSummary } from "./draftTypes";
 
@@ -263,6 +263,17 @@ export function useJobDetails(id: number, enabled: boolean, running: boolean) {
     queryFn: () => api<JobDetails>(`/api/jobs/${id}/details`),
     enabled,
     refetchInterval: running ? 4000 : false,
+  });
+}
+
+/** Where a job spent its time. Saved when the job ENDS, so it is only asked for once the job is done or failed
+ *  (and never changes after that). */
+export function useJobTimeline(id: number, enabled: boolean) {
+  return useQuery({
+    queryKey: ["job", id, "timeline"],
+    queryFn: () => api<JobTimeline>(`/api/jobs/${id}/timeline`),
+    enabled,
+    staleTime: Infinity,
   });
 }
 

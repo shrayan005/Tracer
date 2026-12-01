@@ -7,6 +7,9 @@ export type UserInfo = S["UserInfo"];
 export type TopicSummary = S["TopicSummary"];
 export type JobInfo = S["JobInfo"];
 export type JobDetails = S["JobDetails"];
+/** Where a finished job spent its time (GET /api/jobs/{id}/timeline): spans + a summary. */
+export type JobTimeline = S["JobTimeline"];
+export type TimelineSpan = S["TimelineSpan"];
 export type LlmTrace = S["LlmTrace"];
 export type UsageInfo = S["UsageInfo"];
 export type ResearchReport = S["ResearchReport"];
