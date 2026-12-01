@@ -26,7 +26,9 @@ stored plan at first: its first run pins the planner's plan into the case file, 
 """
 
 import inspect
+import math
 import re
+import statistics
 from collections import Counter
 from dataclasses import dataclass
 
@@ -37,8 +39,9 @@ from app.evals.labels import load_recall_gold, load_screening_gold, recall_path,
 from app.evals.runner import Services, SuiteResult, suite
 from app.integrations.sources.openalex import OpenAlexClient
 from app.services.prefilter import Ranking, keywords, prefilter, rank_for_screening, semantic_rank_options
-from app.services.research_service import screen_adaptive
-from app.services.selection import MIN_RELEVANCE, REVIEW_TYPES as REVIEW_DESIGNS, ScoredPaper, score_paper, select_best
+from app.services.research_service import screen_adaptive, screened_similarities
+from app.services.selection import (DUPLICATE_AT, MIN_RELEVANCE, REVIEW_TYPES as REVIEW_DESIGNS, ScoredPaper, score_paper,
+                                    search_signals, select_best, similarity)
 from app.services.trust import assess_trust, field_family
 
 REVIEW_TYPES = {"meta_analysis", "systematic_review"}
@@ -220,6 +223,48 @@ def loss_table(case: str, kind: str, traces: list[GoldTrace]) -> list[str]:
     return lines
 
 
+PRIMARY_TRIALS = {"randomized_trial", "non_randomized_trial", "single_arm_trial"}
+
+
+def selection_quality(gold: list[dict], papers: list[PaperRecord], screenings: dict[int, PaperScreening],
+                      picked: list[ScoredPaper], k: int) -> dict[str, float]:
+    """How good the final `k` papers are (1 Dec 2026), not recall (capped at k / gold):
+    - selected_gold: gold papers among the k;
+    - best_possible: an oracle picking from the SAME relevant pool (screened >= MIN_RELEVANCE): min(k, gold there);
+    - selection_efficiency = selected_gold / min(k - reviews picked, gold in the relevant pool): how many of the
+      primary-study places went to gold, given what was available (gold = primary studies; 1.0 when none was);
+    - ndcg: gold by place (1/log2(place + 1)), against the oracle's ideal order;
+    - composition: reviews, randomised trials, other primary studies, near-duplicates of an earlier pick
+      (same normalised title or keyword overlap >= the selection's DUPLICATE_AT) and the median year."""
+    top = picked[:k]
+    is_gold = [any(same_paper(g, sp.paper) for g in gold) for sp in top]
+    pool = sum(any(same_paper(g, papers[i]) for g in gold) for i, v in screenings.items()
+               if v.relevance >= MIN_RELEVANCE)
+    reviews = sum(sp.screening.study_type in REVIEW_DESIGNS for sp in top)
+    rcts = sum(sp.screening.study_type in PRIMARY_TRIALS for sp in top)
+    duplicates = sum(any(norm_title(sp.paper.title) == norm_title(p.paper.title)
+                         or similarity(sp.paper, p.paper) >= DUPLICATE_AT for p in top[:n])
+                     for n, sp in enumerate(top))
+    room = min(k - reviews, pool)
+    best = min(k, pool)
+    dcg = sum(1 / math.log2(n + 2) for n, g in enumerate(is_gold) if g)
+    ideal = sum(1 / math.log2(n + 2) for n in range(best))
+    years = [sp.paper.year for sp in top if sp.paper.year]
+    return {"selected_gold": float(sum(is_gold)), "gold_relevant_pool": float(pool), "best_possible": float(best),
+            "efficiency_room": float(room), "selection_efficiency": sum(is_gold) / room if room else 1.0,
+            "ndcg": dcg / ideal if ideal else 1.0, "reviews": float(reviews), "rcts": float(rcts),
+            "other_primary": float(len(top) - reviews - rcts), "duplicates": float(duplicates),
+            "median_year": float(statistics.median(years)) if years else 0.0}
+
+
+def quality_line(case: str, q: dict[str, float]) -> str:
+    return (f"SELECTION QUALITY · {case}: gold {q['selected_gold']:.0f} of the 10 (best possible "
+            f"{q['best_possible']:.0f}; efficiency {q['selection_efficiency']:.2f} = gold / min(places left after "
+            f"reviews, gold judged relevant {q['gold_relevant_pool']:.0f}); nDCG {q['ndcg']:.2f}) · "
+            f"{q['reviews']:.0f} reviews, {q['rcts']:.0f} trials, {q['other_primary']:.0f} other primary, "
+            f"{q['duplicates']:.0f} near-duplicates, median year {q['median_year']:.0f}")
+
+
 def labelled_screening(case: EvalCase, papers: list[PaperRecord], screenings: dict[int, PaperScreening]) -> Counter:
     """Screened papers that carry YOUR screening label: true/false positives and misses of 'relevant'."""
     try:
@@ -296,6 +341,7 @@ async def search_recall(cases: list[EvalCase], services: Services) -> SuiteResul
     totals, details, per_case = Counter(), [], {}
     found_by_source, unique_by_source, results_by_source = Counter(), Counter(), Counter()
     used = 0
+    ndcgs: list[float] = []
     by_split: dict[str, Counter] = {}          # dev vs HOLDOUT recall, reported apart when a run has both
     gate_before = dict(getattr(services.screener, "gate_counts", {}))
     agent = type(getattr(services.discovery, "agent", None)).__name__ if getattr(services.discovery, "agent", None) else "off"
@@ -343,7 +389,9 @@ async def search_recall(cases: list[EvalCase], services: Services) -> SuiteResul
             services.screener, outcome.plan.research_brief, papers, first=s.screen_first, step=s.screen_step,
             enough=shortlist_size * s.screen_enough_factor, min_yield=s.screen_min_yield)
         field = field_family(outcome.plan)
-        chosen = select_best(papers, screenings, field, k_max=shortlist_size, k_min=s.select_min)
+        sims = await screened_similarities(services.screener, outcome.plan.research_brief, papers, screenings)
+        chosen = select_best(papers, screenings, field, k_max=shortlist_size, k_min=s.select_min,      # as research does
+                             signals=search_signals(kept, list(screenings), sims), k_final=s.select_max)
         shortlist = chosen.picked
         traces = trace_gold(gold, outcome.candidates, outcome.queries, kept, screened, screenings, shortlist,
                             s.select_max, field, s.results_per_query, chosen.passed_over, ranked=ranking.kept)
@@ -354,8 +402,16 @@ async def search_recall(cases: list[EvalCase], services: Services) -> SuiteResul
         per_case.update({f"{case.name}_candidates": float(len(outcome.candidates)),
                          f"{case.name}_screened": float(screened), f"{case.name}_marked_relevant": float(relevant)})
         # what the selection is made of: reviews vs primary studies among the final places (before full text)
-        per_case[f"{case.name}_selected_reviews"] = float(sum(sp.screening.study_type in REVIEW_DESIGNS
-                                                              for sp in shortlist[:s.select_max]))
+        quality = selection_quality(gold, papers, screenings, shortlist, s.select_max)
+        details.append(quality_line(case.name, quality))
+        per_case[f"{case.name}_selected_reviews"] = quality["reviews"]
+        per_case.update({f"{case.name}_{key}": quality[key] for key in
+                         ("selected_gold", "best_possible", "selection_efficiency", "ndcg", "rcts", "other_primary",
+                          "duplicates", "median_year")})
+        totals.update(q_gold=quality["selected_gold"], q_best=quality["best_possible"],
+                      q_room=quality["efficiency_room"], q_reviews=quality["reviews"], q_dup=quality["duplicates"],
+                      q_rcts=quality["rcts"])
+        ndcgs.append(quality["ndcg"])
         totals.update(gold=len(gold), candidates=len(outcome.candidates), source_errors=len(outcome.errors),
                       agent_queries=len(outcome.agent_queries), screened_papers=screened, relevant_papers=relevant)
         totals.update(counts)
@@ -382,7 +438,14 @@ async def search_recall(cases: list[EvalCase], services: Services) -> SuiteResul
                     "screen_precision_labelled": share(totals["tp"], totals["tp"] + totals["fp"]),
                     "screen_recall_labelled": share(totals["tp"], totals["tp"] + totals["fn"]),
                     "source_errors": float(totals["source_errors"]), "agent_queries": float(totals["agent_queries"]),
-                    "embedded_for_ranking": float(totals["embedded"])})
+                    "embedded_for_ranking": float(totals["embedded"]),
+                    # quality of the final 10 (1 Dec 2026): see selection_quality
+                    "selected_gold": float(totals["q_gold"]), "selected_best_possible": float(totals["q_best"]),
+                    "selection_efficiency": share(totals["q_gold"], totals["q_room"]),
+                    "selection_ndcg_mean": sum(ndcgs) / len(ndcgs) if ndcgs else 0.0,
+                    "selected_reviews_total": float(totals["q_reviews"]),
+                    "selected_trials_total": float(totals["q_rcts"]),
+                    "selected_duplicates_total": float(totals["q_dup"])})
     if services.abstracts is not None:
         metrics.update({"kept_without_abstract": float(totals["no_abstract"]),
                         "abstracts_from_pubmed": float(totals["abstract_pubmed"]),

@@ -20,9 +20,10 @@ a failed summary still gives you a report, with the gap clearly stated.
 import asyncio
 import time
 from dataclasses import dataclass
+from app.common.logging import get_logger
 from app.common.progress import Progress, quiet
 
-from app.domain.errors import NotFoundError, NotReadyError
+from app.domain.errors import NotFoundError, NotReadyError, ProviderError
 from app.domain.schemas import (AnalyzedPaper, Connection, DocumentInfo, EvidenceGaps, PaperDetail, PaperRecord,
                                 PaperScreening, ReportPaper, ResearchPlan, ResearchReport, SearchAgentRound,
                                 SectionInfo,
@@ -41,11 +42,14 @@ from app.services.fulltext_service import FullTextService
 from app.services.index_service import IndexService
 from app.services.prefilter import Ranking, SemanticRank, rank_for_screening
 from app.services.screening_service import ScreeningService
-from app.services.selection import MIN_RELEVANCE, prefer_full_text, score_paper, select_best, selection_stats
+from app.services.selection import (MIN_RELEVANCE, prefer_full_text, score_paper, search_signals, select_best,
+                                    selection_stats)
 from app.services.study_type import checked_design, reconcile
 from app.services.reading_service import PaperReader, topic_summary
 from app.services.synthesis_service import SynthesisInput, SynthesisService
 from app.services.trust import assess_trust, field_family
+
+log = get_logger(__name__)
 
 
 
@@ -130,7 +134,10 @@ class ResearchService:
             warnings.append(f"{attempted - len(screenings)} of {attempted} papers could not be screened")
 
         field = field_family(plan)
-        shortlist = select_best(papers, screenings, field, k_max=size.shortlist, k_min=size.select_min)
+        signals = search_signals(kept, list(screenings), await screened_similarities(self.screener, brief, papers,
+                                                                                     screenings))
+        shortlist = select_best(papers, screenings, field, k_max=size.shortlist, k_min=size.select_min,
+                                signals=signals, k_final=size.select_max)
         warnings += shortlist.warnings
         picked = shortlist.picked[:size.select_max]
         lap("selection")
@@ -532,6 +539,22 @@ async def screen_adaptive(screener: ScreeningService, brief: str, papers: list[P
                           f"skipped screening the other {len(papers) - start}")
             break
     return results, start
+
+
+async def screened_similarities(screener, brief: str, papers: list[PaperRecord],
+                                screenings: dict[int, PaperScreening]) -> dict[int, float] | None:
+    """{index: similarity to the brief} of the screened papers, for the selection's tie-breaking (1 Dec 2026).
+    The screening gate embedded every one of them already, so these are cache hits (no API call). None when the
+    screener has no embedder or the embedding fails: the selection then scores without it."""
+    similar = getattr(screener, "similarities", None) if getattr(screener, "embedder", None) else None
+    if similar is None or not screenings:
+        return None
+    order = sorted(screenings)
+    try:
+        return dict(zip(order, await similar(brief, [papers[i] for i in order])))
+    except (ProviderError, RuntimeError) as e:          # a tie-breaker, never a failure
+        log.warning("similarities for the selection unavailable: %s", e)
+        return None
 
 
 def with_official_type(screening: PaperScreening, paper: PaperRecord) -> PaperScreening:

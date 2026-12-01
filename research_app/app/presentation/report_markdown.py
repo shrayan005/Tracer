@@ -11,7 +11,7 @@ import re
 from app.domain.schemas import ReportPaper, ResearchReport
 from app.services.selection import WEIGHTS
 
-PART_ORDER = list(WEIGHTS)        # relevance, trust, citations, recency, full_text
+PART_ORDER = list(WEIGHTS) + ["citations", "full_text"]   # current parts, then those of runs before 1 Dec 2026
 QUALITY_DETAIL = re.compile(r"^quality [\d.]+/[\d.]+:")      # "quality 3/6.5: control group ✓, ..." (5.2)
 
 STUDY_NAMES = {"meta_analysis": "Meta-analysis", "systematic_review": "Systematic review",

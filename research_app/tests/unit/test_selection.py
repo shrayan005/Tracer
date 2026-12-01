@@ -127,12 +127,12 @@ def distinct(i: int, word: str = "study") -> PaperRecord:
 
 
 def test_reviews_are_limited_while_primary_studies_are_left():
-    papers = [distinct(i, "review") for i in range(6)] + [distinct(10 + i, "trial") for i in range(6)]
+    papers = [distinct(i, "review") for i in range(6)] + [distinct(10 + i, "trial") for i in range(8)]
     screens = {i: screening(i, 9, "meta_analysis") for i in range(6)}                 # reviews score higher...
-    screens.update({6 + i: screening(6 + i, 8, "randomized_trial") for i in range(6)})
-    sel = select_best(papers, screens, "biomedical", k_max=8, k_min=1, today=TODAY)
+    screens.update({6 + i: screening(6 + i, 8, "randomized_trial") for i in range(8)})
+    sel = select_best(papers, screens, "biomedical", k_max=10, k_min=1, today=TODAY)
     kinds = [sp.screening.study_type for sp in sel.picked]
-    assert kinds.count("meta_analysis") == sel.review_limit == 2                     # 8 places x 0.25
+    assert kinds.count("meta_analysis") == sel.review_limit == 2                     # 10 places x 0.2
     assert kinds[:2] == ["meta_analysis", "meta_analysis"]                            # the best still come first
     waiting = [why for i, why in sel.passed_over.items() if i < 6]
     assert len(waiting) == 4 and all(why.startswith("review limit") for why in waiting)
@@ -201,3 +201,41 @@ def test_selection_stats_explain_the_shortlist():
     assert [r["place"] for r in stats["shortlist"]] == [1, 2, 3, 4]
     assert [r["selected"] for r in stats["shortlist"]] == [True, True, True, False]
     assert len(stats["passed_over"]) == 4 and all("why" in r for r in stats["passed_over"])
+
+
+# ---------- search signals and the review floor (1 Dec 2026) ----------
+
+def test_search_signals_from_order_similarity_and_seed_links():
+    from app.domain.schemas import Candidate, FoundBy
+    from app.services.selection import search_signals
+    kept = [Candidate(paper=paper(f"p{i}"), found_by=[FoundBy(source="citations", query="seed")] * i
+                      + [FoundBy(source="openalex", query="q")]) for i in range(4)]
+    sig = search_signals(kept, [0, 1, 3], {0: 0.70, 1: 0.80, 3: 0.75})
+    assert set(sig) == {0, 1, 3}
+    assert sig[0].rank == 1.0 and sig[3].rank == 0.25          # first in the screening order = 1
+    assert sig[1].similarity == 1.0 and round(sig[0].similarity, 3) == 0.333   # percentile among the screened
+    assert (sig[0].seed_links, sig[3].seed_links) == (0, 3)
+    assert search_signals(kept, [2])[2].similarity == 0.0      # no similarities: 0, never an error
+
+
+def test_search_signals_break_relevance_ties():
+    from app.services.selection import SearchSignals
+    papers = [distinct(i, "trial") for i in range(2)]
+    screens = {i: screening(i, 10, "randomized_trial") for i in range(2)}
+    signals = {0: SearchSignals(similarity=0.2, rank=0.5), 1: SearchSignals(similarity=0.9, rank=1.0, seed_links=4)}
+    sel = select_best(papers, screens, "biomedical", k_max=2, k_min=1, today=TODAY, signals=signals)
+    assert [sp.index for sp in sel.picked] == [1, 0]
+    assert sel.picked[0].parts["seed_links"] > 0 and abs(sum(sel.picked[0].parts.values()) - sel.picked[0].score) < 1e-3
+
+
+def test_review_floor_keeps_one_systematic_review_among_the_final_places():
+    papers = [distinct(i, "trial") for i in range(12)] + [distinct(20, "review"), distinct(21, "narrative")]
+    screens = {i: screening(i, 10, "randomized_trial") for i in range(12)}
+    screens[12] = screening(12, 7, "meta_analysis")                   # scores below every trial
+    screens[13] = screening(13, 9, "narrative_review")                # a narrative review never takes the floor
+    sel = select_best(papers, screens, "biomedical", k_max=12, k_min=1, today=TODAY, k_final=10)
+    kinds = [sp.screening.study_type for sp in sel.picked]
+    assert kinds.index("meta_analysis") == 9                          # place 10 of the final 10
+    screens[12] = screening(12, 6, "meta_analysis")                   # not relevant enough for the floor
+    sel = select_best(papers, screens, "biomedical", k_max=12, k_min=1, today=TODAY, k_final=10)
+    assert "meta_analysis" not in [sp.screening.study_type for sp in sel.picked[:10]]

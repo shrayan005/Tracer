@@ -186,3 +186,37 @@ async def test_screening_prefill_and_suite(tmp_path, monkeypatch):
     assert metrics["bucket_accuracy"] == pytest.approx(1 / 3) and metrics["study_type_accuracy"] == 0.0
     assert any(d.startswith("MISSED") and "Side topic" in d for d in details)
     assert any(d.startswith("FALSE RELEVANT") and "Rats" in d for d in details)
+
+
+# ---------- quality of the final 10 (1 Dec 2026) ----------
+
+def scored(i, title, study_type="randomized_trial", year=2015):
+    from app.services.selection import ScoredPaper
+    return ScoredPaper(i, paper(title, year=year), PaperScreening(id=i, relevance=8, reason="r", study_type=study_type),
+                       TRUST, 0.5, {})
+
+
+def test_selection_quality_counts_gold_room_and_composition():
+    gold = [{"title": t} for t in ("Trial A", "Trial B", "Trial C", "Trial D")]
+    papers = [paper(t) for t in ("Trial A", "Review X", "Trial B", "Other Y", "Trial C", "Trial D")]
+    screenings = {i: PaperScreening(id=i, relevance=8, reason="r", study_type="randomized_trial") for i in range(5)}
+    screenings[5] = PaperScreening(id=5, relevance=4, reason="r", study_type="randomized_trial")  # gold, not relevant
+    picked = [scored(0, "Trial A", year=2010), scored(1, "Review X", "meta_analysis", 2020),
+              scored(3, "Other Y", "cohort", 2018), scored(2, "Trial B", year=2012)]
+    q = r.selection_quality(gold, papers, screenings, picked, k=3)        # only the first 3 count
+    assert q["selected_gold"] == 1                    # Trial B is 4th
+    assert q["gold_relevant_pool"] == 3 and q["best_possible"] == 3        # A, B, C judged relevant (D was 4/10)
+    assert q["efficiency_room"] == 2 and q["selection_efficiency"] == 0.5  # min(3 places - 1 review, 3 gold)
+    assert (q["reviews"], q["rcts"], q["other_primary"]) == (1, 1, 1)
+    assert q["median_year"] == 2018 and q["duplicates"] == 0
+    assert 0 < q["ndcg"] < 1                          # gold at place 1 of an ideal 3
+    assert "SELECTION QUALITY · c: gold 1 of the 10" in r.quality_line("c", q)
+
+
+def test_selection_quality_flags_duplicates_and_empty_room():
+    papers = [paper("Same trial"), paper("Same trial")]
+    screenings = {0: PaperScreening(id=0, relevance=8, reason="r", study_type="cohort"),
+                  1: PaperScreening(id=1, relevance=8, reason="r", study_type="cohort")}
+    q = r.selection_quality([], papers, screenings, [scored(0, "Same trial", "cohort"), scored(1, "Same trial", "cohort")], 10)
+    assert q["duplicates"] == 1
+    assert q["selection_efficiency"] == 1.0 and q["ndcg"] == 1.0          # no gold reached screening: nothing to miss

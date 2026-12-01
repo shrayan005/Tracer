@@ -439,3 +439,27 @@ async def test_screening_order_follows_the_semantic_ranking(saved):
 async def test_without_semantic_options_the_word_prefilter_orders_screening(saved):
     await run_pipeline()
     assert saved["run"][1]["run_stats"]["ranking"] == {"by": "words", "embedded": 0}
+
+
+# ---------- similarities for the selection's tie-break (1 Dec 2026) ----------
+
+async def test_screened_similarities_are_optional_and_never_fail():
+    from app.domain.errors import ProviderError
+    from app.domain.schemas import PaperRecord, PaperScreening
+    from app.services.research_service import screened_similarities
+    papers = [PaperRecord(source="x", title=f"p{i}") for i in range(3)]
+    screenings = {0: PaperScreening(id=0, relevance=8, reason="r", study_type="cohort"),
+                  2: PaperScreening(id=2, relevance=6, reason="r", study_type="cohort")}
+
+    class Embeds:
+        embedder = object()
+        async def similarities(self, brief, ps):
+            return [0.5 + int(p.title[1]) / 10 for p in ps]
+
+    class Fails(Embeds):
+        async def similarities(self, brief, ps):
+            raise ProviderError("gemini", "quota", status=429)
+
+    assert await screened_similarities(Embeds(), "b", papers, screenings) == {0: 0.5, 2: 0.7}
+    assert await screened_similarities(Fails(), "b", papers, screenings) is None
+    assert await screened_similarities(object(), "b", papers, screenings) is None     # no embedder
