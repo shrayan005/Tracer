@@ -33,7 +33,7 @@ from app.domain.users import (  # noqa: F401
     UserInfo, ProviderUsage, UsageInfo,
 )
 from app.domain.jobs import (  # noqa: F401
-    JobKind, JobStatus, JobProgress, JobInfo,
+    JobKind, JobStatus, JobProgress, JobInfo, TimelineSpan, TimeShare, TimelineSummary, JobTimeline,
 )
 from app.domain.drafts import (  # noqa: F401
     DraftType, DraftAudience, DraftLength, DraftDepth, CitationStyle, DraftStatus, DraftBrief,

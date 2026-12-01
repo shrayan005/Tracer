@@ -17,6 +17,7 @@ import asyncio
 from typing import Protocol
 
 from app.common.logging import get_logger
+from app.common.tracing import slot, span
 from app.domain.errors import DownloadError
 from app.domain.schemas import FetchResult, FullTextLink, PaperRecord
 from app.integrations.downloader import Downloaded, Kind
@@ -84,8 +85,9 @@ class FullTextFetcher:
         semaphore = asyncio.Semaphore(self.max_parallel)
 
         async def one(paper_id: int, paper: PaperRecord) -> tuple[int, FetchResult]:
-            async with semaphore:
-                return paper_id, await self.fetch(paper_id, paper, retry_failed=retry_failed)
+            async with slot(semaphore, "download slot"):
+                with span(f"fetch paper {paper_id}", paper_id=paper_id):
+                    return paper_id, await self.fetch(paper_id, paper, retry_failed=retry_failed)
 
         return dict(await asyncio.gather(*(one(pid, p) for pid, p in papers.items())))
 

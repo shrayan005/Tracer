@@ -25,6 +25,7 @@ from dataclasses import dataclass, field
 
 from app.common.logging import get_logger
 from app.common.progress import Progress, quiet
+from app.common.tracing import annotate, slot, span
 from app.domain.errors import LlmError, QuotaExceededError, SourceError
 from app.domain.schemas import Candidate, DiscoveryResult, PaperRecord, ResearchPlan
 from app.integrations.sources.base import SourceClient
@@ -87,14 +88,16 @@ class DiscoveryService:
         plan = plan or await self.planner.plan(topic)
         source_names = self.choose_sources(plan)
         log.info("plan: field=%s sources=%s queries=%s", plan.field, source_names, plan.queries)
-        records, errors = await self._search_all(source_names, plan.queries)
+        with span("search round 1", sources=len(source_names), queries=len(plan.queries)):
+            records, errors = await self._search_all(source_names, plan.queries)
         outcome = SearchOutcome(plan, source_names, records, sort_candidates(merge_records(records)), errors)
         if self.agent is not None:
             say = say or quiet
             await say(f"round 1: {len(outcome.candidates)} papers from {len(plan.queries)} queries")
             await self._agent_rounds(outcome, say)
         if self.chaser is not None and "openalex" in self.sources:
-            await self._chase(outcome, exclusion_keys(exclude_seeds or []), say or quiet)
+            with span("citation chasing"):
+                await self._chase(outcome, exclusion_keys(exclude_seeds or []), say or quiet)
         return outcome
 
     async def _chase(self, outcome: SearchOutcome, exclude: set[str], say: Progress) -> None:
@@ -142,7 +145,8 @@ class DiscoveryService:
             await say(f"search agent: {review.gaps}")
             await say(f"round {round_no}: searching " + ", ".join(f'"{q}"' for q in review.new_queries))
             before = len(outcome.candidates)
-            records, errors = await self._search_all(outcome.sources, review.new_queries)
+            with span(f"search round {round_no}", queries=len(review.new_queries)):
+                records, errors = await self._search_all(outcome.sources, review.new_queries)
             outcome.records += records
             outcome.errors += errors
             outcome.agent_queries += review.new_queries
@@ -157,7 +161,19 @@ class DiscoveryService:
         plan, source_names, records, candidates, errors = (found.plan, found.sources, found.records,
                                                            found.candidates, found.errors)
 
-        async with self.unit_of_work() as session:        # everything saved together, or nothing
+        with span("save candidates", papers=len(candidates)):
+            topic_id, paper_ids = await self._save(topic, user_id, plan, candidates)
+
+        return DiscoveryResult(
+            topic_id=topic_id, plan=plan, sources_used=source_names, raw_results=len(records),
+            unique_papers=len(candidates), per_source=dict(Counter(r.source for r in records)),
+            errors=errors, candidates=candidates, paper_ids=paper_ids,
+            agent_queries=found.agent_queries, agent_rounds=found.agent_rounds,
+        )
+
+    async def _save(self, topic: str, user_id: int, plan: ResearchPlan, candidates: list) -> tuple[int, list[int]]:
+        """A new topic + its candidate papers, saved together (or nothing)."""
+        async with self.unit_of_work() as session:
             topics, papers = TopicRepository(session), PaperRepository(session)
             topic_row = await topics.create(topic, user_id=user_id, field=plan.field,
                                             clarified_query=plan.research_brief)
@@ -168,13 +184,7 @@ class DiscoveryService:
                                         [f.model_dump() for f in candidate.found_by])
                 paper_ids.append(paper.id)        # later steps save results per paper id
             topic_id = topic_row.id
-
-        return DiscoveryResult(
-            topic_id=topic_id, plan=plan, sources_used=source_names, raw_results=len(records),
-            unique_papers=len(candidates), per_source=dict(Counter(r.source for r in records)),
-            errors=errors, candidates=candidates, paper_ids=paper_ids,
-            agent_queries=found.agent_queries, agent_rounds=found.agent_rounds,
-        )
+        return topic_id, paper_ids
 
     def choose_sources(self, plan: ResearchPlan) -> list[str]:
         """OpenAlex and Semantic Scholar for everything; Europe PMC, PubMed / arXiv only when the field fits."""
@@ -193,12 +203,14 @@ class DiscoveryService:
                       for name in source_names}
 
         async def run(name: str, query: str) -> tuple[list[PaperRecord], str | None]:
-            async with semaphores[name]:                   # wait for a free slot of THIS source
+            async with slot(semaphores[name], f"{name} slot"):   # wait for a free slot of THIS source
                 try:
                     # Fix B: a time budget for this one search. The clock starts only after we got
                     # a slot, so waiting in line doesn't count. Too slow -> cancelled and reported.
-                    found = await asyncio.wait_for(self.sources[name].search(query, self.results_per_query),
-                                                   timeout=self.search_timeout_s)
+                    with span(f"search {name}", source=name, query=query):
+                        found = await asyncio.wait_for(self.sources[name].search(query, self.results_per_query),
+                                                       timeout=self.search_timeout_s)
+                        annotate(papers=len(found))
                     return found, None
                 except TimeoutError:
                     log.warning("search timed out: %s / %r after %.0fs", name, query, self.search_timeout_s)

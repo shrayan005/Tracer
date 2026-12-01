@@ -18,6 +18,7 @@ is named, the shared NcbiRateLimit spaces requests out, and a bad answer is a So
 outside, so it is parsed with defusedxml.
 """
 
+import time
 from dataclasses import dataclass, field
 from xml.etree.ElementTree import Element, ParseError
 
@@ -25,6 +26,7 @@ import defusedxml.ElementTree as ET
 import httpx
 from defusedxml import DefusedXmlException
 
+from app.common.tracing import SHOW_QUEUE_AFTER_MS, record_past
 from app.domain.errors import SourceError
 from app.domain.schemas import PaperRecord
 from app.integrations.sources.base import http_get, normalize_doi
@@ -111,7 +113,10 @@ class PubMedClient:
         params = {**params, "tool": TOOL}
         if self.api_key:
             params["api_key"] = self.api_key
-        await self.limiter.wait()
+        paced_from = time.time_ns()
+        await self.limiter.wait()                       # NCBI: at most 3 (10 with a key) requests a second
+        if time.time_ns() - paced_from >= SHOW_QUEUE_AFTER_MS * 1_000_000:
+            record_past("wait: pubmed rate pacing", "wait", paced_from)
         self.requests += 1
         return await http_get(self.client, self.name, url, params=params, timeout=self.timeout, retries=1)
 

@@ -108,6 +108,60 @@ async def test_the_minute_budget_waits_before_the_free_tier_limit():
     assert waits == [50.5]
 
 
+async def test_the_minute_budget_sends_what_fits_now_instead_of_waiting_for_a_whole_batch():
+    """Job timeline, 1 Dec 2026: 1 query text + a batch of 90 = 91 > 90 slept a whole minute; 89 could go at once."""
+    clock = [0.0]
+    waits, announced = [], []
+
+    async def fake_sleep(seconds):
+        waits.append(round(seconds, 1))
+        clock[0] += seconds
+
+    async def on_wait(pause, used):
+        announced.append((round(pause, 1), used))
+    budget = MinuteBudget(90, clock=lambda: clock[0])
+    assert await budget.take_up_to(1, fake_sleep) == 1
+    assert await budget.take_up_to(90, fake_sleep) == 89          # what is left this minute, without waiting
+    assert waits == [] and budget.used() == 90
+    clock[0] = 5
+    assert await budget.take_up_to(1, fake_sleep, on_wait) == 1   # nothing left: wait for the oldest to expire
+    assert waits == [55.5] and announced == [(55.5, 90)]
+
+
+async def test_the_embedder_splits_a_batch_to_use_the_rest_of_the_minute():
+    client, seen = fake_gemini([])
+    clock = [0.0]
+
+    async def fake_sleep(seconds):
+        clock[0] += seconds
+    budget = MinuteBudget(90, clock=lambda: clock[0])
+    embedder = GeminiEmbedder(client, "KEY", dimensions=8, sleep=fake_sleep, per_minute=90, budget=budget)
+    await embedder.embed(["the question"], "query")
+    vectors = await embedder.embed([f"paper {i}" for i in range(90)], "document")
+    assert len(vectors) == 90
+    assert [len(json.loads(r.content)["requests"]) for r in seen] == [1, 89, 1]
+    assert clock[0] == 60.5                                       # one wait, for the last text only
+
+
+async def test_a_long_pacing_wait_is_announced_in_the_jobs_progress():
+    from app.common.progress import progress_scope
+    client, _ = fake_gemini([])
+    clock = [0.0]
+    said = []
+
+    async def fake_sleep(seconds):
+        clock[0] += seconds
+
+    async def say(message):
+        said.append(message)
+    budget = MinuteBudget(2, clock=lambda: clock[0])
+    embedder = GeminiEmbedder(client, "KEY", dimensions=8, sleep=fake_sleep, per_minute=2, budget=budget)
+    await embedder.embed(["a", "b"], "document")                   # outside a job: nobody to tell
+    with progress_scope(say):
+        await embedder.embed(["c"], "document")
+    assert said == ["waiting 60s for the free embedding quota (2 of 2 texts this minute already used)"]
+
+
 def test_googles_wait_time_is_read_from_the_error_body():
     body = {"error": {"details": [{"@type": "type.googleapis.com/google.rpc.RetryInfo", "retryDelay": "25s"}]}}
     assert retry_delay(httpx.Response(429, json=body)) == 26.0

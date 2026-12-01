@@ -148,7 +148,7 @@ async def test_failures_become_warnings_not_crashes(saved):
     assert run["counts"] == {"found": 6, "prefiltered": 6, "screened": 6, "skipped": 0,
                              "shortlisted": len(saved["selection"]), "selected": len(saved["selection"]),
                              "full_text": 0, "readings_reused": 0}
-    assert set(run["timings_s"]) == {"discovery", "screening", "selection", "summaries"}
+    assert set(run["timings_s"]) == {"discovery", "ranking", "screening", "selection", "summaries", "index"}
     assert run["field_family"] == "sport_biomechanics"
     assert messages and messages[-1] == "saved"
 

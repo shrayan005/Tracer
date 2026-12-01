@@ -39,17 +39,20 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
 from app.common.logging import get_logger
-from app.common.progress import Progress
+from app.common.progress import Progress, progress_scope
+from app.common.tracing import mark_error, span, to_rows, trace_job
 from app.domain.errors import (AllProvidersFailed, AppError, ConflictError, ExtractionError, ForbiddenError,
                                InvalidInputError, NotFoundError, ProviderRateLimited, ProviderUnavailable,
                                QuotaExceededError, StructuredOutputError, TooManyAttemptsError)
-from app.domain.schemas import JobDetails, JobInfo, JobStepUsage, LlmTrace, ProviderUsage, UsageInfo
+from app.domain.schemas import (JobDetails, JobInfo, JobStepUsage, JobTimeline, LlmTrace, ProviderUsage, TimelineSpan,
+                                UsageInfo)
 from app.integrations.job_events import JobEvents, NoJobEvents
 from app.integrations.llm.run_context import run_scope, user_scope
 from app.repositories.job_repository import JobRepository
 from app.repositories.llm_call_repository import LlmCallRepository
 from app.repositories.models import Job, LlmCall
 from app.repositories.session import UnitOfWork
+from app.services.timeline import summarize
 
 log = get_logger(__name__)
 Enqueue = Callable[..., Awaitable[None]]            # put a job id on a queue: (job_id, queue=..., defer_s=...)
@@ -259,45 +262,81 @@ class JobService:
         await self.events.publish(job_id, user_id)                   # queued -> running
         say = self._progress(job_id, user_id)
         started = time.monotonic()
+        timeline = None
         try:
-            with run_scope(job_id), user_scope(user_id):     # every LLM call: its job (cost) and user (budget)
-                match kind:                                  # every kind by name: an unknown one FAILS the job
-                    case "research":
-                        topic_id = (await research.research(params["topic"], user_id, progress=say, index=False,
-                                                            papers=params.get("papers"))).topic_id
-                    case "analyze":
-                        topic_id = (await research.analyze_topic(params["topic_id"], user_id, index=False,
-                                                                 refresh=bool(params.get("refresh")),
-                                                                 progress=say)).topic_id
-                    case "index":
-                        if getattr(research, "indexer", None) is None:
-                            raise JobError("questions are switched off on this server")
-                        topic_id = params["topic_id"]
-                    case "upload":                           # read + index ONE uploaded PDF (indexes it itself)
-                        if uploads is None:
-                            raise JobError("this worker can't read uploads (no UploadProcessor)")
-                        topic_id = params["topic_id"]
-                        await uploads.process(user_id, topic_id, params["document_id"], params.get("filename"),
-                                              say)
-                    case "draft":                            # one stage of the draft writer (it marks the draft)
-                        if drafts is None:
-                            raise JobError("this worker can't write drafts (no DraftService)")
-                        topic_id = params["topic_id"]
-                        await drafts.run_stage(params["draft_id"], params["stage"], say)
-                    case _:                                  # never guess (it used to fall through to analyze)
-                        raise ValueError(f"unknown job kind {kind!r} (known: {', '.join(KINDS)})")
-                if kind not in ("upload", "draft") and getattr(research, "indexer", None) is not None:   # now prepare
-                    left = self.job_timeout_s - (time.monotonic() - started) - PREPARE_MARGIN_S
-                    await self._prepare(research, topic_id, user_id, say, int(params.get("attempt", 0)), left)
+            # the job's timeline: every span opened while it runs (stages, LLM calls, waits) nests under this one
+            with trace_job(f"job {kind}", job_id=job_id, user_id=user_id) as timeline:
+                try:
+                    topic_id = await self._run_kind(job_id, kind, params, user_id, research, uploads, drafts,
+                                                    say, started)
+                    async with self.unit_of_work() as session:
+                        await JobRepository(session).finish(job_id, topic_id)
+                    await self.events.publish(job_id, user_id)               # done
+                except asyncio.CancelledError:               # the worker's time limit, or it is shutting down
+                    mark_error("stopped")
+                    await self._fail(job_id, "stopped: the job took too long or the worker was shut down", user_id)
+                    raise
+                except Exception as e:                       # noqa: BLE001 (any failure ends up on the job)
+                    mark_error(type(e).__name__)
+                    log.exception("job %s (%s) failed: %s: %s", job_id, kind, type(e).__name__, e)   # logs only
+                    await self._fail(job_id, user_message(e, job_id), user_id)
+        finally:
+            if timeline is not None:
+                await self._save_timeline(job_id, timeline.spans)
+
+    async def _run_kind(self, job_id: int, kind: str, params: dict, user_id: int, research, uploads, drafts,
+                        say: Progress, started: float) -> int:
+        """The work of one job, by kind. Returns the topic the job belongs to."""
+        # every LLM call: its job (cost) and user (budget); a long wait anywhere inside: a progress line (announce)
+        with run_scope(job_id), user_scope(user_id), progress_scope(say):
+            match kind:                                      # every kind by name: an unknown one FAILS the job
+                case "research":
+                    topic_id = (await research.research(params["topic"], user_id, progress=say, index=False,
+                                                        papers=params.get("papers"))).topic_id
+                case "analyze":
+                    topic_id = (await research.analyze_topic(params["topic_id"], user_id, index=False,
+                                                             refresh=bool(params.get("refresh")),
+                                                             progress=say)).topic_id
+                case "index":
+                    if getattr(research, "indexer", None) is None:
+                        raise JobError("questions are switched off on this server")
+                    topic_id = params["topic_id"]
+                case "upload":                               # read + index ONE uploaded PDF (indexes it itself)
+                    if uploads is None:
+                        raise JobError("this worker can't read uploads (no UploadProcessor)")
+                    topic_id = params["topic_id"]
+                    await uploads.process(user_id, topic_id, params["document_id"], params.get("filename"), say)
+                case "draft":                                # one stage of the draft writer (it marks the draft)
+                    if drafts is None:
+                        raise JobError("this worker can't write drafts (no DraftService)")
+                    topic_id = params["topic_id"]
+                    await drafts.run_stage(params["draft_id"], params["stage"], say)
+                case _:                                      # never guess (it used to fall through to analyze)
+                    raise ValueError(f"unknown job kind {kind!r} (known: {', '.join(KINDS)})")
+            if kind not in ("upload", "draft") and getattr(research, "indexer", None) is not None:   # now prepare
+                left = self.job_timeout_s - (time.monotonic() - started) - PREPARE_MARGIN_S
+                await self._prepare(research, topic_id, user_id, say, int(params.get("attempt", 0)), left)
+        return topic_id
+
+    async def _save_timeline(self, job_id: int, spans: list) -> None:
+        """Save the job's spans (job_spans). A failure here must never touch the job's own result."""
+        if not spans:
+            return
+        try:
             async with self.unit_of_work() as session:
-                await JobRepository(session).finish(job_id, topic_id)
-            await self.events.publish(job_id, user_id)               # done
-        except asyncio.CancelledError:                       # the worker's time limit, or it is shutting down
-            await self._fail(job_id, "stopped: the job took too long or the worker was shut down", user_id)
-            raise
-        except Exception as e:                               # noqa: BLE001 (any failure ends up on the job)
-            log.exception("job %s (%s) failed: %s: %s", job_id, kind, type(e).__name__, e)   # full detail: logs only
-            await self._fail(job_id, user_message(e, job_id), user_id)
+                await JobRepository(session).save_spans(job_id, to_rows(spans))
+        except Exception:                                    # noqa: BLE001
+            log.exception("job %s: could not save its timeline", job_id)
+
+    async def timeline(self, job_id: int, user_id: int) -> JobTimeline:
+        """Where one of the user's jobs spent its time: every span, plus a summary (app/services/timeline.py)."""
+        info = await self.get(job_id, user_id)               # ownership: another user's job is 'missing'
+        async with self.unit_of_work() as session:
+            rows = await JobRepository(session).spans(job_id)
+            spans = [TimelineSpan(span_id=r.span_id, parent_id=r.parent_id, name=r.name, kind=r.kind,
+                                  start_ms=r.start_ms, duration_ms=r.duration_ms, status=r.status,
+                                  attrs=r.attrs or {}) for r in rows]
+        return JobTimeline(job_id=job_id, kind=info.kind, status=info.status, summary=summarize(spans), spans=spans)
 
     async def _prepare(self, research, topic_id: int, user_id: int, say: Progress, attempt: int,
                        time_left_s: float) -> None:
@@ -306,7 +345,8 @@ class JobService:
         unsaved report was lost). If it can't finish (Gemini's limit, or the run's time is up), the run still
         ends 'done' and preparing continues BY ITSELF in a follow-up job, after the wait Google asked for.
         Only after MAX_PREPARE_TRIES does it give up (an index job then fails; the Ask tab offers a retry)."""
-        outcome = await research.prepare(topic_id, user_id, progress=say, time_budget_s=max(30.0, time_left_s))
+        with span("prepare for questions", topic_id=topic_id, attempt=attempt):
+            outcome = await research.prepare(topic_id, user_id, progress=say, time_budget_s=max(30.0, time_left_s))
         if outcome.done:
             await say("ready for questions")
             return

@@ -19,6 +19,7 @@ import re
 from typing import Protocol
 
 from app.common.logging import get_logger
+from app.common.tracing import slot, span
 from app.domain.errors import SourceError
 from app.domain.schemas import FullTextLink, PaperRecord
 from app.integrations.sources.unpaywall import UnpaywallResult
@@ -88,8 +89,9 @@ class FullTextFinder:
         semaphore = asyncio.Semaphore(self.max_parallel)
 
         async def one(key: int, paper: PaperRecord) -> tuple[int, list[FullTextLink]]:
-            async with semaphore:
-                return key, await self.find_links(paper)
+            async with slot(semaphore, "lookup slot"):
+                with span(f"find full text {key}", paper=key):
+                    return key, await self.find_links(paper)
 
         return dict(await asyncio.gather(*(one(k, p) for k, p in papers.items())))
 

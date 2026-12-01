@@ -24,3 +24,4 @@ pymupdf4llm        # PDF -> Markdown with headings and tables
 defusedxml         # safe XML parsing for files from outside
 pyyaml             # eval label files (evals/gold/*.yaml)
 python-docx==1.2.0 # Word (.docx) export of drafts
+opentelemetry-sdk==1.45.2  # job timelines (app/common/tracing.py)

@@ -16,6 +16,7 @@ paper. Anything that fails is FLAGGED in the report, never silently trusted.
 import asyncio
 
 from app.common.logging import get_logger
+from app.common.tracing import slot
 from app.domain.errors import LlmError
 from app.domain.schemas import PaperRecord, PaperSummary, SummarizedPaper
 from app.integrations.llm.gateway import LlmGateway
@@ -95,7 +96,7 @@ class SummaryService:
             else:                                                 # nothing to summarise: no LLM call
                 return key, SummarizedPaper(summary=None, based_on="title only",
                                             flags=["no abstract and no free full text"])
-            async with semaphore:
+            async with slot(semaphore, "summary slot"):
                 try:
                     summary = await self._summarize_one(brief, paper, body, based_on)
                 except LlmError as e:

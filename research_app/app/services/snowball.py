@@ -18,6 +18,7 @@ found recall 0.37 -> 0.60, kept by the prefilter 0.32 -> 0.49, for 5 more OpenAl
 Seeds reviews-first beat best-match-first (found 0.60 vs 0.54 with 4 reviews at most, 0.52 with none).
 """
 
+import asyncio
 from collections import Counter
 from dataclasses import dataclass, field
 
@@ -97,7 +98,21 @@ class CitationChaser:
         known = {c.paper.openalex_id: c.paper for c in candidates if c.paper.openalex_id}
         excluded = exclude or set()
 
-        # backward: the seeds' reference lists (one request), then the new works most seeds cite
+        # backward (reference lists -> the works they cite) and forward (works citing the seeds) don't depend on
+        # each other: they run AT THE SAME TIME (the job timeline showed them one after another, ~10 s)
+        backward, forward = await asyncio.gather(self._backward(seed_ids, known, result),
+                                                 self._forward(seed_ids, core, result))
+        result.records = backward + forward
+        result.records = [r for r in result.records if not excluded & set(record_keys(r))] if excluded \
+            else result.records
+        result.new_papers = len({r.openalex_id for r in result.records if r.openalex_id not in known})
+        log.info("citation chasing: %d seeds, %d links, %d new papers, %d requests", len(seeds),
+                 len(result.records), result.new_papers, result.requests)
+        return result
+
+    async def _backward(self, seed_ids: list[str], known: dict, result: "SnowballResult") -> list[PaperRecord]:
+        """The seeds' reference lists (one request), then the new works most seeds cite."""
+        records: list[PaperRecord] = []
         try:
             lists = await self.openalex.reference_lists(seed_ids)
             result.requests += 1 + (len(seed_ids) - 1) // 50
@@ -123,26 +138,19 @@ class CitationChaser:
             if paper is None:
                 continue
             for seed in seeds_citing:
-                result.records.append(paper.model_copy(update={"source": SOURCE,
-                                                               "found_by_query": BACKWARD + seed}))
+                records.append(paper.model_copy(update={"source": SOURCE, "found_by_query": BACKWARD + seed}))
+        return records
 
-        # forward: works citing the seeds, the core term ranking them (one request)
-        if self.citing > 0:
-            try:
-                citing = await self.openalex.citing(seed_ids, limit=self.citing, search=core)
-                result.requests += 1
-            except SourceError as e:
-                result.errors.append(f"citations / citing: {e}")
-                citing = []
-            seed_set = set(seed_ids)
-            for record, refs in citing:
-                for seed in seed_set & set(refs):
-                    result.records.append(record.model_copy(update={"source": SOURCE,
-                                                                    "found_by_query": FORWARD + seed}))
-
-        result.records = [r for r in result.records if not excluded & set(record_keys(r))] if excluded \
-            else result.records
-        result.new_papers = len({r.openalex_id for r in result.records if r.openalex_id not in known})
-        log.info("citation chasing: %d seeds, %d links, %d new papers, %d requests", len(seeds),
-                 len(result.records), result.new_papers, result.requests)
-        return result
+    async def _forward(self, seed_ids: list[str], core: str | None, result: "SnowballResult") -> list[PaperRecord]:
+        """Works citing the seeds, the core term ranking them (one request)."""
+        if self.citing <= 0:
+            return []
+        try:
+            citing = await self.openalex.citing(seed_ids, limit=self.citing, search=core)
+            result.requests += 1
+        except SourceError as e:
+            result.errors.append(f"citations / citing: {e}")
+            return []
+        seed_set = set(seed_ids)
+        return [record.model_copy(update={"source": SOURCE, "found_by_query": FORWARD + seed})
+                for record, refs in citing for seed in seed_set & set(refs)]

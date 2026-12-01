@@ -15,6 +15,8 @@ from typing import Protocol
 
 import httpx
 
+from app.common.tracing import annotate, span
+from app.common.tracing import wait as traced_wait
 from app.domain.errors import SourceError
 from app.domain.schemas import PaperRecord
 
@@ -34,16 +36,19 @@ async def http_get(client: httpx.AsyncClient, source: str, url: str, *, params: 
     all_headers = {"User-Agent": USER_AGENT, **(headers or {})}
     for attempt in range(retries + 1):
         try:
-            response = await client.get(url, params=params, headers=all_headers, timeout=timeout)
+            # the job timeline: one 'http' span per request (host + path only: params can hold API keys)
+            with span(f"GET {source}", kind="http", source=source, path=_path(url), attempt=attempt + 1):
+                response = await client.get(url, params=params, headers=all_headers, timeout=timeout)
+                annotate(status=response.status_code)
         except httpx.HTTPError as e:                       # no internet, DNS failure, timeout...
             if attempt < retries:
-                await asyncio.sleep(2)
+                await traced_wait(asyncio.sleep, 2, f"{source} network error, retry")
                 continue
             raise SourceError(source, f"network error: {e}", retryable=True) from e
 
         if response.status_code == 429 or response.status_code >= 500:   # busy / server problem
             if attempt < retries:
-                await asyncio.sleep(2 * (attempt + 1))
+                await traced_wait(asyncio.sleep, 2 * (attempt + 1), f"{source} busy (HTTP {response.status_code})")
                 continue
             raise SourceError(source, f"HTTP {response.status_code}",
                               status=response.status_code, retryable=True)
@@ -52,6 +57,11 @@ async def http_get(client: httpx.AsyncClient, source: str, url: str, *, params: 
                               status=response.status_code)
         return response
     raise SourceError(source, "unreachable")   # the loop always returns or raises before this
+
+
+def _path(url: str) -> str:
+    """'https://api.openalex.org/works?x=1' -> 'api.openalex.org/works' (for the timeline)."""
+    return url.split("://", 1)[-1].split("?", 1)[0][:120]
 
 
 # ---------- small clean-up helpers (no waiting → normal functions) ----------

@@ -38,6 +38,8 @@ from typing import Any, TypeVar
 from pydantic import BaseModel, ValidationError
 
 from app.common.logging import get_logger
+from app.common.tracing import annotate, span
+from app.common.tracing import wait as traced_wait
 from app.domain.errors import AllProvidersFailed, ProviderError, StreamInterrupted, StructuredOutputError
 from app.domain.schemas import LlmCallRecord, LlmResult
 from app.integrations.llm.providers import ChatProvider, ProviderResponse
@@ -114,9 +116,12 @@ class LlmGateway:
         async def once(provider: ChatProvider, attempt: int, start: float) -> LlmResult:
             response = await provider.chat(call.messages, max_tokens=call.max_tokens,
                                            temperature=call.temperature, json_mode=call.json_mode)
-            return await self._finished(call, provider, attempt, start, response)
+            result = await self._finished(call, provider, attempt, start, response)
+            annotate(input_tokens=result.input_tokens, output_tokens=result.output_tokens + result.thinking_tokens)
+            return result                                    # (annotate: this attempt's span gets the tokens)
 
-        return await self._run(call, once)
+        with span(f"llm {purpose}", kind="llm", purpose=purpose):    # the job timeline (tracing.py)
+            return await self._run(call, once)
 
     # ---------- streamed text ----------
 
@@ -137,7 +142,9 @@ class LlmGateway:
                 raise
             return provider, attempt, start, first, pieces
 
-        provider, attempt, start, first, pieces = await self._run(call, open_stream)
+        # the span ends at the FIRST piece: a span must not stay open across the yields below
+        with span(f"llm {purpose} (until first piece)", kind="llm", purpose=purpose, stream=True):
+            provider, attempt, start, first, pieces = await self._run(call, open_stream)
         written: list[str] = []
         finished = False
         try:
@@ -197,7 +204,7 @@ class LlmGateway:
 
         for provider, wait in deferred:                     # last resort: wait after all
             log.warning("all other providers failed; waiting %.1fs for %s", wait, provider.name)
-            await self._sleep(wait)
+            await traced_wait(self._sleep, wait, "rate limit (all other providers failed)", provider=provider.name)
             result, _ = await self._try_provider(provider, call, None, once)
             if result is not None:
                 return result
@@ -215,7 +222,10 @@ class LlmGateway:
             call.attempts += 1
             start = time.perf_counter()
             try:
-                return await once(provider, attempt, start), None
+                # one span per try; a ProviderError leaving the block marks it as an error
+                with span(f"{provider.name} #{attempt}", kind="attempt", provider=provider.name,
+                          model=provider.model, purpose=call.purpose):
+                    return await once(provider, attempt, start), None
             except ProviderError as error:
                 await self._record(call.purpose, provider, attempt, start, call.run_id, error=error)
                 call.errors.append(error)
@@ -227,7 +237,9 @@ class LlmGateway:
                         return None, delay
                     log.warning("%s failed (%s), retry %d in %.1fs", provider.name,
                                 type(error).__name__, attempt, delay)
-                    await self._sleep(delay)   # time.sleep would freeze the event loop
+                    reason = "rate limit (Retry-After)" if error.retry_after is not None else "retry backoff"
+                    # time.sleep would freeze the event loop; traced_wait = self._sleep + a 'wait' span
+                    await traced_wait(self._sleep, delay, reason, provider=provider.name, purpose=call.purpose)
                     continue
                 log.warning("%s gave up (%s), trying next provider", provider.name, type(error).__name__)
                 return None, None

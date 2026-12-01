@@ -15,6 +15,7 @@ Command line (presentation layer, like the HTTP controllers).
     python -m app.cli index 12 [--refresh]               # prepare topic 12's papers for questions
     python -m app.cli jobs submit research "topic"       # queue a background job (workers: arq app.worker.WorkerSettings + arq app.worker.UploadWorkerSettings)
     python -m app.cli jobs status 42 | jobs list | jobs retry 42
+    python -m app.cli jobs timeline 42 [--min-ms 300] [--depth 4]   # where job 42 spent its time
     python -m app.cli users set-password local@localhost  # let the CLI's user log in to the web app
     python -m app.cli users add you@example.com --name You
 
@@ -42,6 +43,7 @@ from app.domain.schemas import (DiscoveryResult, EvidenceGaps, ExtractionResult,
                                 PaperDetail, ResearchReport)
 from app.presentation.paper_markdown import render_paper
 from app.presentation.report_markdown import render, slugify
+from app.presentation.timeline_text import render as render_timeline
 from app.repositories.llm_call_repository import LlmCallRepository
 from app.repositories.session import session_scope
 
@@ -99,6 +101,10 @@ def main() -> None:
     jst.add_argument("job_id", type=int)
     jsub.add_parser("list", help="your recent jobs")
     jsub.add_parser("usage", help="LLM tokens used today against the daily budget")
+    jt = jsub.add_parser("timeline", help="where a finished job spent its time (stages, LLM calls, waits)")
+    jt.add_argument("job_id", type=int)
+    jt.add_argument("--min-ms", type=int, default=300, help="hide spans shorter than this (default 300)")
+    jt.add_argument("--depth", type=int, default=4, help="how many levels of the span tree to show (default 4)")
     jr = jsub.add_parser("retry", help="start a failed job again (as a new job)")
     jr.add_argument("job_id", type=int)
     u = sub.add_parser("users", help="accounts for the web app (login)")
@@ -278,6 +284,9 @@ async def run_jobs(args: argparse.Namespace, user_id: int) -> None:
             limit = f"{u.daily_budget:,} · {u.remaining:,} left" if u.daily_budget else "no limit"
             print(f"today: {u.tokens_today:,} tokens · ${u.cost_today_usd:.4f} · budget {limit} · "
                   f"resets {u.resets_at:%Y-%m-%d %H:%M} UTC")
+        elif args.jobs_command == "timeline":
+            print(render_timeline(await jobs.timeline(args.job_id, user_id), min_ms=args.min_ms,
+                                  max_depth=args.depth))
         elif args.jobs_command == "retry":
             job = await jobs.retry(args.job_id, user_id)
             print(f"job {job.id} queued (a retry of job {args.job_id})")

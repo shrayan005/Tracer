@@ -69,6 +69,8 @@ class Settings(BaseSettings):
     # Kept short on purpose: text takes space, and chat questions are the user's own words (not traced).
     llm_trace_purposes: list[str] = ["plan", "search_review"]
     llm_trace_max_chars: int = 20000               # longer prompts/answers are cut (start and end kept)
+    # job timelines (app/common/tracing.py): every job's stages, LLM calls and waits saved in job_spans
+    tracing_enabled: bool = True
     llm_max_retries: int = 3       # retries per provider on temporary errors (429, 5xx, timeouts)
     llm_backoff_base_seconds: float = 1.0
     llm_backoff_max_seconds: float = 30.0

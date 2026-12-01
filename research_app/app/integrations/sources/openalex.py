@@ -3,6 +3,7 @@ OpenAlex: free catalogue of ~all scholarly works, every field. Our universal bac
 Docs: https://docs.openalex.org   Free API key (more daily budget): https://openalex.org/settings/api
 """
 
+import asyncio
 import httpx
 
 from app.domain.schemas import PaperRecord
@@ -41,14 +42,16 @@ class OpenAlexClient:
         return await self.works([i for i in ids if i])
 
     async def works(self, openalex_ids: list[str]) -> list[PaperRecord]:
-        """Look up many works by OpenAlex id (50 per request, the API's limit for an OR filter)."""
-        records = []
-        for start in range(0, len(openalex_ids), 50):
-            batch = openalex_ids[start:start + 50]
+        """Look up many works by OpenAlex id (50 per request, the API's limit for an OR filter). The requests run
+        at the same time (timeline of 1 Dec 2026: one after another they took ~2 s each)."""
+        async def batch(ids: list[str]) -> list[PaperRecord]:
             response = await http_get(self.client, self.name, BASE_URL, timeout=self.timeout, params={
-                "filter": "openalex_id:" + "|".join(batch), "per-page": 50, **self._key()})
-            records += [r for r in (to_record(w, "") for w in response.json().get("results", [])) if r]
-        return records
+                "filter": "openalex_id:" + "|".join(ids), "per-page": 50, **self._key()})
+            return [r for r in (to_record(w, "") for w in response.json().get("results", [])) if r]
+
+        batches = await asyncio.gather(*(batch(openalex_ids[start:start + 50])
+                                         for start in range(0, len(openalex_ids), 50)))
+        return [record for records in batches for record in records]
 
     async def reference_lists(self, openalex_ids: list[str]) -> dict[str, list[str]]:
         """{work id: the ids of the works it cites} for many works at once (50 per request): the citation

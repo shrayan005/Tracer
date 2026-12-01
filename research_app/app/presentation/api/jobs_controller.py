@@ -8,7 +8,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from app.dependencies import require_user_id, get_job_service
-from app.domain.schemas import JobDetails, JobInfo, UsageInfo
+from app.domain.schemas import JobDetails, JobInfo, JobTimeline, UsageInfo
 from app.presentation.api.sse import keep_alive, retry_after, sse, stream
 from app.services.job_service import JobService
 
@@ -50,6 +50,15 @@ async def get_job_details(job_id: int, jobs: JobService = Depends(get_job_servic
     """What happened inside the job: LLM calls, errors, tokens and time per step, and for traced steps
     (LLM_TRACE_PURPOSES, e.g. the search agent) the exact prompt and answer."""
     return await jobs.details(job_id, user_id)
+
+
+@router.get("/jobs/{job_id}/timeline", response_model=JobTimeline)
+async def get_job_timeline(job_id: int, jobs: JobService = Depends(get_job_service),
+                           user_id: int = Depends(require_user_id)) -> JobTimeline:
+    """Where the job spent its time: every span (stages, LLM calls and their retries, searches, waits on rate
+    limits, waits for a free slot) with its start and length, plus a summary. Saved when the job ends, so a
+    running job has no timeline yet (summary null)."""
+    return await jobs.timeline(job_id, user_id)
 
 
 @router.get("/jobs/{job_id}/events", response_class=StreamingResponse,

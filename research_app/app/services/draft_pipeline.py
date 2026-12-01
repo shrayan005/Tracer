@@ -41,6 +41,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 
 from app.common.logging import get_logger
+from app.common.tracing import slot, span
 from app.common.progress import Progress
 from app.domain.errors import LlmError, NotFoundError
 from app.domain.schemas import (Answer, AnswerDraft, AnswerSentence, DraftBrief, DraftOutline, DraftPart, DraftSection,
@@ -391,9 +392,10 @@ class DraftPipeline:
         number = {s.key: i for i, s in enumerate(outline.sections, start=1)}
 
         async def one(section: OutlineSection, pack: dict[str, Hit]) -> _Drafted:
-            async with gate:
+            async with slot(gate, "writer slot"):
                 await progress(f"Writing section {number[section.key]}/{total}: {section.heading}")
-                return await self._section(brief, outline, section, pack, papers, files)
+                with span(f"write section {number[section.key]}", heading=section.heading):
+                    return await self._section(brief, outline, section, pack, papers, files)
 
         results = await asyncio.gather(*(one(s, p) for s, p in zip(todo, packs, strict=True)),
                                        return_exceptions=True)

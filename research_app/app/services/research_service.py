@@ -19,9 +19,12 @@ a failed summary still gives you a report, with the gap clearly stated.
 
 import asyncio
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from app.common.logging import get_logger
 from app.common.progress import Progress, quiet
+from app.common.tracing import annotate, span
 
 from app.domain.errors import NotFoundError, NotReadyError, ProviderError
 from app.domain.schemas import (AnalyzedPaper, Connection, DocumentInfo, EvidenceGaps, PaperDetail, PaperRecord,
@@ -102,104 +105,114 @@ class ResearchService:
         say = progress or quiet
         size = self.sizes(papers)                      # how many papers to pick, read and prepare (user's choice)
         timings: dict[str, float] = {}
-        clock = time.monotonic()
 
-        def lap(stage: str) -> None:
-            nonlocal clock
-            now = time.monotonic()
-            timings[stage] = round(now - clock, 1)
-            clock = now
+        @contextmanager
+        def stage(name: str, **attrs) -> Iterator[None]:
+            """One step of the run: a span on the job's timeline (tracing.py) + its seconds in timings_s."""
+            started = time.monotonic()
+            with span(name, kind="stage", **attrs):
+                yield
+            timings[name] = round(time.monotonic() - started, 1)
 
         await say("planning and searching the academic sources...")
-        found = await self.discovery.discover(topic, user_id, say=say)
-        lap("discovery")
+        with stage("discovery"):
+            found = await self.discovery.discover(topic, user_id, say=say)
+            annotate(papers=found.unique_papers)
         plan, brief = found.plan, found.plan.research_brief
         warnings = list(found.errors)
         await say(f"found {found.unique_papers} unique papers in {timings['discovery']}s")
 
         # prefilter returns Candidate objects; remember each one's database id by object identity
         id_of = {id(c): paper_id for c, paper_id in zip(found.candidates, found.paper_ids)}
-        ranking = await self._rank(brief, found.candidates, plan.queries + found.agent_queries,
-                                   size.prefilter_keep, say)
+        with stage("ranking", candidates=len(found.candidates)):
+            ranking = await self._rank(brief, found.candidates, plan.queries + found.agent_queries,
+                                       size.prefilter_keep, say)
         kept = ranking.kept
         papers = [c.paper for c in kept]
         paper_ids = [id_of[id(c)] for c in kept]
-        filled = await self._fill_abstracts(papers, paper_ids, say)
         if self.abstracts is not None:
-            lap("abstracts")
+            with stage("abstracts", papers=len(papers)):
+                filled = await self._fill_abstracts(papers, paper_ids, say)
+        else:
+            filled = await self._fill_abstracts(papers, paper_ids, say)
 
-        screenings, attempted = await self._screen_adaptive(brief, papers, say, enough=size.shortlist)
-        lap("screening")
+        with stage("screening", papers=len(papers)):
+            screenings, attempted = await self._screen_adaptive(brief, papers, say, enough=size.shortlist)
+            annotate(screened=len(screenings))
         if len(screenings) < attempted:
             warnings.append(f"{attempted - len(screenings)} of {attempted} papers could not be screened")
 
         field = field_family(plan)
-        signals = search_signals(kept, list(screenings), await screened_similarities(self.screener, brief, papers,
-                                                                                     screenings))
-        shortlist = select_best(papers, screenings, field, k_max=size.shortlist, k_min=size.select_min,
-                                signals=signals, k_final=size.select_max)
+        with stage("selection"):
+            signals = search_signals(kept, list(screenings), await screened_similarities(self.screener, brief,
+                                                                                         papers, screenings))
+            shortlist = select_best(papers, screenings, field, k_max=size.shortlist, k_min=size.select_min,
+                                    signals=signals, k_final=size.select_max)
         warnings += shortlist.warnings
         picked = shortlist.picked[:size.select_max]
-        lap("selection")
 
         texts: dict[int, PaperText] = {}
         if self.fulltext is not None and shortlist.picked:
             await say(f"looking for free full texts of the best {len(shortlist.picked)} papers...")
-            by_paper = await self.fulltext.texts_for({paper_ids[sp.index]: sp.paper for sp in shortlist.picked})
+            with stage("full text", papers=len(shortlist.picked)):
+                by_paper = await self.fulltext.texts_for({paper_ids[sp.index]: sp.paper
+                                                          for sp in shortlist.picked})
             final = prefer_full_text(shortlist.picked, {sp.index for sp in shortlist.picked
                                                         if paper_ids[sp.index] in by_paper}, size.select_max)
             picked, warnings = final.picked, warnings + final.warnings
             texts = {sp.index: by_paper[paper_ids[sp.index]] for sp in picked if paper_ids[sp.index] in by_paper}
-            lap("full text")
             await say(f"full text for {len(texts)} of {len(picked)} selected papers")
 
         await say(f"reading {len(picked)} selected papers (summary, claims and study quality)...")
-        read = await self.reader.read({paper_ids[sp.index]: (sp.paper, texts.get(sp.index)) for sp in picked})
+        with stage("summaries", papers=len(picked)):
+            read = await self.reader.read({paper_ids[sp.index]: (sp.paper, texts.get(sp.index)) for sp in picked})
+            annotate(reused=len(read.reused))
         warnings += read.warnings
         # the reading belongs to the paper; why it is relevant HERE is this topic's screening reason (no LLM call)
         summaries = {sp.index: topic_summary(read.readings[paper_ids[sp.index]].summary, sp.screening.reason)
                      for sp in picked if paper_ids[sp.index] in read.readings}
         if read.reused:
             await say(f"{len(read.reused)} of {len(picked)} papers were already read for an earlier topic: reused")
-        lap("summaries")
 
         if self.synthesis is not None and picked:
             inputs = [SynthesisInput(
                 paper_id=paper_ids[sp.index], label=in_text(sp.paper), study_type=sp.screening.study_type,
                 paper=sp.paper, base_trust=sp.trust, text=texts.get(sp.index),
                 limitations=_limitations(summaries.get(sp.index))) for sp in picked]
-            await self.synthesis.run(found.topic_id, brief, field, inputs, progress=say)
-            lap("analysis")
+            with stage("analysis", papers=len(inputs)):
+                await self.synthesis.run(found.topic_id, brief, field, inputs, progress=say)
 
         if index:
-            warnings += await self._index([paper_ids[sp.index] for sp in picked], say)
+            with stage("index"):
+                warnings += await self._index([paper_ids[sp.index] for sp in picked], say)
 
-        async with self.unit_of_work() as session:        # all results saved together, or nothing
-            topics = TopicRepository(session)
-            for i, s in screenings.items():
-                await topics.save_screening(found.topic_id, paper_ids[i], relevance=s.relevance,
-                                            reason=s.reason, study_type=s.study_type)
-            for rank, sp in enumerate(picked, start=1):
-                summary = summaries.get(sp.index)
-                await topics.save_selection(
-                    found.topic_id, paper_ids[sp.index], rank=rank, score=sp.score, score_parts=sp.parts,
-                    trust=sp.trust.model_dump(), summary=summary.model_dump(mode="json") if summary else None)
-            await topics.save_run(found.topic_id, plan=plan.model_dump(), run_stats={
-                "field_family": field,
-                "sources_used": found.sources_used,
-                "search_agent": found.agent_rounds,
-                "counts": {"found": found.unique_papers, "prefiltered": len(papers),
-                           "screened": len(screenings), "skipped": len(papers) - attempted,
-                           "shortlisted": len(shortlist.picked), "selected": len(picked),
-                           "full_text": len(texts), "readings_reused": len(read.reused),
-                           **({"no_abstract": filled.missing, "abstracts_stored": filled.from_db,
-                               "abstracts_pubmed": filled.fetched} if self.abstracts is not None else {})},
-                "timings_s": timings,
-                "ranking": {"by": "words + brief similarity" if ranking.semantic else "words",
-                            "embedded": ranking.embedded, **({"error": ranking.error} if ranking.error else {})},
-                "warnings": warnings,
-                "selection": selection_stats(shortlist, picked),   # why each paper was (not) shortlisted
-            })
+        with span("save results", kind="stage"):
+            async with self.unit_of_work() as session:        # all results saved together, or nothing
+                topics = TopicRepository(session)
+                for i, s in screenings.items():
+                    await topics.save_screening(found.topic_id, paper_ids[i], relevance=s.relevance,
+                                                reason=s.reason, study_type=s.study_type)
+                for rank, sp in enumerate(picked, start=1):
+                    summary = summaries.get(sp.index)
+                    await topics.save_selection(
+                        found.topic_id, paper_ids[sp.index], rank=rank, score=sp.score, score_parts=sp.parts,
+                        trust=sp.trust.model_dump(), summary=summary.model_dump(mode="json") if summary else None)
+                await topics.save_run(found.topic_id, plan=plan.model_dump(), run_stats={
+                    "field_family": field,
+                    "sources_used": found.sources_used,
+                    "search_agent": found.agent_rounds,
+                    "counts": {"found": found.unique_papers, "prefiltered": len(papers),
+                               "screened": len(screenings), "skipped": len(papers) - attempted,
+                               "shortlisted": len(shortlist.picked), "selected": len(picked),
+                               "full_text": len(texts), "readings_reused": len(read.reused),
+                               **({"no_abstract": filled.missing, "abstracts_stored": filled.from_db,
+                                   "abstracts_pubmed": filled.fetched} if self.abstracts is not None else {})},
+                    "timings_s": timings,
+                    "ranking": {"by": "words + brief similarity" if ranking.semantic else "words",
+                                "embedded": ranking.embedded, **({"error": ranking.error} if ranking.error else {})},
+                    "warnings": warnings,
+                    "selection": selection_stats(shortlist, picked),   # why each paper was (not) shortlisted
+                })
         await say("saved")
         return await self.load(found.topic_id, user_id)
 

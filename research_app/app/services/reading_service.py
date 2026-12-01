@@ -18,6 +18,7 @@ import asyncio
 from dataclasses import dataclass, field
 
 from app.common.logging import get_logger
+from app.common.tracing import slot, span
 from app.domain.errors import LlmError
 from app.domain.schemas import NO_RESULT, AnalyzedPaper, PaperAnalysis, PaperReading, PaperRecord, SummarizedPaper
 from app.integrations.llm.gateway import LlmGateway
@@ -54,9 +55,10 @@ class ReadingService:
         warnings: list[str] = []
 
         async def run(key: int, paper: PaperRecord) -> tuple[int, Reading | None]:
-            async with semaphore:
+            async with slot(semaphore, "reading slot"):       # queue span on the timeline if we waited
                 try:
-                    return key, await self._read_one(paper, texts.get(key))
+                    with span(f"read paper {key}", paper_id=key, full_text=texts.get(key) is not None):
+                        return key, await self._read_one(paper, texts.get(key))
                 except LlmError as e:
                     log.warning("reading failed for %r: %s", paper.title[:60], e)
                     warnings.append(f"could not read: {paper.title[:80]}")

@@ -17,6 +17,7 @@ from datetime import timedelta
 from arq.connections import RedisSettings
 
 from app.common.logging import get_logger, setup_logging
+from app.common.tracing import setup_tracing
 from app.config import get_settings
 from app.dependencies import (close_resources, get_draft_service, get_job_service, get_research_service,
                               get_upload_processor)
@@ -34,6 +35,7 @@ async def run_job(ctx: dict, job_id: int) -> None:
 
 async def startup(ctx: dict) -> None:
     setup_logging(settings.log_level)
+    setup_tracing(settings.tracing_enabled)          # job timelines (job_spans)
     # a job still 'running' well past the time limit belongs to a worker that was stopped mid-run
     async with session_scope() as session:
         stuck = await JobRepository(session).fail_stuck(timedelta(minutes=settings.job_timeout_minutes + 1))

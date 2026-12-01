@@ -17,6 +17,7 @@ Another user's draft (or topic) looks exactly like a missing one (404), as every
 import asyncio
 
 from app.common.logging import get_logger
+from app.common.tracing import span
 from app.common.progress import Progress
 from app.domain.errors import AppError, ConflictError, LlmError, NotFoundError, NotReadyError
 from app.domain.schemas import DraftBrief, DraftInfo, DraftOutline, DraftSummary
@@ -126,9 +127,11 @@ class DraftService:
         """One pipeline stage ("outline" or "write"). Any failure: the draft is marked failed, then re-raised."""
         try:
             if stage == "outline":
-                await self.pipeline.build_outline(draft_id, progress)
+                with span("draft outline", draft_id=draft_id):
+                    await self.pipeline.build_outline(draft_id, progress)
             elif stage == "write":
-                await self.pipeline.write(draft_id, progress)
+                with span("draft write", draft_id=draft_id):
+                    await self.pipeline.write(draft_id, progress)
             else:
                 raise ValueError(f"unknown draft stage {stage!r}")
         except asyncio.CancelledError:                     # the job's time limit, or the worker is shutting down

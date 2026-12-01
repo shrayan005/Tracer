@@ -24,6 +24,7 @@ import re
 from datetime import date
 
 from app.common.logging import get_logger
+from app.common.tracing import span
 from app.common.progress import Progress
 from app.domain.errors import ExtractionError, LlmError, NotFoundError
 from app.domain.schemas import UploadMetadata
@@ -71,7 +72,8 @@ class UploadProcessor:
             paper_id = link.paper_id
 
         await say("reading the PDF...")
-        result = await self.extractor.extract(document_id)
+        with span("extract text", document_id=document_id):
+            result = await self.extractor.extract(document_id)
         if result.status == "failed" and result.scanned:
             if self.ocr is None:
                 why = ("its text is garbled (an old, broken OCR)" if result.garbled
@@ -79,7 +81,8 @@ class UploadProcessor:
                 raise ExtractionError(f"{why} and OCR is not set up on the server, so it can't be read")
             what = "its text is garbled (an old OCR)" if result.garbled else "this PDF is scanned"
             await say(f"{what}: recognising its text with OCR (about 1-3 s per page)...")
-            result = await self.extractor.extract_with_ocr(document_id, self.ocr, replace_text=result.garbled)
+            with span("ocr", document_id=document_id):
+                result = await self.extractor.extract_with_ocr(document_id, self.ocr, replace_text=result.garbled)
         if result.status == "failed":
             raise ExtractionError(f"could not read this PDF: {result.error}")
         await say(f"read {result.sections} sections ({result.characters:,} characters)")
@@ -93,14 +96,16 @@ class UploadProcessor:
         if self.indexer is None:
             await say("added to the topic (questions are switched off: INDEX_ENABLED=false)")
             return paper_id
-        index = await self.indexer.index([paper_id], progress=say)
+        with span("prepare for questions", paper_id=paper_id):
+            index = await self.indexer.index([paper_id], progress=say)
         if index.failed:
             raise RuntimeError(f"could not prepare it for questions: {index.failed[0]}")
         if index.empty:                                       # never say "ready" for a paper nothing can find
             raise ExtractionError("could not prepare it for questions: no usable text was found in this PDF")
         await say(f"ready for questions ({index.passages} passages)" if index.passages
                   else "ready for questions")
-        await self._rate(user_id, topic_id, paper_id, say)
+        with span("rate and summarise", paper_id=paper_id):
+            await self._rate(user_id, topic_id, paper_id, say)
         return paper_id
 
     async def _rate(self, user_id: int, topic_id: int, paper_id: int, say: Progress) -> None:

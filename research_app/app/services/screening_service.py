@@ -23,6 +23,7 @@ import math
 from collections import Counter
 
 from app.common.logging import get_logger
+from app.common.tracing import slot, span
 from app.domain.errors import LlmError, ProviderError
 from app.domain.schemas import PaperRecord, PaperScreening, ScreeningBatch
 from app.integrations.embeddings.gemini import Embedder
@@ -125,9 +126,10 @@ class ScreeningService:
         semaphore = asyncio.Semaphore(self.max_parallel)
 
         async def run(indexes: list[int]) -> list[PaperScreening]:
-            async with semaphore:
+            async with slot(semaphore, "screening slot"):     # queue span on the timeline if we waited
                 try:
-                    return await self._screen_batch(brief, papers, indexes)
+                    with span(f"screen {len(indexes)} papers", papers=len(indexes)):
+                        return await self._screen_batch(brief, papers, indexes)
                 except LlmError as e:                   # one failed batch must not stop the others
                     log.warning("screening batch failed (%d papers): %s", len(indexes), e)
                     return []

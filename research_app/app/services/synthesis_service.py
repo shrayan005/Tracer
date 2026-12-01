@@ -11,6 +11,7 @@ Milestone 5 for one topic (step 5.5): analyse -> quality -> connect -> gaps -> s
 """
 
 from app.common.progress import Progress, quiet
+from app.common.tracing import span
 from dataclasses import dataclass, field
 
 from app.domain.schemas import AnalyzedPaper, Connection, EvidenceGaps, FieldFamily, PaperRecord, TrustAssessment
@@ -117,20 +118,23 @@ class SynthesisService:
         """Analyse, connect and find gaps for a topic's selected papers; save everything.
         Returns warnings (also stored with the synthesis)."""
         say = progress or quiet
-        analyses, warnings = await self.analyse(topic_id, field_name, papers, refresh=refresh, progress=say)
+        with span("analyse papers", papers=len(papers)):
+            analyses, warnings = await self.analyse(topic_id, field_name, papers, refresh=refresh, progress=say)
         analysed = [p for p in papers if p.paper_id in analyses]
         async with self.unit_of_work() as session:
             previous = await TopicRepository(session).get_synthesis(topic_id)
         cached = {} if refresh else stored_llm_cache(previous)
         await say("connecting the papers...")
-        connections, connection_flags, connect_entry = await self.connector.connect_reusing(
-            brief, [(p.paper_id, p.label, design_of(p, analyses[p.paper_id]), analyses[p.paper_id])
-                    for p in analysed], cached.get("connect"))
+        with span("connections"):
+            connections, connection_flags, connect_entry = await self.connector.connect_reusing(
+                brief, [(p.paper_id, p.label, design_of(p, analyses[p.paper_id]), analyses[p.paper_id])
+                        for p in analysed], cached.get("connect"))
         await say("finding gaps in the evidence...")
-        gaps, gaps_entry = await self.gap_finder.find_reusing(
-            brief, [paper_facts(p.label, design_of(p, analyses[p.paper_id]), analyses[p.paper_id], p.limitations)
-                    for p in analysed],
-            field_name, cached.get("gaps"))
+        with span("gaps"):
+            gaps, gaps_entry = await self.gap_finder.find_reusing(
+                brief, [paper_facts(p.label, design_of(p, analyses[p.paper_id]), analyses[p.paper_id],
+                                    p.limitations) for p in analysed],
+                field_name, cached.get("gaps"))
         reused = [label for purpose, label, entry in (("connect", "connections", connect_entry),
                                                       ("gaps", "gap write-up", gaps_entry))
                   if entry is not None and entry["key"] == (cached.get(purpose) or {}).get("key")]

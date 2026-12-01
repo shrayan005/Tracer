@@ -80,6 +80,26 @@ class Job(TimestampMixin, Base):
     )
 
 
+class JobSpan(Base):
+    """
+    One span of a job's timeline (tracing, 1 Dec 2026): a timed piece of work, e.g. "screening" or
+    "groq #2" or "wait: retry backoff". Written once, when the job ends (app/common/tracing.py collects them
+    in memory while it runs). Times are ms from the job's start; parent_id makes the spans a tree.
+    """
+    __tablename__ = "job_spans"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    job_id: Mapped[int] = mapped_column(ForeignKey("jobs.id", ondelete="CASCADE"), index=True)
+    span_id: Mapped[str] = mapped_column(String(16))                 # OpenTelemetry span id, hex
+    parent_id: Mapped[str | None] = mapped_column(String(16))        # None = the job (the root span)
+    name: Mapped[str] = mapped_column(String(200))
+    kind: Mapped[str] = mapped_column(String(20))                    # stage/llm/attempt/http/embed/wait/queue
+    start_ms: Mapped[int] = mapped_column(Integer)
+    duration_ms: Mapped[int] = mapped_column(Integer)
+    status: Mapped[str] = mapped_column(String(10), default="ok")    # ok / error
+    attrs: Mapped[dict] = mapped_column(JSONB, default=dict)
+
+
 class Paper(TimestampMixin, Base):
     """
     One academic paper, shared by every topic that finds it (the shared cache).

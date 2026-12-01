@@ -2,10 +2,10 @@
 
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.repositories.models import Job
+from app.repositories.models import Job, JobSpan
 
 
 def now() -> datetime:
@@ -62,6 +62,17 @@ class JobRepository:
         if job is not None:
             job.status, job.error, job.finished_at = "failed", error[:2000], now()
             job.topic_id = topic_id or job.topic_id
+
+    async def save_spans(self, job_id: int, rows: list[dict]) -> None:
+        """A job's timeline (tracing.to_rows), written once when the job ends. Replaces any earlier one."""
+        await self.session.execute(delete(JobSpan).where(JobSpan.job_id == job_id))
+        self.session.add_all(JobSpan(job_id=job_id, **row) for row in rows)
+        await self.session.flush()
+
+    async def spans(self, job_id: int, limit: int = 5000) -> list[JobSpan]:
+        query = (select(JobSpan).where(JobSpan.job_id == job_id)
+                 .order_by(JobSpan.start_ms, JobSpan.id).limit(limit))
+        return list(await self.session.scalars(query))
 
     async def fail_stuck(self, older_than: timedelta) -> int:
         """Jobs still 'running' long after they should have ended (the worker was stopped): failed."""
