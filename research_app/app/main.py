@@ -6,6 +6,7 @@ Run (in WSL, from research_app/), each in its own terminal:
     arq app.worker.WorkerSettings          # main worker: research, analyze, prepare, draft jobs
     arq app.worker.UploadWorkerSettings    # upload worker: PDF uploads + OCR
 Then open http://localhost:8010/docs (every endpoint, try them in the browser)
+MCP clients connect to http://localhost:8010/mcp and log in through OAuth (docs/mcp_server.md).
 
 Port 8010 because another app on this machine already uses 8000.
 WATCHFILES_FORCE_POLLING: WSL can't see file-change events from the Windows drive,
@@ -30,8 +31,31 @@ from app.presentation.api import (ask_controller, auth_controller, documents_con
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     """Code before `yield` runs when the server starts; after `yield`, when it stops."""
-    yield
-    await close_resources()      # close database and Redis connections cleanly on shutdown
+    mcp = getattr(app.state, "mcp", None)
+    try:
+        if mcp is None:
+            yield
+        else:
+            async with mcp.session_manager.run():   # MCP over HTTP: open sessions live inside this (3 Dec 2026)
+                yield
+    finally:
+        await close_resources()      # close database and Redis connections cleanly on shutdown
+
+
+def add_mcp(app: FastAPI) -> None:
+    """MCP over streamable HTTP at /mcp (3 Dec 2026): the same tools as `python -m app.mcp_server`, for any
+    MCP client that logs in through OAuth (the browser opens Tracer's login + "Allow?" page). Same process as
+    the web API, so the same database pool; the session manager runs in the lifespan above."""
+    from app.dependencies import get_oauth_provider
+    from app.mcp_server import build_http_app
+    from app.presentation.api import oauth_controller
+    mcp_app, server = build_http_app(get_oauth_provider(), base_url=get_settings().public_base_url)
+    app.include_router(oauth_controller.router)               # the login + "Allow?" page
+    app.state.mcp = server
+    # /mcp, /.well-known/..., /authorize, /token, /register, /revoke: each path goes to the SDK's app as a whole
+    # (an ASGI app: every method), which routes it and runs its auth middleware
+    for route in mcp_app.routes:
+        app.add_route(route.path, mcp_app, include_in_schema=False)
 
 
 def add_error_handlers(app: FastAPI) -> None:
@@ -69,6 +93,8 @@ def create_app() -> FastAPI:
     app.include_router(uploads_controller.router)
     app.include_router(drafts_controller.router)
     app.include_router(documents_controller.router)
+    if get_settings().mcp_http_enabled:
+        add_mcp(app)
     return app
 
 

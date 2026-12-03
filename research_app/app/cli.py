@@ -22,6 +22,7 @@ Command line (presentation layer, like the HTTP controllers).
     python -m app.cli jobs timeline 42 [--min-ms 300] [--depth 4]   # where job 42 spent its time
     python -m app.cli users set-password local@localhost  # let the CLI's user log in to the web app
     python -m app.cli users add you@example.com --name You
+    python -m app.cli oauth list | oauth revoke <client id>   # apps connected through the OAuth login
 
 The app is async, so main() starts ONE event loop with asyncio.run() and everything
 inside run() can await.
@@ -38,7 +39,8 @@ from app.common.logging import setup_logging
 from app.common.progress import printer
 from app.integrations.llm.run_context import user_scope
 from app.config import get_settings
-from app.dependencies import (close_resources, get_auth_service, get_current_user_id, get_discovery_service,
+from app.dependencies import (close_resources, get_auth_service, get_current_user_id,
+                              get_discovery_service, get_oauth_provider,
                               get_extraction_service, get_fulltext_fetcher, get_fulltext_refresher,
                               get_health_service, get_job_service,
                               get_index_service, get_llm_gateway, get_research_service)
@@ -52,6 +54,7 @@ from app.presentation.report_markdown import render, slugify
 from app.presentation.timeline_text import render as render_timeline
 from app.repositories.llm_call_repository import LlmCallRepository
 from app.repositories.session import session_scope
+from app.repositories.user_repository import UserRepository
 
 
 def main() -> None:
@@ -133,6 +136,13 @@ def main() -> None:
     up = usub.add_parser("set-password", help="set or reset a password (e.g. for local@localhost, who owns "
                                               "the topics made with the CLI)")
     up.add_argument("email")
+    o = sub.add_parser("oauth", help="apps connected through the OAuth login (MCP clients like Claude Code)")
+    osub = o.add_subparsers(dest="oauth_command", required=True)
+    ol = osub.add_parser("list", help="apps that can still act as you (a valid refresh token)")
+    orv = osub.add_parser("revoke", help="disconnect an app: its tokens stop at once (it must log in again)")
+    orv.add_argument("client_id")
+    for p in (ol, orv):
+        p.add_argument("--email", default=None, help="another user (default: the local user)")
     args = parser.parse_args()
 
     asyncio.run(run(args))     # start the event loop, run the command, then stop the loop
@@ -140,7 +150,8 @@ def main() -> None:
 
 async def run(args: argparse.Namespace) -> None:
     try:
-        with user_scope(None if args.command in ("health", "users") else await get_current_user_id()):
+        with user_scope(None if args.command in ("health", "users", "oauth")
+                        else await get_current_user_id()):
             await dispatch(args)        # LLM calls made here count toward the local user's budget (7.4)
     finally:
         await close_resources()   # close DB/Redis/HTTP connections before the event loop ends
@@ -253,6 +264,8 @@ async def dispatch(args: argparse.Namespace) -> None:
         await run_jobs(args, await get_current_user_id())
     elif args.command == "users":
         await run_users(args)
+    elif args.command == "oauth":
+        await run_oauth(args)
 
 
 async def run_reindex() -> None:
@@ -354,6 +367,35 @@ async def run_users(args: argparse.Namespace) -> None:
             print(f"password set for user {user.id} <{user.email}>; their existing sessions were logged out")
     except (ConflictError, ForbiddenError, InvalidInputError) as e:
         sys.exit(f"error: {e}")
+
+
+async def user_id_for_email(email: str | None) -> int:
+    """--email's user, or the local user. The CLI runs on the server machine, so it may act for any user."""
+    if not email:
+        return await get_current_user_id()
+    async with session_scope() as session:
+        user = await UserRepository(session).get_by_email(email)
+    if user is None:
+        sys.exit(f"error: no user <{email}> (python -m app.cli users add {email})")
+    return user.id
+
+
+async def run_oauth(args: argparse.Namespace) -> None:
+    """Apps connected through the OAuth login (3 Dec 2026)."""
+    user_id = await user_id_for_email(args.email)
+    oauth = get_oauth_provider()
+    if args.oauth_command == "list":
+        apps = await oauth.connected_apps(user_id)
+        if not apps:
+            print("no connected apps (an MCP client connects by logging in through the browser)")
+        for client_id, name, first, last in apps:
+            print(f"{client_id}  {name or '(no name)':<24} connected {first:%Y-%m-%d} · last token {last:%Y-%m-%d %H:%M}")
+    else:
+        try:
+            stopped = await oauth.disconnect(user_id, args.client_id)
+        except NotFoundError as e:
+            sys.exit(f"error: {e}")
+        print(f"disconnected {args.client_id}: {stopped} tokens stopped; it gets 401 and must log in again")
 
 
 def print_job(job: JobInfo) -> None:

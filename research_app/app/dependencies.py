@@ -50,6 +50,7 @@ from app.services.abstract_service import NO_ABSTRACT_KEY, NO_PMID_KEY, Abstract
 from app.services.analysis_service import AnalysisService
 from app.services.ask_service import AskService
 from app.services.auth_service import AuthService, AuthSettings
+from app.services.oauth_provider import OAuthSettings, TracerOAuthProvider
 from app.services.connection_service import ConnectionService
 from app.services.gap_service import GapService
 from app.services.synthesis_service import SynthesisService
@@ -467,6 +468,15 @@ def get_auth_service() -> AuthService:
         registration_open=s.registration_open, session_max_days=s.session_max_days,
         lock_base_seconds=s.login_lock_base_seconds, lock_max_minutes=s.login_lock_max_minutes,
         register_max_per_ip=s.register_max_per_ip_per_hour))
+
+
+def get_oauth_provider() -> TracerOAuthProvider:
+    """OAuth for MCP clients (3 Dec 2026): what the MCP SDK's /authorize, /token... call, and the consent page."""
+    s = get_settings()
+    base = s.public_base_url.rstrip("/")
+    return TracerOAuthProvider(session_scope, get_redis(), OAuthSettings(
+        issuer=base, consent_url=base + "/oauth/consent", access_minutes=s.oauth_access_token_minutes,
+        refresh_days=s.oauth_refresh_token_days))
 
 
 async def require_user_id(request: Request, auth: AuthService = Depends(get_auth_service)) -> int:

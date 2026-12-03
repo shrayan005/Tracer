@@ -3,16 +3,25 @@ Tracer as an MCP server (1 Dec 2026): any MCP client (Claude Code, Claude Deskto
 topics and ask questions answered with checked quotes, using the same services as the web app and the CLI.
 
     python -m app.mcp_server                    # stdio: the client starts this process and talks over stdin/stdout
+    POST http://localhost:8010/mcp              # streamable HTTP (3 Dec 2026): part of the web server (app.main),
+                                                # every request carries an OAuth token: 'Authorization: Bearer tro_...'
 
 MCP in three words:
     tool       a function the AGENT decides to call (search, ask, start a research). Its type hints become the
                JSON schema the agent sees, its docstring the description it reads to decide when to call it.
     resource   data the CLIENT/user can attach as context, addressed by a URI (here: a topic's report).
-    transport  how messages travel: stdio (a local child process) now; streamable HTTP later (needs a login).
+    transport  how messages travel: stdio (a local child process) or streamable HTTP (a URL, many clients).
 
-Who is asking: over stdio the server runs on YOUR machine as the CLI's local user (the same trust as
-`python -m app.cli`): every LLM call counts toward that user's daily budget, and only that user's topics are
-visible. stdout carries the protocol, so logs go to stderr (never print() here).
+Who is asking:
+    stdio   the server runs on YOUR machine as the CLI's local user (the same trust as `python -m app.cli`).
+            stdout carries the protocol, so logs go to stderr (never print() here).
+    HTTP    ONE server process for every client, so the process can't be "someone": each request must prove
+            who it is with an OAuth access token. The client gets one itself: the user logs in and clicks Allow
+            in the browser (app/services/oauth_provider.py, docs/mcp_server.md). The SDK checks the token on
+            EVERY request (401 if it's missing, revoked or expired) and ties each MCP session to the token's
+            client + user, so another token can't take over a session. A tool reads the user from the token
+            (token_user_id).
+Either way, every LLM call counts toward that user's daily budget, and only that user's topics are visible.
 
 Designing tools for an agent (not for a person clicking):
     * few tools, each a whole step (start_research, job_status, ask), not one per API endpoint
@@ -28,13 +37,16 @@ import asyncio
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Annotated, Literal
 
+from mcp.server.auth.middleware.auth_context import get_access_token
+from mcp.server.auth.settings import AuthSettings, ClientRegistrationOptions, RevocationOptions
 from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
 from pydantic import Field
+from starlette.applications import Starlette
 
 from app.common.logging import get_logger
 from app.domain.errors import AppError
@@ -77,19 +89,68 @@ def real_services() -> Services:
                     user_id=get_current_user_id, render_report=render, close=close_resources)
 
 
-def build_server(services: Services | None = None) -> MCPServer:
+# ---------- streamable HTTP (3 Dec 2026) ----------
+
+TOKEN_SCOPE = "tracer"          # what an OAuth token allows: all of Tracer's tools, as its user
+
+
+async def token_user_id() -> int:
+    """The user of the token that opened this MCP session (the SDK refuses other tokens on the session)."""
+    access = get_access_token()
+    if access is None or access.subject is None:
+        raise ToolError("not logged in: connect through the OAuth login (docs/mcp_server.md)")
+    return int(access.subject)
+
+
+def http_services() -> Services:
+    """The real services, as the token's user. No close(): the web server owns the connections (app.main)."""
+    return replace(real_services(), user_id=token_user_id, close=None)
+
+
+def build_http_app(oauth_provider: object, services: Services | Callable[[], Services] = http_services, *,
+                   base_url: str = "http://localhost:8010") -> tuple[Starlette, MCPServer]:
+    """/mcp and the OAuth routes as an ASGI app for app.main to add. Its session manager must run while the web
+    server runs: `async with server.session_manager.run():` in the FastAPI lifespan.
+
+    oauth_provider: TracerOAuthProvider (app.dependencies.get_oauth_provider), or a fake in tests.
+    host="127.0.0.1" turns on the SDK's DNS-rebinding protection: only Host localhost/127.0.0.1 is accepted,
+    so a web page in your browser can't reach this server through a domain that points at your machine."""
+    server = build_server(services, oauth_provider=oauth_provider, base_url=base_url)
+    return server.streamable_http_app(streamable_http_path="/mcp", host="127.0.0.1"), server
+
+
+def build_server(services: Services | Callable[[], Services] | None = None, *,
+                 oauth_provider: object | None = None, base_url: str = "http://localhost:8010") -> MCPServer:
+    """services: the services themselves (tests), a function that makes them when the server starts (HTTP), or
+    None for the real ones as the local user (stdio). oauth_provider: HTTP only, every request needs a token
+    from the OAuth login (TracerOAuthProvider); None for stdio (no auth: the client started this process)."""
     state: dict[str, Services] = {}
 
     @asynccontextmanager
     async def lifespan(_server: MCPServer) -> AsyncIterator[None]:
-        state["s"] = services or real_services()
+        state["s"] = services() if callable(services) else (services or real_services())
         try:
             yield
         finally:
             if state["s"].close is not None:
                 await state["s"].close()          # DB, Redis and HTTP connections, before the event loop ends
 
-    server = MCPServer(name="tracer", title="Tracer research", instructions=INSTRUCTIONS, lifespan=lifespan)
+    base_url = base_url.rstrip("/")
+    if oauth_provider is not None:
+        # Tracer is its own OAuth authorization server. The SDK adds the routes: discovery
+        # (/.well-known/oauth-protected-resource/mcp -> /.well-known/oauth-authorization-server), /register,
+        # /authorize, /token, /revoke; a 401 from /mcp points the client at the discovery document.
+        # validate_token_resource=False: our tokens are only ever for this one server, so there is no
+        # audience to compare (and clients that don't send `resource` must still work).
+        auth = AuthSettings(issuer_url=base_url, resource_server_url=f"{base_url}/mcp",
+                            required_scopes=[TOKEN_SCOPE], validate_token_resource=False,
+                            client_registration_options=ClientRegistrationOptions(
+                                enabled=True, valid_scopes=[TOKEN_SCOPE], default_scopes=[TOKEN_SCOPE]),
+                            revocation_options=RevocationOptions(enabled=True))
+    else:
+        auth = None
+    server = MCPServer(name="tracer", title="Tracer research", instructions=INSTRUCTIONS, lifespan=lifespan,
+                       auth_server_provider=oauth_provider, auth=auth)
 
     @asynccontextmanager
     async def as_user() -> AsyncIterator[tuple[Services, int]]:

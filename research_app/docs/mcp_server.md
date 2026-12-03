@@ -15,6 +15,74 @@ claude mcp add tracer -- wsl -e bash -lc "cd /mnt/c/Users/Dell/Desktop/LLM/resea
 
 Postgres and Redis must be running. `start_research` also needs the worker: `arq app.worker.WorkerSettings`.
 
+## Over HTTP (3 Dec 2026)
+
+The same tools at **`http://localhost:8010/mcp`**, served by the web server itself (`./start.sh` or
+`uvicorn app.main:app --port 8010`).
+
+| | stdio | HTTP |
+|---|---|---|
+| Who starts the server | the client, one process per chat | you, once (it is the web server) |
+| Connection pool | one per process | one, shared with the web API |
+| Who is asking | always the CLI's local user | the user who logged in through **OAuth** (below) |
+
+Every request needs an OAuth access token: there are no pasted tokens (personal tokens were built and then removed
+on 3 Dec 2026, so the browser login is the only way in).
+
+- **Every request** is checked by the SDK's Bearer middleware (`TracerOAuthProvider.load_access_token`): missing,
+  unknown, revoked or expired token, or a locked user → `401` before any tool runs.
+- **Sessions belong to their token.** The token's client + user become the session's owner, so another token
+  using a stolen `Mcp-Session-Id` gets `404`.
+- **DNS rebinding:** only `Host: localhost` / `127.0.0.1` is accepted, so a web page can't reach the server
+  through a domain that resolves to your machine.
+- **Budget:** tools run as the token's user (`token_user_id`), so LLM calls count toward that user's daily budget.
+
+Measured live (3 Dec 2026): connect 0.39 s (protocol 2026-07-28), `list_topics` 0.14 s (stdio: 3.3 s / 0.3 s,
+because stdio starts a new Python process). It works from Windows with both the 2026-07-28 wire and the older
+initialize handshake. `MCP_HTTP_ENABLED=false` removes the HTTP routes.
+
+## OAuth login (3 Dec 2026)
+
+With OAuth a client **gets its token by itself**: it sends you through a login + "Allow?" page in the browser.
+Nothing to paste. `.mcp.json` only needs the URL:
+
+```json
+{ "mcpServers": { "tracer": { "type": "http", "url": "http://localhost:8010/mcp" } } }
+```
+
+Tracer is its own **authorization server**. The MCP SDK provides the protocol routes; `TracerOAuthProvider`
+(`app/services/oauth_provider.py`) stores things and decides what's valid; `app/presentation/api/oauth_controller.py`
+is the page.
+
+```
+① client  POST /mcp (no token)                       → 401  WWW-Authenticate: ... resource_metadata="…/.well-known/oauth-protected-resource/mcp"
+② client  GET  /.well-known/oauth-protected-resource/mcp   → "my authorization server is http://localhost:8010"
+③ client  GET  /.well-known/oauth-authorization-server     → where /authorize, /token, /register, /revoke are
+④ client  POST /register  (name, redirect URI)       → a client id                 (oauth_clients; grants nothing)
+⑤ browser GET  /authorize (+ PKCE hash, state)       → 302 /oauth/consent?request=…    (Redis, 10 min)
+⑥ you     log in (same session as the web app), click Allow → 302 <redirect URI>?code=…&state=…&iss=…  (Redis, 5 min)
+⑦ client  POST /token (code + PKCE secret)           → access token tro_… (1 h) + refresh token trr_… (30 d)
+⑧ client  POST /mcp   Bearer tro_…                   → works; the tools act as YOU
+⑨ client  POST /token (refresh)                      → a new pair; the old one stops
+```
+
+| Protection | How |
+|---|---|
+| Stolen code | **PKCE**: the code only works with the secret whose hash was sent in ⑤ (the SDK checks it) |
+| Code used twice | deleted from Redis on use: a second use fails even in a race |
+| Forged "Allow" (CSRF) | the form carries HMAC(session token, request id); the cookie is SameSite=Lax |
+| Clickjacking | `frame-ancestors 'none'`, `X-Frame-Options: DENY` |
+| Fake app names | the page says the name is chosen by the app, and shows where the browser goes next |
+| Mix-up attack | the redirect carries `iss` (RFC 9207) |
+| Stolen tokens | hashes only in the DB; access tokens live 1 hour |
+| Copied refresh token | **rotation**: each refresh token works once; a used one seen again revokes the whole grant |
+| Locked user | every token check joins `users.is_active` |
+
+MCP Inspector: Transport **Streamable HTTP**, the URL above, then its OAuth button runs the same login.
+
+Manage connected apps: `python -m app.cli oauth list`, `python -m app.cli oauth revoke <client id>`.
+Tests: `tests/integration/test_mcp_oauth.py` runs the whole flow with the SDK's own OAuth client.
+
 ## The tools
 
 | Tool | What it does | Cost |
@@ -48,5 +116,7 @@ Connect 3.3 s · `list_topics` 0.3 s · `get_report` 0.1 s · `search_passages` 
 
 ## Not yet
 
-The **streamable HTTP** transport, so remote clients can connect. It needs a login: a per-user token, never the
-local user.
+- **Clients on other machines / browser chatbots** (claude.ai, ChatGPT): OAuth is ready, but they need a public
+  **HTTPS** URL (`PUBLIC_BASE_URL`, a tunnel or a real host) and the DNS-rebinding allow-list must include that
+  host. Not done: it would put the login page and your API budget on the internet.
+- A web page to see connected apps and tokens (the CLI does it now); expired token rows are never deleted yet.

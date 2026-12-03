@@ -34,6 +34,12 @@ class Settings(BaseSettings):
     login_max_failures_per_ip: int = 20          # per IP in the window below (the REAL IP: README, proxies)
     login_failure_window_minutes: int = 15
 
+    # --- MCP over HTTP (3 Dec 2026): POST /mcp on the web server; clients get a token through the OAuth login ---
+    mcp_http_enabled: bool = True                # False: no /mcp or OAuth routes (stdio `python -m app.mcp_server` still works)
+    public_base_url: str = "http://localhost:8010"   # how clients reach this server: the OAuth issuer, /mcp under it
+    oauth_access_token_minutes: int = 60         # short: a leaked access token stops working soon
+    oauth_refresh_token_days: int = 30           # the client renews access tokens with it, without a new login
+
     # --- Background jobs (milestone 7) ---
     worker_max_jobs: int = 2                     # jobs one worker runs at the same time
     job_timeout_minutes: int = 15                # a job running longer is stopped and marked failed

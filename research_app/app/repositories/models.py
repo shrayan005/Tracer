@@ -37,6 +37,42 @@ class User(TimestampMixin, Base):
     is_active: Mapped[bool] = mapped_column(default=True, server_default="true")   # False = locked out
 
 
+class OAuthClient(Base):
+    """
+    A program registered through OAuth dynamic client registration (3 Dec 2026): Claude Code, the MCP Inspector...
+    Anyone may register one (that's how MCP clients work); registering gives NO access: a user still has to log
+    in and click Allow. `info` is the SDK's OAuthClientInformationFull (redirect URIs, name, secret if any).
+    """
+    __tablename__ = "oauth_clients"
+
+    client_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    client_name: Mapped[str | None] = mapped_column(String(200))
+    info: Mapped[dict] = mapped_column(JSONB)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class OAuthToken(Base):
+    """
+    An OAuth access or refresh token (3 Dec 2026), stored only as its SHA-256. One login + Allow is one GRANT:
+    its access and refresh tokens share grant_id. Refreshing revokes the grant's tokens and issues a new pair in
+    the same grant (rotation); a revoked refresh token used again means it was copied, so the whole grant stops.
+    """
+    __tablename__ = "oauth_tokens"
+    __table_args__ = (Index("ix_oauth_tokens_grant_id", "grant_id"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    grant_id: Mapped[str] = mapped_column(String(32))
+    kind: Mapped[str] = mapped_column(String(10))                          # access / refresh
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    client_id: Mapped[str] = mapped_column(ForeignKey("oauth_clients.client_id", ondelete="CASCADE"))
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    scopes: Mapped[str] = mapped_column(String(200))                       # space-separated
+    resource: Mapped[str | None] = mapped_column(String(500))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
 class Topic(TimestampMixin, Base):
     """One research request typed by a user."""
     __tablename__ = "topics"
