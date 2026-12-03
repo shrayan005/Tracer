@@ -3,6 +3,8 @@ The research pipeline with fakes: no network, no LLM, no database.
 Checks that results are saved for the RIGHT paper ids and that failures become warnings.
 """
 
+import asyncio
+import time
 from contextlib import asynccontextmanager
 
 import pytest
@@ -521,3 +523,79 @@ async def test_screened_similarities_are_optional_and_never_fail():
     assert await screened_similarities(Embeds(), "b", papers, screenings) == {0: 0.5, 2: 0.7}
     assert await screened_similarities(Fails(), "b", papers, screenings) is None
     assert await screened_similarities(object(), "b", papers, screenings) is None     # no embedder
+
+
+# ---------- preparing for questions WHILE the papers are read (3 Dec 2026) ----------
+
+class SlowReader(FakeSummarizer):
+    """Reading takes a moment (an LLM call); notes when it starts and ends."""
+    def __init__(self, events, broken=False):
+        super().__init__()
+        self.events, self.broken = events, broken
+
+    async def read(self, papers, *, refresh=False):
+        self.events.append("read start")
+        await asyncio.sleep(0.05)
+        if self.broken:
+            raise RuntimeError("reading crashed")
+        self.events.append("read end")
+        return await super().read(papers, refresh=refresh)
+
+
+class FakeIndexer:
+    def __init__(self, events, delay=0.01, fail=False):
+        self.events, self.delay, self.fail, self.ids = events, delay, fail, None
+
+    async def index(self, paper_ids, *, refresh=False, progress=None):
+        self.events.append("index start")
+        self.ids = list(paper_ids)
+        try:
+            await asyncio.sleep(self.delay)
+        except asyncio.CancelledError:
+            self.events.append("index stopped")
+            raise
+        if self.fail:
+            raise RuntimeError("embedding model crashed")
+        self.events.append("index end")
+
+
+def early_service(reader, indexer, grace=120.0) -> ResearchService:
+    service = ResearchService(FakeDiscovery(), FakeScreener(), reader, fake_unit_of_work, prefilter_keep=40,
+                              select_max=10, select_min=3, indexer=indexer, index_early_grace_s=grace)
+
+    async def fake_load(topic_id, user_id=None):
+        return "report"
+    service.load = fake_load
+    return service
+
+
+async def test_papers_are_prepared_for_questions_while_they_are_read(saved):
+    events = []
+    indexer = FakeIndexer(events)
+    await early_service(SlowReader(events), indexer).research("triceps", 3, index=False)
+    assert events.index("index start") < events.index("read end")          # at the same time, not after
+    assert "index end" in events
+    assert set(indexer.ids) == set(saved["selection"])                      # exactly the final papers
+
+
+async def test_a_slow_preparing_never_holds_up_the_run_after_its_grace(saved):
+    events = []
+    started = time.monotonic()
+    service = early_service(SlowReader(events), FakeIndexer(events, delay=10), grace=0.05)
+    assert await service.research("triceps", 3, index=False) == "report"
+    assert time.monotonic() - started < 5                                   # stopped, not waited 10 s
+    assert "index stopped" in events and saved["selection"]                 # results saved anyway
+
+
+async def test_a_failed_preparing_never_fails_the_run(saved):
+    service = early_service(SlowReader([]), FakeIndexer([], fail=True))
+    assert await service.research("triceps", 3, index=False) == "report"
+
+
+async def test_a_failed_run_stops_the_preparing(saved):
+    events = []
+    service = early_service(SlowReader(events, broken=True), FakeIndexer(events, delay=10))
+    with pytest.raises(RuntimeError, match="reading crashed"):
+        await service.research("triceps", 3, index=False)
+    await asyncio.sleep(0.01)                                               # let the cancel land
+    assert "index stopped" in events

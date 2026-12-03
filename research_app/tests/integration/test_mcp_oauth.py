@@ -34,6 +34,17 @@ CALLBACK = "http://localhost:3999/callback"
 APP_NAME = "OAuth flow test"
 
 
+@pytest.fixture(autouse=True)
+def local_address(monkeypatch):
+    """These tests talk to http://localhost:8010, whatever PUBLIC_BASE_URL .env names (e.g. an ngrok tunnel):
+    a client refuses a server whose metadata names another address."""
+    from app.config import get_settings
+    monkeypatch.setenv("PUBLIC_BASE_URL", BASE)
+    get_settings.cache_clear()
+    yield
+    get_settings.cache_clear()
+
+
 class MemoryStorage:
     """Where the client keeps its registration and tokens (Claude Code keeps them in its own config)."""
     def __init__(self):

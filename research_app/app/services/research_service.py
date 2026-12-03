@@ -64,7 +64,7 @@ class ResearchService:
                  indexer: IndexService | None = None, screen_enough_factor: int = 1, screen_min_yield: float = 0.0,
                  abstracts: AbstractFiller | None = None, semantic_rank: SemanticRank | None = None,
                  fulltext_pool_extra: int = 0, fulltext_swap_margin: float | None = None,
-                 fulltext_keep_top_share: float = 0.0):
+                 fulltext_keep_top_share: float = 0.0, index_early_grace_s: float = 120.0):
         self.discovery = discovery
         self.screener = screener
         self.reader = reader                     # summary + analysis of each paper, one call, stored per paper
@@ -86,6 +86,8 @@ class ResearchService:
         self.fulltext_pool_extra = fulltext_pool_extra       # pool papers below the shortlist, looked up if useful
         self.fulltext_swap_margin = fulltext_swap_margin     # most score a swap may cost (None: no limit)
         self.fulltext_keep_top_share = fulltext_keep_top_share   # share of the final places never swapped
+        # preparing for questions starts while the papers are read; after the save it gets this much longer
+        self.index_early_grace_s = index_early_grace_s
 
     @property
     def shortlist_size(self) -> int:
@@ -189,58 +191,68 @@ class ResearchService:
                       + (f" ({len(final.swaps)} swapped in for slightly better abstract-only ones)"
                          if final.swaps else ""))
 
-        await say(f"reading {len(picked)} selected papers (summary, claims and study quality)...")
-        with stage("summaries", papers=len(picked)):
-            read = await self.reader.read({paper_ids[sp.index]: (sp.paper, texts.get(sp.index)) for sp in picked})
-            annotate(reused=len(read.reused))
-        warnings += read.warnings
-        # the reading belongs to the paper; why it is relevant HERE is this topic's screening reason (no LLM call)
-        summaries = {sp.index: topic_summary(read.readings[paper_ids[sp.index]].summary, sp.screening.reason)
-                     for sp in picked if paper_ids[sp.index] in read.readings}
-        if read.reused:
-            await say(f"{len(read.reused)} of {len(picked)} papers were already read for an earlier topic: reused")
+        # prepare the final papers for questions NOW, while they are read: it needs only their stored texts
+        early = EarlyIndex(self.indexer, [paper_ids[sp.index] for sp in picked])
+        if early.started:
+            await say(f"preparing the {len(picked)} papers for questions at the same time...")
+        try:
+            await say(f"reading {len(picked)} selected papers (summary, claims and study quality)...")
+            with stage("summaries", papers=len(picked)):
+                read = await self.reader.read({paper_ids[sp.index]: (sp.paper, texts.get(sp.index)) for sp in picked})
+                annotate(reused=len(read.reused))
+            warnings += read.warnings
+            # the reading belongs to the paper; why it is relevant HERE is this topic's screening reason (no LLM call)
+            summaries = {sp.index: topic_summary(read.readings[paper_ids[sp.index]].summary, sp.screening.reason)
+                         for sp in picked if paper_ids[sp.index] in read.readings}
+            if read.reused:
+                await say(f"{len(read.reused)} of {len(picked)} papers were already read for an earlier topic: reused")
 
-        if self.synthesis is not None and picked:
-            inputs = [SynthesisInput(
-                paper_id=paper_ids[sp.index], label=in_text(sp.paper), study_type=sp.screening.study_type,
-                paper=sp.paper, base_trust=sp.trust, text=texts.get(sp.index),
-                limitations=_limitations(summaries.get(sp.index))) for sp in picked]
-            with stage("analysis", papers=len(inputs)):
-                await self.synthesis.run(found.topic_id, brief, field, inputs, progress=say)
+            if self.synthesis is not None and picked:
+                inputs = [SynthesisInput(
+                    paper_id=paper_ids[sp.index], label=in_text(sp.paper), study_type=sp.screening.study_type,
+                    paper=sp.paper, base_trust=sp.trust, text=texts.get(sp.index),
+                    limitations=_limitations(summaries.get(sp.index))) for sp in picked]
+                with stage("analysis", papers=len(inputs)):
+                    await self.synthesis.run(found.topic_id, brief, field, inputs, progress=say)
 
-        if index:
-            with stage("index"):
-                warnings += await self._index([paper_ids[sp.index] for sp in picked], say)
+            if index:
+                await early.finish(None)                # the CLI: wait for it, then only what is left
+                with stage("index"):
+                    warnings += await self._index([paper_ids[sp.index] for sp in picked], say)
 
-        with span("save results", kind="stage"):
-            async with self.unit_of_work() as session:        # all results saved together, or nothing
-                topics = TopicRepository(session)
-                for i, s in screenings.items():
-                    await topics.save_screening(found.topic_id, paper_ids[i], relevance=s.relevance,
-                                                reason=s.reason, study_type=s.study_type)
-                for rank, sp in enumerate(picked, start=1):
-                    summary = summaries.get(sp.index)
-                    await topics.save_selection(
-                        found.topic_id, paper_ids[sp.index], rank=rank, score=sp.score, score_parts=sp.parts,
-                        trust=sp.trust.model_dump(), summary=summary.model_dump(mode="json") if summary else None)
-                await topics.save_run(found.topic_id, plan=plan.model_dump(), run_stats={
-                    "field_family": field,
-                    "sources_used": found.sources_used,
-                    "search_agent": found.agent_rounds,
-                    "counts": {"found": found.unique_papers, "prefiltered": len(papers),
-                               "screened": len(screenings), "skipped": len(papers) - attempted,
-                               "shortlisted": len(shortlist.picked), "selected": len(picked),
-                               "full_text": len(texts), "readings_reused": len(read.reused),
-                               **({"no_abstract": filled.missing, "abstracts_stored": filled.from_db,
-                                   "abstracts_pubmed": filled.fetched} if self.abstracts is not None else {})},
-                    "timings_s": timings,
-                    "ranking": {"by": "words + brief similarity" if ranking.semantic else "words",
-                                "embedded": ranking.embedded, **({"error": ranking.error} if ranking.error else {})},
-                    "warnings": warnings,
-                    "selection": selection_stats(shortlist, picked),   # why each paper was (not) shortlisted
-                    **({"full_text": full_text_run} if full_text_run is not None else {}),   # lookups + swaps
-                })
-        await say("saved")
+            with span("save results", kind="stage"):
+                async with self.unit_of_work() as session:        # all results saved together, or nothing
+                    topics = TopicRepository(session)
+                    for i, s in screenings.items():
+                        await topics.save_screening(found.topic_id, paper_ids[i], relevance=s.relevance,
+                                                    reason=s.reason, study_type=s.study_type)
+                    for rank, sp in enumerate(picked, start=1):
+                        summary = summaries.get(sp.index)
+                        await topics.save_selection(
+                            found.topic_id, paper_ids[sp.index], rank=rank, score=sp.score, score_parts=sp.parts,
+                            trust=sp.trust.model_dump(), summary=summary.model_dump(mode="json") if summary else None)
+                    await topics.save_run(found.topic_id, plan=plan.model_dump(), run_stats={
+                        "field_family": field,
+                        "sources_used": found.sources_used,
+                        "search_agent": found.agent_rounds,
+                        "counts": {"found": found.unique_papers, "prefiltered": len(papers),
+                                   "screened": len(screenings), "skipped": len(papers) - attempted,
+                                   "shortlisted": len(shortlist.picked), "selected": len(picked),
+                                   "full_text": len(texts), "readings_reused": len(read.reused),
+                                   **({"no_abstract": filled.missing, "abstracts_stored": filled.from_db,
+                                       "abstracts_pubmed": filled.fetched} if self.abstracts is not None else {})},
+                        "timings_s": timings,
+                        "ranking": {"by": "words + brief similarity" if ranking.semantic else "words",
+                                    "embedded": ranking.embedded,
+                                    **({"error": ranking.error} if ranking.error else {})},
+                        "warnings": warnings,
+                        "selection": selection_stats(shortlist, picked),   # why each paper was (not) shortlisted
+                        **({"full_text": full_text_run} if full_text_run is not None else {}),   # lookups + swaps
+                    })
+            await say("saved")
+            await early.finish(self.index_early_grace_s)    # results are SAVED: a slow embedding can't cost them
+        finally:
+            early.stop()                                    # a failed run: don't leave it running
         return await self.load(found.topic_id, user_id)
 
     async def analyze_topic(self, topic_id: int, user_id: int, *, refresh: bool = False,
@@ -615,3 +627,42 @@ def _fresh(read) -> set[int]:
 def _limitations(summary: SummarizedPaper | None) -> list[str]:
     """Limitations the authors stated, from a paper's summary (step 4.5), if any."""
     return list(summary.summary.limitations) if summary and summary.summary else []
+
+
+class EarlyIndex:
+    """Preparing a run's papers for questions WHILE they are read (3 Dec 2026). Job 2964 spent 22 s of 102 s
+    preparing AFTER everything else, though it needs only the stored texts (full texts and abstracts are saved by
+    then), and embedding runs in a thread on the CPU while reading waits on the LLM over the network.
+    The job's own "prepare for questions" step still runs afterwards: it skips what is done (IndexService keeps
+    each paper's version) and does whatever this didn't finish, with its own time budget and follow-up jobs."""
+
+    def __init__(self, indexer: IndexService | None, paper_ids: list[int]):
+        self.task: asyncio.Task | None = None
+        if indexer is not None and paper_ids:
+            self.task = asyncio.create_task(self._run(indexer, paper_ids))
+
+    @property
+    def started(self) -> bool:
+        return self.task is not None
+
+    @staticmethod
+    async def _run(indexer: IndexService, paper_ids: list[int]):
+        with span("prepare for questions (early)", papers=len(paper_ids)):
+            return await indexer.index(paper_ids)        # quiet: its progress lines would mix with the reading's
+
+    async def finish(self, grace_s: float | None) -> None:
+        """Wait for it up to grace_s seconds (None: until done), then stop it. Never raises: what it saved stays
+        saved, the rest is the job's prepare step's."""
+        if self.task is None:
+            return
+        done, _ = await asyncio.wait({self.task}, timeout=grace_s)
+        if not done:
+            log.info("early preparing still running after %ss: the prepare step continues it", grace_s)
+            self.stop()
+            await asyncio.wait({self.task})
+        if not self.task.cancelled() and self.task.exception() is not None:
+            log.warning("early preparing for questions failed: %s", self.task.exception())
+
+    def stop(self) -> None:
+        if self.task is not None and not self.task.done():
+            self.task.cancel()
