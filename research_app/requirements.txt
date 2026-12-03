@@ -11,10 +11,6 @@ openai
 redis
 arq
 argon2-cffi
-rq
-requests
-pypdf
-python-dotenv
 pytest
 httpx              # async HTTP client (replaces requests)
 greenlet           # needed by SQLAlchemy's async mode
@@ -27,3 +23,6 @@ python-docx==1.2.0 # Word (.docx) export of drafts
 opentelemetry-sdk==1.45.2  # job timelines (app/common/tracing.py)
 mcp==2.3.0         # Tracer as an MCP server (app/mcp_server.py)
 fastembed==0.9.1   # local embeddings + reranking on the CPU (app/integrations/embeddings/local.py)
+jiter              # partial JSON while an answer streams (app/services/answer_stream.py)
+numpy              # vectors in the evals (also comes with fastembed)
+httpx2             # HTTP client the MCP SDK uses; tests drive /mcp with it

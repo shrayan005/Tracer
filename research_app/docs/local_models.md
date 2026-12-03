@@ -38,15 +38,15 @@ What it showed:
 - **Speed:** a batch is padded to its longest text, so sorting texts by length first doubled the speed
   (5.8 → 11.6/s), and batch 8 beat 32 while using half the memory.
 
-## Why the split
+## Why the split (1 Dec 2026, before Ask went local too: see Decision below)
 
 Two separate sets of vectors are involved:
 - **topic vs paper:** the screening gate, and ranking 150 candidates before screening. This is heavy, runs inside
   every research run, and is where the quota waits were.
 - **question vs passage:** Ask, plus indexing a topic's passages.
 
-The local model handles the first, so no research run waits on the quota. Gemini keeps the second, where it searches
-better and a question costs just one embedding.
+The local model handled the first, so no research run waits on the quota. At first Gemini kept the second, where it
+searches better and a question costs just one embedding. (Since d18721d both are local: Decision, below.)
 
 ## Measured end to end (1 Dec 2026)
 

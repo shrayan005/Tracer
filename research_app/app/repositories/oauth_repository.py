@@ -2,7 +2,7 @@
 
 from datetime import datetime
 
-from sqlalchemy import func, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.repositories.models import OAuthClient, OAuthToken, User
@@ -42,6 +42,12 @@ class OAuthRepository:
             update(OAuthToken).where(OAuthToken.grant_id == grant_id, OAuthToken.revoked_at.is_(None))
             .values(revoked_at=now))
         return result.rowcount
+
+    async def delete_expired(self, before: datetime) -> int:
+        """Delete tokens that expired before `before`. Revoked tokens stay until they expire: a revoked refresh
+        token seen again is how theft is detected (it then stops the whole grant)."""
+        result = await self.session.execute(delete(OAuthToken).where(OAuthToken.expires_at < before))
+        return result.rowcount or 0
 
     async def revoke_client_for_user(self, user_id: int, client_id: str, now: datetime) -> int:
         result = await self.session.execute(

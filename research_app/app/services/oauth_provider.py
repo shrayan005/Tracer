@@ -270,6 +270,12 @@ class TracerOAuthProvider:
         async with self.unit_of_work() as session:
             return await OAuthRepository(session).connected_clients(user_id, self._now())
 
+    async def delete_expired_tokens(self, older_than: timedelta = timedelta(days=1)) -> int:
+        """Housekeeping (the worker runs it daily, or `cli oauth cleanup`): tokens that expired more than
+        `older_than` ago are useless (every check refuses them), so their rows go. Returns how many."""
+        async with self.unit_of_work() as session:
+            return await OAuthRepository(session).delete_expired(self._now() - older_than)
+
     async def disconnect(self, user_id: int, client_id: str) -> int:
         async with self.unit_of_work() as session:
             stopped = await OAuthRepository(session).revoke_client_for_user(user_id, client_id, self._now())

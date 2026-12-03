@@ -80,3 +80,12 @@ class JobRepository:
             update(Job).where(Job.status == "running", Job.started_at < now() - older_than)
             .values(status="failed", error="the worker stopped during the run", finished_at=now()))
         return result.rowcount or 0
+
+    async def fail_never_started(self, older_than: timedelta) -> int:
+        """Jobs still 'queued' long after any queue would have run them (their Redis entry was lost, e.g. Redis
+        was restarted): failed, so they stop showing as waiting. A deferred job waits minutes, never a day."""
+        result = await self.session.execute(
+            update(Job).where(Job.status == "queued", Job.created_at < now() - older_than)
+            .values(status="failed", error="never started: its place in the queue was lost (start it again)",
+                    finished_at=now()))
+        return result.rowcount or 0

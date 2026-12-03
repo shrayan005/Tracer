@@ -20,7 +20,11 @@ Code lives here on Windows; everything **runs in WSL (Ubuntu)**.
 | Reports | `reports/<topic id>-<topic>.md` (git-ignored) |
 | API server | **port 8010** (8000 is taken by another app) · web app (dev): port 5173 |
 
-## Run it (four WSL terminals: each keeps running; or `../start.sh` runs all four in one)
+## Run it
+Easiest: `../start.sh` (or `../start-tracer.bat` on Windows) starts all four below in one terminal.
+For claude.ai / ChatGPT over MCP also run `ngrok http 8010` (docs/mcp_server.md).
+
+By hand, four WSL terminals (each keeps running):
 ```bash
 # 1: the API
 cd /mnt/c/Users/Dell/Desktop/LLM/research_app && source ~/.venvs/research_app/bin/activate
@@ -61,13 +65,15 @@ python -m app.cli paper 57 3             # detailed page for the paper ranked 3
 python -m app.cli jobs submit research "topic" | analyze 57 | index 57   # the same, as background jobs
 python -m app.cli jobs status 42 · jobs list · jobs retry 42 · jobs usage
 python -m app.cli jobs timeline 42           # where a finished job spent its time (docs/job_timeline.md)
-python -m app.mcp_server                     # Tracer as an MCP server for Claude Code and other agents (docs/mcp_server.md)
+python -m app.mcp_server                     # Tracer as an MCP server over stdio (HTTP: /mcp, docs/mcp_server.md)
+python -m app.cli oauth list · oauth revoke <client id> · oauth cleanup   # apps connected to /mcp through OAuth
 python -m app.cli models fetch && python -m app.cli reindex   # local embeddings: download once, embed papers again (docs/local_models.md)
 python -m app.cli users add you@example.com --name You · users set-password <email>
 python -m app.cli usage                  # recent LLM calls + total cost
 
 python -m app.evals run <suite>          # evaluation (see app/evals/__main__.py): smoke, stability, grounding,
-                                         #   judge-check, appraisal, screening, search-recall, connections, ask
+                                         #   judge-check, appraisal, screening, search-recall, connections, ask,
+                                         #   ask-multi, ask-agent, reading, embeddings
 
 python -m pytest                         # unit tests (no LLM tokens, no network)
 python -m pytest -m integration          # real Postgres + Redis
@@ -79,16 +85,17 @@ alembic revision --autogenerate -m "…" && alembic upgrade head    # after edit
 plan (LLM) → search (OpenAlex, Europe PMC, arXiv, Semantic Scholar) → merge + save
 → prefilter (keywords) → screen (LLM, 20 at a time, stops early) → study type checked against index tags
 → trust (field rules) → select (score + MMR diversity) → full text (find → safe download → extract)
-→ summarise (LLM, a quote per finding, checked) → analyse (claims + appraisal, every quote checked, per paper)
-→ quality (code) → connect (LLM groups; CODE decides agree/contradict/mixed) → gaps (CODE counts)
-→ prepare for questions (passages ~1,000 chars → Gemini embeddings → pgvector) → save → report
+→ read (ONE LLM call per paper: summary + claims + appraisal, every quote checked; reused by later topics)
+   ‖ at the same time: prepare for questions (passages ~1,000 chars → local embeddings → pgvector)
+→ quality (code) → connect (LLM groups; CODE decides agree/contradict/mixed) → gaps (CODE counts) → save → report
 
 ask:  question → meaning search (pgvector) + keyword search (Postgres full text) → merged (RRF), ≤3 per paper
       → LLM answers from 8 passages only → CODE checks each sentence's passage, quote and numbers → saved chat
 ```
-A research job takes ~1.5 min plus ~3–4 min the first time its papers are prepared for questions
-(Gemini's free tier embeds ~90 passages a minute). Everything per paper is stored once and reused by
-every topic and user.
+A research job takes ~1.5–2 min, ready for questions included (measured 3 Dec 2026: 95–102 s on new topics;
+`cli jobs timeline <id>` shows where the time went). Embeddings run on this machine's CPU (FastEmbed
+bge-small, docs/local_models.md), so there is no embedding quota. Everything per paper is stored once and
+reused by every topic and user.
 
 ## Web API (all need a login except health and auth)
 | | |
@@ -98,6 +105,12 @@ every topic and user.
 | `GET /api/topics[/{id}]` · `/report.md` · `/papers/{rank}` · `POST /api/topics/{id}/analyze` | results |
 | `POST /api/topics/{id}/ask` · `GET /readiness` · `POST /prepare` · `GET/DELETE /api/chats[/{id}]` | questions + chats |
 | `GET /api/search?q=` | passages across your papers (no LLM) |
+| `POST /api/topics/{id}/ask/stream` · `GET /api/jobs/{id}/events` · `/uploads/events` | the same, live (Server-Sent Events) |
+| `GET/POST /api/topics/{id}/uploads` · `DELETE …/uploads/{doc}` · `GET /api/documents/{id}/pdf` · `POST …/locate` | your own PDFs; the PDF viewer and citation highlights |
+| `POST /api/topics/{id}/drafts` · `GET/DELETE /api/drafts/{id}` · `PUT/POST …/outline` · `POST …/write` · `…/export.md·docx` | the draft writer |
+| `GET /api/jobs/{id}/details` · `/timeline` | LLM calls and where a job spent its time |
+| `GET /api/connected-apps` · `DELETE /api/connected-apps/{client id}` | apps connected through OAuth (MCP) |
+| `/mcp` + `/.well-known/oauth-*`, `/authorize`, `/token`, `/register`, `/revoke`, `/oauth/*` | MCP over HTTP with its own OAuth login (docs/mcp_server.md) |
 
 Errors are the same everywhere: 401 not logged in · 404 missing **or another user's** (indistinguishable) ·
 409 not ready / conflict · 429 too many logins or daily budget used up (with `Retry-After`).
@@ -113,7 +126,9 @@ Errors are the same everywhere: 401 not logged in · 404 missing **or another us
 | `UNPAYWALL_EMAIL` | – | required to use Unpaywall (finds legal free copies) |
 | `CORE_API_KEY` · `OPENALEX_FULLTEXT` | – · true | CORE repository full texts (free key from core.ac.uk); OpenAlex's open-access copies as extra links |
 | `ENABLED_SOURCES` / `EUROPEPMC_FULLTEXT` | openalex, arxiv, semantic_scholar / false | search sources; Europe PMC is off (often down) |
-| `EMBEDDING_MODEL` | gemini-embedding-001 (768 dims, fixed by the DB column) | embeddings for questions |
+| `EMBEDDING_PROVIDER` / `LOCAL_EMBEDDING_MODEL` | local / BAAI/bge-small-en-v1.5 | embeddings on this CPU (`gemini` = the API, 90 texts/minute); switching re-indexes (`cli reindex`) |
+| `LOCAL_MODEL_THREADS` | all cores | ONNX Runtime threads for the local models |
+| `MCP_HTTP_ENABLED` / `PUBLIC_BASE_URL` | true / http://localhost:8010 | /mcp + OAuth; behind ngrok set its https address (only MCP + login are public) |
 | `DAILY_TOKEN_BUDGET` | 250000 | LLM tokens per user per UTC day (embeddings not counted); 0 = no limit |
 | `GLOBAL_DAILY_TOKEN_BUDGET` | 2000000 | the same, for ALL users together (the keys are shared); 0 = no limit |
 | `MAX_ACTIVE_UPLOADS_PER_USER` | 2 | uploaded PDFs queued or being read at once per user (409 above it) |
@@ -130,14 +145,17 @@ stored results made with another version are redone automatically when next need
 ## Layout
 ```
 app/
-  presentation/   api/ (auth, jobs, topics, ask, health controllers), report_markdown.py, paper_markdown.py
+  presentation/   api/ (auth, jobs, topics, ask, uploads, drafts, documents, oauth, connected apps, health),
+                  public_gate.py (only MCP + login through a tunnel), report_markdown.py, paper_markdown.py
   services/       research pipeline (discovery … synthesis), jobs, auth, chunking + index (passages),
                   retrieval (meaning + keyword search), ask (checked answers, chats), study_type, grounding
   repositories/   models.py (tables), session.py, *_repository.py
-  integrations/   llm/ (providers, gateway, run/user context), embeddings/ (Gemini, paced), sources/, storage/,
+  integrations/   llm/ (providers, gateway, run/user context), embeddings/ (local FastEmbed, Gemini, cache),
+                  sources/, storage/,
                   extraction/, downloader.py, miss_cache.py
   evals/          frozen cases, gold labels, suites, scorecards (milestone 6 + 7.7)
   worker.py       arq workers (background jobs): main queue + uploads queue
+  mcp_server.py   Tracer's tools for MCP clients (stdio + HTTP)
   config.py · dependencies.py (composition root) · cli.py · main.py
 alembic/  evals/gold/ (labels, in git)  evals/cases/ + evals/results/ (git-ignored)  tests/
 ```
@@ -152,22 +170,27 @@ alembic/  evals/gold/ (labels, in git)  evals/cases/ + evals/results/ (git-ignor
   quote; agree/contradict computed from stances; gaps counted by code; answers cite passages whose quotes
   are checked; a failed check is shown (⚠), never hidden.
 
-## Measured quality (milestones 6–7, details in `evals/results/`)
-| What | Result | Notes |
-|---|---|---|
-| Search: trials the reviews used that our search finds | 31% (was 17–24%) | the sources hold ~90%; the planner's queries are the limit |
-| Screening: relevant papers kept | 90% | |
-| Appraisal facts correct | 93–95% | conflict/data statements and statistics no longer trimmed away |
-| Judge agrees with labels | 77% (95% on the clear cases) | |
-| Connections: gold groups found | 89–92% on Groq | a fallback model finds far fewer: connect waits for Groq |
-| Questions: right paper retrieved / answered with it | 100% / 100% (11 questions) | declines unanswerable ones 100%; ~92–94% of quotes pass |
+## Measured quality (latest run of each suite, details in `evals/results/`)
+| What | Result | Run | Notes |
+|---|---|---|---|
+| Search: gold papers found / selected | 60% / 23% | 1 Dec, dev | most are lost before screening; screened → shortlist loses the most after that |
+| Screening: relevant kept / precision | 77% / 92% | 30 Nov | |
+| Appraisal facts correct | 93–95% | 23 Nov | |
+| Judge agrees with labels | 77% (85% supported-or-not) | 23 Nov | |
+| Connections: gold groups found / link precision | 94% / 74% | 30 Nov | precision was 79–80% on 23 Nov: false links on creatine |
+| Questions: right paper retrieved / answered correctly | 100% / 80% | 30 Nov | declines unanswerable ones 100% |
+| Multi-part questions: all parts right, quick / agent | 71% / 86% | 26 Nov | |
+| Meaning search (MRR), local bge-small vs Gemini | 0.75 / 0.83 | 1 Dec | the local model is a bit weaker, but has no quota |
+
+Grounding, appraisal and judge-check were last run before the merged reading call (30 Nov): re-run them.
 
 Gold labels were written by Claude (an AI), marked `labeled_by: claude`, with uncertain ones flagged.
 
 ## Limits to know
-- **Free tiers are the real capacity**: Groq 200k tokens/day, Gemini embeddings 100 texts/minute (and the
-  free tier can be withdrawn for a project: then a paid key is needed). The per-user budget shares them fairly
-  but cannot add capacity.
+- **Free tiers are the real capacity**: Groq 200k tokens/day (in the week to 3 Dec, 87% of Groq calls were
+  refused, mostly that daily limit on eval days; the gateway then falls back to Gemini), Gemini's own limits
+  (and a free tier can be withdrawn for a project: then a paid key is needed). The per-user budget shares
+  them fairly but cannot add capacity.
 - Full text is often missing (paywalls): 4–6 of 10 papers abstract-only; reports and answers say so.
 - Gold sets are small (2 frozen topics, AI-written labels): numbers show direction, not precision.
 
@@ -175,3 +198,5 @@ Gold labels were written by Claude (an AI), marked `labeled_by: claude`, with un
 PDF extraction uses **PyMuPDF (AGPL-3.0)**, only in `app/integrations/extraction/pdf.py`.
 **With login (milestone 7) this app can now be used by others over a network: before that happens, replace it
 (e.g. GROBID, Apache-2.0) or buy a commercial licence**, otherwise AGPL requires publishing the app's source.
+Since 3 Dec 2026 the MCP part is reachable from the internet through ngrok (only MCP + its login): while you
+are the only user this changes nothing, but it does the moment anyone else gets an account.

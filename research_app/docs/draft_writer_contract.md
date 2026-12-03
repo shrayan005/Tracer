@@ -17,7 +17,7 @@ any failure                                     -> status "failed", error set (r
 ## Already written (do not redesign)
 - Schemas: `app/domain/schemas.py`, section "Draft writer" (DraftBrief, PerspectiveQuestion, OutlineSection,
   DraftOutline, DraftPart, DraftSection, DraftStats, DraftInfo, DraftSummary). `JobKind` includes "draft".
-- Table: `Draft` in `app/repositories/models.py` (`drafts`). A migration is still needed.
+- Table: `Draft` in `app/repositories/models.py` (`drafts`), migration `alembic/versions/dbbe6479d1b1_drafts.py`.
 - Repository: `app/repositories/draft_repository.py`.
 - Pipeline stub: `app/services/draft_pipeline.py` (class `DraftPipeline`, `build_outline`, `write`).
 

@@ -339,16 +339,6 @@ class ResearchService:
             return PrepareOutcome(done=False, reason=result.failed[0], retry_after=result.retry_after)
         return PrepareOutcome(done=True)
 
-    async def index_topic(self, topic_id: int, user_id: int, progress: Progress | None = None) -> ResearchReport:
-        """Prepare an EXISTING topic's papers for questions (step 7.6: the 'index' job)."""
-        if self.indexer is None:
-            raise RuntimeError("questions are switched off (INDEX_ENABLED=false)")
-        report = await self.load(topic_id, user_id)
-        result = await self.indexer.index([p.paper_id for p in report.papers], progress=progress)
-        if result.failed:
-            raise RuntimeError(f"{len(result.failed)} papers could not be prepared: {result.failed[0]}")
-        return report
-
     async def _index(self, paper_ids: list[int], say: Progress) -> list[str]:
         """Prepare the selected papers for questions (7.6). Never fails a research: problems become warnings."""
         if self.indexer is None or not paper_ids:

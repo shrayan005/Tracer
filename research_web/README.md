@@ -4,11 +4,16 @@ The web app for the research assistant: a plain, fast React UI on top of the API
 
 What it does: log in · **New research** (live steps while it runs) · **Library** of topics · a topic opens as a
 tab with **Papers** (sortable table, paper details in the right panel), **Connections**, **Gaps**, **Overview**
-(+ Markdown download) and **Ask** (questions answered only from the topic's papers, citation chips open the
-paper, evidence quotes underneath, ⚠ where a check failed) · **Chats** (saved per topic) · **Search** (passages
-across all your papers, no LLM) · **Runs** (background jobs, retry when failed).
+(+ Markdown download), **Ask** (questions answered only from the topic's papers, streamed live; citation chips
+open the PDF at the quoted passage, evidence quotes underneath, ⚠ where a check failed), **Uploads** (add your
+own PDFs) and **Write** (grounded drafts: outline, edit, .md/.docx) · **Chats** (saved per topic) · **Search**
+(passages across all your papers, no LLM) · **Runs** (background jobs with a timeline of where the time went,
+retry when failed) · **Connected apps** (Workspace menu: MCP clients that logged in through OAuth, disconnect).
 
-## Run it (WSL, three SEPARATE terminals: each command keeps running)
+## Run it
+
+Easiest: `../start.sh` (WSL) or `../start-tracer.bat` (Windows) starts the API, both workers and this app
+in one terminal. By hand (WSL, three SEPARATE terminals: each command keeps running):
 
 ```bash
 # terminal 1: the API

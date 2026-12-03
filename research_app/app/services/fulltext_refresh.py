@@ -185,6 +185,7 @@ class FullTextRefresher:
         try:
             extraction = await self.extractor.extract_or_ocr(result.document_id)   # one at a time: CPU work
         except Exception as e:                  # e.g. the stored file went missing
+            log.warning("paper %s: extraction failed", paper_id, exc_info=True)   # keep the traceback
             out.misses[paper_id] = f"extraction failed: {e}"
             return
         if extraction.status == "extracted":

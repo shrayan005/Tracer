@@ -14,13 +14,14 @@ Each job's state lives in the jobs table (see job_service.py); Redis only carrie
 
 from datetime import timedelta
 
+from arq import cron
 from arq.connections import RedisSettings
 
 from app.common.logging import get_logger, setup_logging
 from app.common.tracing import setup_tracing
 from app.config import get_settings
-from app.dependencies import (close_resources, get_draft_service, get_job_service, get_research_service,
-                              get_upload_processor)
+from app.dependencies import (close_resources, get_draft_service, get_job_service, get_oauth_provider,
+                              get_research_service, get_upload_processor)
 from app.repositories.job_repository import JobRepository
 from app.repositories.session import session_scope
 
@@ -36,14 +37,29 @@ async def run_job(ctx: dict, job_id: int) -> None:
 async def startup(ctx: dict) -> None:
     setup_logging(settings.log_level)
     setup_tracing(settings.tracing_enabled)          # job timelines (job_spans)
-    # a job still 'running' well past the time limit belongs to a worker that was stopped mid-run
-    async with session_scope() as session:
-        stuck = await JobRepository(session).fail_stuck(timedelta(minutes=settings.job_timeout_minutes + 1))
-    if stuck:
-        log.warning("marked %d stuck job(s) as failed", stuck)
+    await housekeeping(ctx)
     queue = ctx.get("queue_label", "main")
     limit = settings.upload_worker_max_jobs if queue == "uploads" else settings.worker_max_jobs
     log.info("worker ready (%s queue): up to %d jobs at a time", queue, limit)
+
+
+async def housekeeping(ctx: dict) -> None:
+    """Tidy up at start and once a day (3 Dec 2026). Never stops the worker from starting."""
+    try:
+        async with session_scope() as session:
+            jobs = JobRepository(session)
+            # 'running' well past the time limit: a worker that was stopped mid-run
+            stuck = await jobs.fail_stuck(timedelta(minutes=settings.job_timeout_minutes + 1))
+            # 'queued' for a day: its Redis entry is gone, it will never start
+            lost = await jobs.fail_never_started(timedelta(days=1))
+        if stuck or lost:
+            log.warning("marked %d stuck and %d never-started job(s) as failed", stuck, lost)
+        if settings.mcp_http_enabled:
+            expired = await get_oauth_provider().delete_expired_tokens()
+            if expired:
+                log.info("deleted %d expired OAuth token(s)", expired)
+    except Exception:                                    # noqa: BLE001 (housekeeping must never block jobs)
+        log.exception("housekeeping failed")
 
 
 async def startup_uploads(ctx: dict) -> None:
@@ -58,6 +74,7 @@ async def shutdown(ctx: dict) -> None:
 class WorkerSettings:
     """The main queue (arq's default name, so jobs queued before the split still run here)."""
     functions = [run_job]
+    cron_jobs = [cron(housekeeping, hour={3}, minute={30})]   # daily at 03:30 UTC (and at start, see startup)
     on_startup = startup
     on_shutdown = shutdown
     redis_settings = RedisSettings.from_dsn(settings.redis_url)

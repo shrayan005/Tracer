@@ -22,7 +22,7 @@ Command line (presentation layer, like the HTTP controllers).
     python -m app.cli jobs timeline 42 [--min-ms 300] [--depth 4]   # where job 42 spent its time
     python -m app.cli users set-password local@localhost  # let the CLI's user log in to the web app
     python -m app.cli users add you@example.com --name You
-    python -m app.cli oauth list | oauth revoke <client id>   # apps connected through the OAuth login
+    python -m app.cli oauth list | oauth revoke <client id> | oauth cleanup   # apps connected through OAuth
 
 The app is async, so main() starts ONE event loop with asyncio.run() and everything
 inside run() can await.
@@ -141,6 +141,7 @@ def main() -> None:
     ol = osub.add_parser("list", help="apps that can still act as you (a valid refresh token)")
     orv = osub.add_parser("revoke", help="disconnect an app: its tokens stop at once (it must log in again)")
     orv.add_argument("client_id")
+    osub.add_parser("cleanup", help="delete expired tokens now (the worker also does it daily)")
     for p in (ol, orv):
         p.add_argument("--email", default=None, help="another user (default: the local user)")
     args = parser.parse_args()
@@ -230,7 +231,9 @@ async def dispatch(args: argparse.Namespace) -> None:
         from app.integrations.embeddings.local import fetch
         s = get_settings()
         print(f"downloading into {s.local_model_dir} ...")
-        fetch([("embed", s.local_embedding_model), ("rerank", s.rerank_model)], s.local_model_dir)
+        # the reranker (~80 MB) only when it is switched on: it gave no gain in the evals (docs/local_models.md)
+        fetch([("embed", s.local_embedding_model)] + ([("rerank", s.rerank_model)] if s.rerank_enabled else []),
+              s.local_model_dir)
     elif args.command == "reindex":
         await run_reindex()
     elif args.command == "index":
@@ -382,8 +385,11 @@ async def user_id_for_email(email: str | None) -> int:
 
 async def run_oauth(args: argparse.Namespace) -> None:
     """Apps connected through the OAuth login (3 Dec 2026)."""
-    user_id = await user_id_for_email(args.email)
     oauth = get_oauth_provider()
+    if args.oauth_command == "cleanup":
+        print(f"deleted {await oauth.delete_expired_tokens()} expired tokens")
+        return
+    user_id = await user_id_for_email(args.email)
     if args.oauth_command == "list":
         apps = await oauth.connected_apps(user_id)
         if not apps:

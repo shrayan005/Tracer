@@ -20,13 +20,6 @@ class TopicRepository:
     async def get(self, topic_id: int) -> Topic | None:
         return await self.session.get(Topic, topic_id)
 
-    async def list_recent(self, limit: int = 20, *, user_id: int | None = None) -> list[Topic]:
-        """Newest topics first; only one user's topics when user_id is given."""
-        query = select(Topic).order_by(Topic.id.desc()).limit(limit)
-        if user_id is not None:
-            query = query.where(Topic.user_id == user_id)
-        return list(await self.session.scalars(query))
-
     async def summaries(self, user_id: int, limit: int = 50) -> list[dict]:
         """The user's topics, newest first, with their selected-paper count and whether they were analysed.
         ONE query (counts via a join + GROUP BY), not one query per topic."""
