@@ -73,6 +73,30 @@ def test_parse_keeps_only_open_access_pdfs_best_first_without_duplicates():
     assert parse_open_access_copies({"locations": "garbage", "best_oa_location": 3}) == OpenAccessCopies()
 
 
+def test_parse_keeps_open_access_repository_pages_without_a_pdf_but_not_pubmed_or_closed_ones():
+    repo = {"type": "repository"}
+    work = {"locations": [
+        {"is_oa": True, "pdf_url": None, "source": repo,                                  # kept (the UPenn case)
+         "landing_page_url": "https://repository.upenn.edu/handle/20.500.14332/42606"},
+        {"is_oa": True, "pdf_url": None, "source": repo,                                  # same page again
+         "landing_page_url": "https://repository.upenn.edu/handle/20.500.14332/42606"},
+        {"is_oa": True, "pdf_url": None, "source": repo, "landing_page_url": "https://pubmed.ncbi.nlm.nih.gov/1/"},
+        {"is_oa": True, "pdf_url": None, "source": repo,
+         "landing_page_url": "https://www.ncbi.nlm.nih.gov/pmc/articles/PMC1234567"},
+        {"is_oa": True, "pdf_url": None, "source": repo, "landing_page_url": "https://europepmc.org/abstract/MED/1"},
+        {"is_oa": False, "pdf_url": None, "source": repo, "landing_page_url": "https://eprints.closed.ac.uk/2"},
+        {"is_oa": True, "pdf_url": None, "source": {"type": "journal"}, "landing_page_url": "https://journal.com/a"},
+        {"is_oa": True, "pdf_url": "https://eprints.x.ac.uk/3.pdf", "source": repo,      # has a PDF: no page needed
+         "landing_page_url": "https://eprints.x.ac.uk/3"},
+        {"is_oa": True, "pdf_url": None, "source": repo, "landing_page_url": "ftp://odd.example/4"},
+        {"is_oa": True, "pdf_url": None, "source": "garbage", "landing_page_url": "https://x.org/5"},
+    ]}
+    copies = parse_open_access_copies(work)
+    assert copies.landings == ["https://repository.upenn.edu/handle/20.500.14332/42606"]
+    assert copies.pdfs == [("https://eprints.x.ac.uk/3.pdf", None)]
+    assert copies.pmcid == "PMC1234567"                       # PubMed pages still give the PMC id
+
+
 async def test_openalex_looks_up_by_id_else_doi_and_404_means_no_copies():
     seen = []
 
@@ -141,6 +165,17 @@ async def test_openalex_links_come_after_arxiv_and_metadata_and_before_unpaywall
     assert found.links[2].license == "cc-by"
     assert openalex.calls == [("W1", "10.1/a")]
     assert found.lookup_failures == [] and not found.incomplete
+
+
+async def test_openalex_repository_pages_come_last_after_unpaywall_pages_without_duplicates():
+    openalex = FakeOpenAlex(OpenAccessCopies(landings=["https://doi.org/10.1/a",              # = Unpaywall's page
+                                                       "https://repository.upenn.edu/handle/1"]))
+    unpaywall = FakeUnpaywall(UnpaywallResult(landings=["https://doi.org/10.1/a"]))
+    finder = FullTextFinder(None, unpaywall, openalex=openalex)
+    found = await finder.find(paper(doi="10.1/a", openalex_id="W1"))
+    assert [(l.kind, l.via, l.url) for l in found.links] == [
+        ("landing", "unpaywall-landing", "https://doi.org/10.1/a"),
+        ("landing", "openalex-landing", "https://repository.upenn.edu/handle/1")]
 
 
 async def test_an_openalex_pmcid_gives_the_ncbi_xml_link():

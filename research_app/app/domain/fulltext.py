@@ -14,7 +14,7 @@ class FullTextLink(BaseModel):
                                              # page whose own citation_pdf_url tag names the PDF
     url: str
     via: str                             # ncbi_pmc / europepmc / arxiv / metadata / openalex-location / unpaywall /
-                                         # core / unpaywall-landing
+                                         # core / unpaywall-landing / openalex-landing
     license: str | None = None           # e.g. "cc-by", when the source says
 
 

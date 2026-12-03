@@ -10,8 +10,10 @@ It only finds links; downloading is step 4.3. Returns links best first:
                       only the primary one, often a publisher site that answers 403 (OPENALEX_FULLTEXT)
   5. Unpaywall PDFs   legal copies on publisher sites and university repositories
   6. CORE PDFs        repository full texts aggregated by core.ac.uk (only with CORE_API_KEY)
-  7. landing pages    Unpaywall's open-access pages without a PDF link: one extra request each, so last
-Every link keeps its `via` name (ncbi_pmc, arxiv, metadata, openalex-location, unpaywall, core, unpaywall-landing):
+  7. landing pages    open-access pages without a PDF link, from Unpaywall and then OpenAlex's repository locations
+                      (PubMed/PMC pages excluded): one extra request each, so last
+Every link keeps its `via` name (ncbi_pmc, arxiv, metadata, openalex-location, unpaywall, core, unpaywall-landing,
+openalex-landing):
 FetchResult and its failures show which route worked.
 
 The Europe PMC XML URL needs a PMC id. Two ways to get it, run at the same time:
@@ -119,6 +121,7 @@ class FullTextFinder:
         links += [FullTextLink(kind="pdf", url=url, via="core") for url in core_pdfs]
         links += [FullTextLink(kind="landing", url=url, via="unpaywall-landing")       # last: one extra request each
                   for url in open_access.landings]
+        links += [FullTextLink(kind="landing", url=url, via="openalex-landing") for url in copies.landings]
         return FoundLinks(links=_dedupe(links), lookup_failures=sorted(why for why, _ in problems),
                           incomplete=any(temporary for _, temporary in problems))
 

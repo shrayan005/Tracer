@@ -191,7 +191,8 @@ Gold labels were written by Claude (an AI), marked `labeled_by: claude`, with un
   refused, mostly that daily limit on eval days; the gateway then falls back to Gemini), Gemini's own limits
   (and a free tier can be withdrawn for a project: then a paid key is needed). The per-user budget shares
   them fairly but cannot add capacity.
-- Full text is often missing (paywalls): 4–6 of 10 papers abstract-only; reports and answers say so.
+- Full text is often missing (paywalls): 4–6 of 10 papers abstract-only (100 of 179 read in full, 3 Dec);
+  reports and answers say so. Routes tried and why they fail: docs/fulltext_coverage.md.
 - Gold sets are small (2 frozen topics, AI-written labels): numbers show direction, not precision.
 
 ## Licence note

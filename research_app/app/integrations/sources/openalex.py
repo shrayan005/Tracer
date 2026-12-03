@@ -17,6 +17,9 @@ from app.integrations.sources.base import http_get, last_path_part, normalize_do
 BASE_URL = "https://api.openalex.org/works"
 PMCID = re.compile(r"PMC\d{4,9}")
 PMC_NUMBER = re.compile(r"(?:PMC|/)(\d{4,9})/?$", re.IGNORECASE)     # the end of an OpenAlex ids.pmcid URL
+# Repository pages these hosts serve are abstracts or bot-protected viewers, never a downloadable copy (measured on
+# the 80 abstract-only papers, 3 Dec 2026: 66 PubMed pages, none with a PDF; PMC pages need a reCAPTCHA)
+NOT_A_COPY_HOSTS = ("pubmed.ncbi.nlm.nih.gov", "ncbi.nlm.nih.gov", "europepmc.org")
 
 
 @dataclass
@@ -24,6 +27,7 @@ class OpenAccessCopies:
     """A work's open-access PDF copies as OpenAlex lists them (best_oa_location first, then every location)."""
     pdfs: list[tuple[str, str | None]] = field(default_factory=list)   # (pdf url, license), best first
     pmcid: str | None = None          # PubMed Central id, if OpenAlex knows one
+    landings: list[str] = field(default_factory=list)   # open-access REPOSITORY pages without a pdf_url
 
 
 class OpenAlexClient:
@@ -130,8 +134,10 @@ class OpenAlexClient:
 
 
 def parse_open_access_copies(work: dict) -> OpenAccessCopies:
-    """OpenAlex work JSON -> its open-access PDF links + PMC id (pure function: easy to test).
-    Only locations marked is_oa count: a closed publisher location can have a pdf_url too."""
+    """OpenAlex work JSON -> its open-access PDF links, repository pages and PMC id (pure function: easy to test).
+    Only locations marked is_oa count: a closed publisher location can have a pdf_url too.
+    A repository page without a pdf_url is kept for the landing route (3 Dec 2026: a UPenn ScholarlyCommons
+    author manuscript was reachable only this way; its page names the PDF in a citation_pdf_url tag)."""
     copies = OpenAccessCopies()
     locations = [work.get("best_oa_location")] + list(work.get("locations") or [])
     for location in locations:
@@ -141,7 +147,13 @@ def parse_open_access_copies(work: dict) -> OpenAccessCopies:
         if (isinstance(pdf, str) and pdf.startswith(("http://", "https://"))
                 and pdf not in [url for url, _ in copies.pdfs]):
             copies.pdfs.append((pdf, location.get("license")))
-        for url in (pdf, location.get("landing_page_url")):
+        page = location.get("landing_page_url")
+        source = location.get("source") if isinstance(location.get("source"), dict) else {}
+        if (not pdf and source.get("type") == "repository" and isinstance(page, str)
+                and page.startswith(("http://", "https://")) and not _host_in(page, NOT_A_COPY_HOSTS)
+                and page not in copies.landings):
+            copies.landings.append(page)
+        for url in (pdf, page):
             if copies.pmcid is None and isinstance(url, str) and (match := PMCID.search(url)):
                 copies.pmcid = match.group(0)       # e.g. a Europe PMC / PMC location
     ids = work.get("ids") if isinstance(work.get("ids"), dict) else {}
@@ -150,6 +162,14 @@ def parse_open_access_copies(work: dict) -> OpenAccessCopies:
     if copies.pmcid is None and isinstance(pmcid_url, str) and (match := PMC_NUMBER.search(pmcid_url)):
         copies.pmcid = f"PMC{match.group(1)}"
     return copies
+
+
+def _host_in(url: str, hosts: tuple[str, ...]) -> bool:
+    try:
+        host = httpx.URL(url).host.lower()
+    except httpx.InvalidURL:
+        return True                   # unreadable address: treat it as not a copy
+    return any(host == h or host.endswith("." + h) for h in hosts)
 
 
 def to_record(work: dict, query: str) -> PaperRecord | None:
