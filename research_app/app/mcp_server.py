@@ -39,11 +39,13 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, replace
 from typing import Annotated, Literal
+from urllib.parse import urlparse
 
 from mcp.server.auth.middleware.auth_context import get_access_token
 from mcp.server.auth.settings import AuthSettings, ClientRegistrationOptions, RevocationOptions
 from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
+from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import ToolAnnotations
 from pydantic import Field
 from starlette.applications import Starlette
@@ -113,10 +115,24 @@ def build_http_app(oauth_provider: object, services: Services | Callable[[], Ser
     server runs: `async with server.session_manager.run():` in the FastAPI lifespan.
 
     oauth_provider: TracerOAuthProvider (app.dependencies.get_oauth_provider), or a fake in tests.
-    host="127.0.0.1" turns on the SDK's DNS-rebinding protection: only Host localhost/127.0.0.1 is accepted,
-    so a web page in your browser can't reach this server through a domain that points at your machine."""
+    DNS-rebinding protection: only Host localhost/127.0.0.1 (and the public tunnel's name, when base_url is one)
+    is accepted, so a web page in your browser can't reach this server through a domain that points at your
+    machine."""
     server = build_server(services, oauth_provider=oauth_provider, base_url=base_url)
-    return server.streamable_http_app(streamable_http_path="/mcp", host="127.0.0.1"), server
+    app = server.streamable_http_app(streamable_http_path="/mcp", transport_security=host_check(base_url))
+    return app, server
+
+
+def host_check(base_url: str) -> TransportSecuritySettings:
+    """The SDK's localhost-only defaults, plus the public name (and its https origin) if base_url is public."""
+    hosts = ["127.0.0.1:*", "localhost:*", "[::1]:*"]
+    origins = ["http://127.0.0.1:*", "http://localhost:*", "http://[::1]:*"]
+    public = urlparse(base_url)
+    if public.hostname not in ("localhost", "127.0.0.1", "::1"):
+        hosts.append(public.netloc)                       # 'abc.ngrok-free.app' (https: no port in Host)
+        origins.append(f"{public.scheme}://{public.netloc}")
+    return TransportSecuritySettings(enable_dns_rebinding_protection=True, allowed_hosts=hosts,
+                                     allowed_origins=origins)
 
 
 def build_server(services: Services | Callable[[], Services] | None = None, *,

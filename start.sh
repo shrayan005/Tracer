@@ -18,7 +18,9 @@ trap 'trap - INT TERM EXIT; echo; echo "stopping Tracer..."; kill 0' INT TERM EX
 
 source ~/.venvs/research_app/bin/activate
 cd "$ROOT/research_app"
-run api 34 uvicorn app.main:app --port 8010
+# --proxy-headers: behind the Vite proxy and the ngrok tunnel (both connect from 127.0.0.1), take the real client IP
+# from X-Forwarded-For, so the per-IP login limits count each visitor, not the proxy
+run api 34 uvicorn app.main:app --port 8010 --proxy-headers --forwarded-allow-ips=127.0.0.1
 run worker 35 arq app.worker.WorkerSettings            # research, analyze, prepare, draft jobs
 run uploads 33 arq app.worker.UploadWorkerSettings     # uploaded PDFs + OCR: own queue, own concurrency
 cd "$ROOT/research_web"

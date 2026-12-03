@@ -30,7 +30,7 @@ from app.domain.chat import (  # noqa: F401
     ChatInfo, AskResult, Readiness, SearchHit,
 )
 from app.domain.users import (  # noqa: F401
-    UserInfo, ProviderUsage, UsageInfo,
+    UserInfo, ProviderUsage, UsageInfo, ConnectedApp,
 )
 from app.domain.jobs import (  # noqa: F401
     JobKind, JobStatus, JobProgress, JobInfo, TimelineSpan, TimeShare, TimelineSummary, JobTimeline,

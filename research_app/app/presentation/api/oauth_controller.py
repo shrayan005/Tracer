@@ -97,7 +97,7 @@ def consent_form(p: PendingAuthorization, email: str, csrf: str) -> HTMLResponse
 <li>ask questions and start research (this uses your daily LLM budget)</li></ul>
 <p class=muted>Only allow it if you just started this from that app: its name is chosen by the app itself.
 After you choose, your browser goes back to <code>{escape(f"{back_to.scheme}://{back_to.netloc}")}</code>.
-You can disconnect it later: <code>python -m app.cli oauth list</code>.</p>
+You can disconnect it any time in Tracer: <b>Workspace menu → Connected apps</b>.</p>
 <form method=post action="/oauth/consent">
   <input type=hidden name=request value="{escape(p.request_id)}">
   <input type=hidden name=csrf value="{csrf}">

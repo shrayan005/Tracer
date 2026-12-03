@@ -1,5 +1,6 @@
 import { Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { AppLayout } from "./layout/AppLayout";
+import { ConnectedAppsPage } from "./pages/ConnectedAppsPage";
 import { LandingPage } from "./pages/LandingPage";
 import { LibraryPage } from "./pages/LibraryPage";
 import { LoginPage } from "./pages/LoginPage";
@@ -17,6 +18,7 @@ export function App() {
         <Route index element={<LibraryPage />} />
         <Route path="new" element={<NewResearchPage />} />
         <Route path="search" element={<SearchPage />} />
+        <Route path="connected-apps" element={<ConnectedAppsPage />} />
         <Route path="topics/:topicId" element={<TopicPage />} />
         <Route path="topics/:topicId/papers/:rank" element={<TopicPage />} />
         <Route path="topics/:topicId/uploads/:paperId" element={<TopicPage />} />

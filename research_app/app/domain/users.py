@@ -32,3 +32,14 @@ class UsageInfo(BaseModel):
     remaining: int | None            # None = no limit
     resets_at: datetime              # next midnight UTC
     providers: list[ProviderUsage] = []
+
+
+# ---------- Connected apps (3 Dec 2026) ----------
+
+class ConnectedApp(BaseModel):
+    """An app (an MCP client such as Claude Code or claude.ai) that logged in through OAuth and can still act as
+    the user: it holds a refresh token that works. The name is SELF-DECLARED by the app when it registered."""
+    client_id: str
+    name: str | None = None
+    connected_at: datetime          # the first login of the tokens still in use
+    last_active_at: datetime        # the last time it got new tokens (a login, or an hourly refresh while in use)

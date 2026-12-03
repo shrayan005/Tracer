@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { isActive, jobsPollMs, withJob } from "../lib/status";
 import { api, post, postStream } from "./client";
-import type { AskResult, ChatInfo, StreamEvent, JobDetails, JobInfo, JobTimeline, Readiness, ResearchReport, SearchHit, TopicSummary, UploadInfo,
+import type { AskResult, ChatInfo, ConnectedApp, StreamEvent, JobDetails, JobInfo, JobTimeline, Readiness, ResearchReport, SearchHit, TopicSummary, UploadInfo,
   UsageInfo, UserInfo } from "./types";
 import type { DraftBrief, DraftInfo, DraftOutline, DraftSummary } from "./draftTypes";
 
@@ -428,5 +428,20 @@ export function useDeleteDraft(topicId: number) {
       client.removeQueries({ queryKey: ["draft", id] });
       client.invalidateQueries({ queryKey: ["drafts", topicId] });
     },
+  });
+}
+
+// ---------- connected apps (3 Dec 2026): MCP clients that logged in through OAuth ----------
+
+export function useConnectedApps() {
+  return useQuery({ queryKey: ["connected-apps"], queryFn: () => api<ConnectedApp[]>("/api/connected-apps") });
+}
+
+/** Disconnect an app: every token it holds stops at once (its next call gets 401). */
+export function useDisconnectApp() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (clientId: string) => api<void>(`/api/connected-apps/${encodeURIComponent(clientId)}`, { method: "DELETE" }),
+    onSettled: () => client.invalidateQueries({ queryKey: ["connected-apps"] }),
   });
 }

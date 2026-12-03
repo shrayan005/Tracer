@@ -80,8 +80,40 @@ is the page.
 
 MCP Inspector: Transport **Streamable HTTP**, the URL above, then its OAuth button runs the same login.
 
-Manage connected apps: `python -m app.cli oauth list`, `python -m app.cli oauth revoke <client id>`.
+Manage connected apps: in the web app, **Workspace menu → Connected apps** (list + Disconnect;
+`GET/DELETE /api/connected-apps`), or `python -m app.cli oauth list`, `python -m app.cli oauth revoke <client id>`.
 Tests: `tests/integration/test_mcp_oauth.py` runs the whole flow with the SDK's own OAuth client.
+
+## Public HTTPS with ngrok (3 Dec 2026): claude.ai, ChatGPT
+
+Browser chatbots connect from THEIR servers, so `localhost` is no good: they need a public https address.
+ngrok gives one (free static dev domain) and forwards it to port 8010.
+
+    ngrok http 8010                       # Windows; prints https://<name>.ngrok-free.dev
+    # research_app/.env
+    PUBLIC_BASE_URL=https://<name>.ngrok-free.dev
+    ./start.sh                            # uvicorn runs with --proxy-headers (real visitor IPs)
+
+Then add `https://<name>.ngrok-free.dev/mcp` as a custom connector (claude.ai: Settings → Connectors; ChatGPT:
+developer mode). Its login opens Tracer's page in your browser (ngrok's free plan shows a "You are about to
+visit" page first: click Visit).
+
+What the internet can reach (`app/presentation/public_gate.py`, by the Host header):
+
+| Through the public address | |
+|---|---|
+| `/mcp`, `/.well-known/oauth-*`, `/authorize`, `/token`, `/register`, `/revoke`, `/oauth/*` | on |
+| everything else (`/api/...`, `/docs`, `/openapi.json`, files) | 404 |
+| `POST /register` | at most 10 new apps per IP per hour |
+
+From this machine (Host localhost / 127.0.0.1) everything works as before. uvicorn still listens on 127.0.0.1
+only. The MCP host check also lets the public name in (`host_check` in `mcp_server.py`), and every token names
+the public address as its issuer. So clients on this machine (Claude Code: `.mcp.json`) use the public URL too,
+because a client refuses a server whose metadata names another address. When ngrok is off, they can't connect.
+To go back to local only, remove `PUBLIC_BASE_URL` and set `.mcp.json` back to `http://localhost:8010/mcp`.
+
+Risks that stay: the login page is on the internet (per-email + per-IP lockouts apply), and a connected app
+spends your LLM budget. Disconnect apps you don't use.
 
 ## The tools
 
@@ -116,7 +148,5 @@ Connect 3.3 s · `list_topics` 0.3 s · `get_report` 0.1 s · `search_passages` 
 
 ## Not yet
 
-- **Clients on other machines / browser chatbots** (claude.ai, ChatGPT): OAuth is ready, but they need a public
-  **HTTPS** URL (`PUBLIC_BASE_URL`, a tunnel or a real host) and the DNS-rebinding allow-list must include that
-  host. Not done: it would put the login page and your API budget on the internet.
-- A web page to see connected apps and tokens (the CLI does it now); expired token rows are never deleted yet.
+- Expired token rows are never deleted yet.
+- Per-app permissions (read-only vs. may start research): every app gets the one `tracer` scope.

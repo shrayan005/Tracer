@@ -21,11 +21,13 @@ from fastapi.responses import JSONResponse
 
 from app.common.logging import setup_logging
 from app.config import get_settings
-from app.dependencies import close_resources
+from app.dependencies import close_resources, get_redis
 from app.domain.errors import (AuthError, ConflictError, FileTooLargeError, ForbiddenError, InvalidInputError,
                                NotFoundError, NotReadyError, TooManyAttemptsError)
-from app.presentation.api import (ask_controller, auth_controller, documents_controller, drafts_controller,
-                                  health_controller, jobs_controller, topics_controller, uploads_controller)
+from app.presentation.api import (ask_controller, auth_controller, connected_apps_controller, documents_controller,
+                                  drafts_controller, health_controller, jobs_controller, topics_controller,
+                                  uploads_controller)
+from app.presentation.public_gate import PublicGate
 
 
 @asynccontextmanager
@@ -93,8 +95,11 @@ def create_app() -> FastAPI:
     app.include_router(uploads_controller.router)
     app.include_router(drafts_controller.router)
     app.include_router(documents_controller.router)
+    app.include_router(connected_apps_controller.router)
     if get_settings().mcp_http_enabled:
         add_mcp(app)
+    # through a public tunnel (ngrok) only MCP + the OAuth login are reachable; from this machine, everything
+    app.add_middleware(PublicGate, redis_factory=get_redis)
     return app
 
 

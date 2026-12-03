@@ -1857,6 +1857,69 @@
      }
     }
    }
+  },
+  "/api/connected-apps": {
+   "get": {
+    "tags": [
+     "connected apps"
+    ],
+    "summary": "List Apps",
+    "description": "Newest activity first. Only YOUR apps: another user's connections are never listed.",
+    "operationId": "list_apps_api_connected_apps_get",
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/ConnectedApp"
+         },
+         "type": "array",
+         "title": "Response List Apps Api Connected Apps Get"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/connected-apps/{client_id}": {
+   "delete": {
+    "tags": [
+     "connected apps"
+    ],
+    "summary": "Disconnect",
+    "description": "404 if that app isn't connected to you (also when it is connected to someone else: reveals nothing).",
+    "operationId": "disconnect_api_connected_apps__client_id__delete",
+    "parameters": [
+     {
+      "name": "client_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "maxLength": 64,
+       "title": "Client Id"
+      }
+     }
+    ],
+    "responses": {
+     "204": {
+      "description": "Successful Response"
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
   }
  },
  "components": {
@@ -2437,6 +2500,43 @@
      "ok"
     ],
     "title": "ComponentHealth"
+   },
+   "ConnectedApp": {
+    "properties": {
+     "client_id": {
+      "type": "string",
+      "title": "Client Id"
+     },
+     "name": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Name"
+     },
+     "connected_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Connected At"
+     },
+     "last_active_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Last Active At"
+     }
+    },
+    "type": "object",
+    "required": [
+     "client_id",
+     "connected_at",
+     "last_active_at"
+    ],
+    "title": "ConnectedApp",
+    "description": "An app (an MCP client such as Claude Code or claude.ai) that logged in through OAuth and can still act as\nthe user: it holds a refresh token that works. The name is SELF-DECLARED by the app when it registered."
    },
    "Connection": {
     "properties": {

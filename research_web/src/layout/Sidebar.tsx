@@ -1,4 +1,4 @@
-import { ChevronDown, FolderClosed, FolderX, Gauge, Library, Loader2, LogOut, MessageSquare, PenSquare, Search } from "lucide-react";
+import { ChevronDown, FolderClosed, FolderX, Gauge, Library, Loader2, LogOut, MessageSquare, PenSquare, Plug, Search } from "lucide-react";
 import { useState } from "react";
 import { NavLink, useNavigate } from "react-router-dom";
 import { Mark } from "../components/Logo";
@@ -24,6 +24,7 @@ export function Sidebar({ user, open, onClose }: Props) {
         {/* the workspace: your name, and a menu with your account */}
         <Menu className="workspace" title="Workspace" items={[
           { heading: user.email },
+          { label: "Connected apps", icon: Plug, onSelect: () => { navigate("/app/connected-apps"); onClose(); } },
           { label: "Log out", icon: LogOut, onSelect: () => logout.mutate(undefined, { onSettled: () => navigate("/login") }) },
         ]}>
           <Mark size={18} />
