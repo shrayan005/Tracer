@@ -1305,6 +1305,16 @@ a, button, .nav-item, .chip, .tab, .view-tab, .side-tab, .input, .source, .sugge
 .draft-legend { margin: 0; line-height: 1.55; }
 .draft-uncited { margin: 12px 0 0; line-height: 1.55; }
 
+/* draft writer v2: sections while writing, soft support marks, revising one section */
+.draft-live { gap: 14px; }
+.draft-section-head { display: flex; align-items: center; gap: 8px; margin: 4px 0 8px; }
+.draft-section-head h3 { margin: 0; flex: 1; min-width: 0; }
+.draft-section-head .menu { flex: none; }
+.draft-checking { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--muted); flex: none; }
+.draft-revise { display: flex; flex-direction: column; gap: 6px; margin: 0 0 10px; padding: 10px 12px; border: 1px solid var(--line);
+  border-radius: 12px; background: #fafaf9; }
+.draft-revise .write-count { align-self: center; }
+
 @media (max-width: 768px) {
   .write { padding-top: 12px; }
   .type-cards, .write-options { grid-template-columns: minmax(0, 1fr); }

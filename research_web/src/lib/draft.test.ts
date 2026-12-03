@@ -1,10 +1,11 @@
 import { describe, expect, it } from "vitest";
-import type { DraftInfo, DraftOutline } from "../api/draftTypes";
+import type { DraftInfo, DraftOutline, DraftSection } from "../api/draftTypes";
 import type { Citation } from "../api/types";
 import {
   addSection, cleanOutline, draftErrorText, draftPlainText, MAX_SECTIONS, moveSection, newSectionKey, outlineProblems,
   removedNote, removeSection, sameOutline, statsText, updateSection, withCitation,
   draftEstimate, draftProgress, plainReference, referencePieces, stepOf,
+  customProblem, inOutlineOrder, isBusy, isChecking, refetchDelay, REVISE_CUSTOM_MAX, reviseBody, stageOf, STATUS_TEXT,
 } from "./draft";
 
 const outline = (n = 3): DraftOutline => ({
@@ -125,5 +126,64 @@ describe("guidance", () => {
       { text: "Ivy, J. (1979). Caffeine. ", italic: false }, { text: "J Appl Physiol", italic: true },
       { text: ". https://x", italic: false }]);
     expect(plainReference("A. *B*.")).toBe("A. B.");
+  });
+});
+
+describe("draft writer v2", () => {
+  it("counts revising as busy and says so", () => {
+    expect(isBusy("revising")).toBe(true);
+    expect(isBusy("writing")).toBe(true);
+    expect(isBusy("outlining")).toBe(true);
+    expect(isBusy("done")).toBe(false);
+    expect(isBusy("failed")).toBe(false);
+    expect(STATUS_TEXT.revising).toBe("Revising…");
+    expect(stepOf({ status: "revising", outline: null })).toBe(4);
+    expect([stageOf("writing"), stageOf("revising"), stageOf("outlining")]).toEqual(["write", "revise", "outline"]);
+  });
+
+  it("shows unclear and fixed contradictions in the stats line", () => {
+    expect(statsText({ sentences: 10, checked: 9, unclear: 2, contradicted_fixed: 1 }))
+      .toBe("10 sentences · 9 checked · 2 unclear · 1 fixed after a contradiction");
+    expect(statsText({ sentences: 10, checked: 10, unclear: 0, contradicted_fixed: 0 })).toBe("10 sentences · 10 checked");
+  });
+
+  it("builds the revise body: custom text only with the custom instruction", () => {
+    expect(reviseBody("expand")).toEqual({ instruction: "expand", custom: null });
+    expect(reviseBody("more_technical", "ignored")).toEqual({ instruction: "more_technical", custom: null });
+    expect(reviseBody("custom", "  compare the two studies ")).toEqual({ instruction: "custom", custom: "compare the two studies" });
+  });
+
+  it("checks the custom instruction", () => {
+    expect(customProblem("   ")).toBe("Say how this section should change.");
+    expect(customProblem("x".repeat(REVISE_CUSTOM_MAX))).toBeNull();
+    expect(customProblem(` ${"x".repeat(REVISE_CUSTOM_MAX)} `)).toBeNull();          // spaces are trimmed first
+    expect(customProblem("x".repeat(REVISE_CUSTOM_MAX + 1))).toBe("Use at most 300 characters.");
+  });
+
+  it("orders the sections saved so far like the outline and marks non-final ones", () => {
+    const s = (key: string, final?: boolean): DraftSection => ({ key, heading: key, removed: 0, final });
+    expect(inOutlineOrder([s("s3"), s("x"), s("s1")], outline()).map((x) => x.key)).toEqual(["s1", "s3", "x"]);
+    expect(inOutlineOrder(undefined, null)).toEqual([]);
+    expect(isChecking(s("a", false))).toBe(true);
+    expect(isChecking(s("a", true))).toBe(false);
+    expect(isChecking(s("a"))).toBe(false);                                         // v1 drafts have no `final`
+  });
+
+  it("refetches at most once a second", () => {
+    expect(refetchDelay(0, 5000)).toBe(0);
+    expect(refetchDelay(5000, 5300)).toBe(700);
+    expect(refetchDelay(5000, 6000)).toBe(0);
+  });
+
+  it("reads multi-section writer calls, refills and revise jobs", () => {
+    const multi = draftProgress(["Gathering evidence for 5 sections", "Writing sections 3-4/5: Dosing; Safety"], "write", false);
+    expect([multi.current, multi.detail]).toEqual([1, "Sections 3–4 of 5: Dosing; Safety"]);
+    const refill = draftProgress(["Writing section 2/5: A", "Section 3 had little evidence: searching for 2 more points"], "write", false);
+    expect(refill.detail).toBe("Section 3 had little evidence: searching for 2 more points");
+    const revise = draftProgress(["Revising section 2: Dosing"], "revise", false);
+    expect(revise.phases).toEqual(["Rewrite the section", "Check it again"]);
+    expect([revise.current, revise.detail]).toEqual([0, "Dosing"]);
+    expect(draftProgress(["Revising section 2: Dosing", "Checking the new sentences"], "revise", false).current).toBe(1);
+    expect(draftProgress(["Revising section 2: Dosing", "Section revised: 6 sentences"], "revise", false).fraction).toBe(1);
   });
 });

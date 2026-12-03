@@ -6,7 +6,8 @@ import { isActive, jobsPollMs, withJob } from "../lib/status";
 import { api, post, postStream } from "./client";
 import type { AskResult, ChatInfo, ConnectedApp, StreamEvent, JobDetails, JobInfo, JobTimeline, Readiness, ResearchReport, SearchHit, TopicSummary, UploadInfo,
   UsageInfo, UserInfo } from "./types";
-import type { DraftBrief, DraftInfo, DraftOutline, DraftSummary } from "./draftTypes";
+import type { DraftBrief, DraftInfo, DraftOutline, DraftSummary, ReviseRequest } from "./draftTypes";
+import { isBusy } from "../lib/draft";
 
 export const keys = {
   me: ["me"] as const,
@@ -358,7 +359,7 @@ export function useRemoveUpload(topicId: number) {
 
 // ---------- drafts (the Write tab) ----------
 
-const draftBusy = (d: DraftInfo) => d.status === "outlining" || d.status === "writing";
+const draftBusy = (d: DraftInfo) => isBusy(d.status);
 
 /** A topic's drafts, newest first. */
 export function useDrafts(topicId: number) {
@@ -418,6 +419,17 @@ export function useWriteDraft(id: number) {
 export function useRebuildOutline(id: number) {
   const onSuccess = useDraftUpdate();
   return useMutation({ mutationFn: () => post<DraftInfo>(`/api/drafts/${id}/outline`), onSuccess });
+}
+
+/** Rewrite ONE section of a done draft (Expand, Simplify, …): 202 with the draft now "revising" and its job_id;
+ *  409 unless done, 404 for an unknown section, 429 budget. */
+export function useReviseSection(id: number) {
+  const onSuccess = useDraftUpdate();
+  return useMutation({
+    mutationFn: ({ key, body }: { key: string; body: ReviseRequest }) =>
+      post<DraftInfo>(`/api/drafts/${id}/sections/${encodeURIComponent(key)}/revise`, body),
+    onSuccess,
+  });
 }
 
 export function useDeleteDraft(topicId: number) {

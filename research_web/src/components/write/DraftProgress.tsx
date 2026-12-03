@@ -3,11 +3,14 @@ import { Check, Loader2 } from "lucide-react";
 import { useEffect } from "react";
 import { isActive, useJob } from "../../api/queries";
 import type { DraftInfo } from "../../api/draftTypes";
-import { draftProgress } from "../../lib/draft";
+import { draftProgress, stageOf } from "../../lib/draft";
 import { JobSteps } from "../JobSteps";
+import { useRefetchOnProgress } from "./useRefetchOnProgress";
 
-/** Outlining or writing: a progress bar and the few big phases, read from the job's live messages; the full
- *  step log stays one click away. When the job ends, the draft is fetched again and the tab moves on. */
+const TITLES = { outline: "Planning the outline…", write: "Writing your draft…", revise: "Revising a section…" } as const;
+
+/** Outlining, writing or revising: a progress bar and the few big phases, read from the job's live messages; the
+ *  full step log stays one click away. When the job ends, the draft is fetched again and the tab moves on. */
 export function DraftProgress({ draft }: { draft: DraftInfo }) {
   const job = useJob(draft.job_id ?? null);
   const client = useQueryClient();
@@ -18,19 +21,22 @@ export function DraftProgress({ draft }: { draft: DraftInfo }) {
     client.invalidateQueries({ queryKey: ["drafts", draft.topic_id] });
   }, [finished, draft.id, draft.topic_id, client]);
 
-  const writing = draft.status === "writing";
+  const stage = stageOf(draft.status);
   const deep = draft.brief.depth === "deep";
   const queued = !job.data || job.data.status === "queued";
-  const progress = draftProgress((job.data?.progress ?? []).map((p) => p.message), writing ? "write" : "outline", deep);
+  const messages = (job.data?.progress ?? []).map((p) => p.message);
+  const progress = draftProgress(messages, stage, deep);
+  // sections are saved as soon as they are checked: show them under this panel as they come
+  useRefetchOnProgress(draft.id, messages.length, stage !== "outline" && !finished);
 
   return (
     <div className="doc-card write-progress" aria-live="polite">
-      <h2 className="write-h2">{writing ? "Writing your draft…" : "Planning the outline…"}</h2>
+      <h2 className="write-h2">{TITLES[stage]}</h2>
       <p className="muted small write-lede">
-        {writing
-          ? "Each section is written from its own passages; then code checks every quote and number."
+        {stage === "write" ? "Each section is written from its own passages; then code checks every quote and number."
+          : stage === "revise" ? "The section is rewritten from its passages as you asked; then code checks every quote and number again."
           : deep ? "The papers are asked questions from several viewpoints, then the outline is planned from the answers."
-                 : "The outline is planned from the papers."}
+          : "The outline is planned from the papers."}
         {" "}You can leave this page: it keeps going.
       </p>
 

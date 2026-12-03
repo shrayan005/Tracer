@@ -2,12 +2,13 @@ import { AlertTriangle, ArrowLeft, Loader2, RotateCw } from "lucide-react";
 import { useSearchParams } from "react-router-dom";
 import { useDraft, useRebuildOutline, useWriteDraft } from "../../api/queries";
 import type { DraftInfo } from "../../api/draftTypes";
-import { draftTypeName, stepOf } from "../../lib/draft";
+import { draftTypeName, isBusy, stepOf } from "../../lib/draft";
 import type { OpenPaper } from "../CitationChip";
 import { SkeletonList } from "../Skeleton";
 import { DraftDocument } from "./DraftDocument";
 import { DraftHome } from "./DraftHome";
 import { DraftProgress } from "./DraftProgress";
+import { LiveSections } from "./DraftSections";
 import { ActionError } from "./ActionError";
 import { DeleteDraftButton } from "./DeleteDraftButton";
 import { OutlineEditor } from "./OutlineEditor";
@@ -16,7 +17,8 @@ import { WriteSteps } from "./WriteSteps";
 type Props = { topicId: number; onOpen: OpenPaper };
 
 /** The Write tab: a topic's drafts, a new one, and the open draft (`&draft=<id>` in the URL), which moves
- *  through outlining -> outline you can edit -> writing -> the checked draft. */
+ *  through outlining -> outline you can edit -> writing (sections appear as they are checked) -> the checked
+ *  draft, whose sections can be revised one at a time. */
 export function WriteView({ topicId, onOpen }: Props) {
   const [search, setSearch] = useSearchParams();
   const draftId = search.get("draft") ? Number(search.get("draft")) : null;
@@ -52,9 +54,10 @@ function DraftPage({ id, topicId, onOpen, onBack }: { id: number; topicId: numbe
         <span className="pill">{draftTypeName(d.brief.type ?? "literature_review")}</span>
       </div>
       <WriteSteps current={stepOf(d)} failed={d.status === "failed"} />
-      {(d.status === "outlining" || d.status === "writing") && <DraftProgress draft={d} />}
+      {isBusy(d.status) && <DraftProgress draft={d} />}
+      {d.status === "writing" && <LiveSections draft={d} onOpen={onOpen} />}
       {d.status === "outline_ready" && <OutlineEditor draft={d} onDeleted={onBack} />}
-      {d.status === "done" && <DraftDocument draft={d} onOpen={onOpen} onDeleted={onBack} />}
+      {(d.status === "done" || d.status === "revising") && <DraftDocument draft={d} onOpen={onOpen} onDeleted={onBack} />}
       {d.status === "failed" && <DraftFailed draft={d} onDeleted={onBack} />}
     </>
   );

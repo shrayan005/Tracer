@@ -57,6 +57,7 @@ from app.services.synthesis_service import SynthesisService
 from app.services.discovery_service import DiscoveryService
 from app.services.draft_pipeline import DraftPipeline
 from app.services.draft_service import DraftService
+from app.services.support_check import SupportChecker
 from app.services.extraction_service import ExtractionService
 from app.services.fulltext_fetcher import FullTextFetcher
 from app.services.fulltext_finder import FullTextFinder
@@ -520,9 +521,17 @@ def get_job_service() -> JobService:
 
 # ---------- draft writer ----------
 
+@lru_cache
+def get_support_checker() -> SupportChecker | None:
+    """The local NLI support check for drafts (support_check.py), created ONCE per process: the model (~85 MB)
+    loads on its first use and stays in memory. None when SUPPORT_CHECK=off (the pipeline then skips it)."""
+    return None if get_settings().support_check == "off" else SupportChecker()
+
+
 def get_draft_pipeline() -> DraftPipeline:
     """The draft writer's AI stages (run inside a 'draft' job by the worker)."""
-    return DraftPipeline(session_scope, get_ask_service(), get_research_service(), get_llm_gateway())
+    return DraftPipeline(session_scope, get_ask_service(), get_research_service(), get_llm_gateway(),
+                         support=get_support_checker())
 
 
 def get_draft_service() -> DraftService:

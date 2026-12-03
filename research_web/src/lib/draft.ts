@@ -1,6 +1,9 @@
 // Pure helpers for the Write tab: editing an outline, the stats line, plain text for copying, error wording.
 // No React: unit-tested (draft.test.ts).
-import type { DraftDepth, DraftInfo, DraftLength, DraftOutline, DraftPart, DraftStats, DraftType, OutlineSection } from "../api/draftTypes";
+import type {
+  DraftDepth, DraftInfo, DraftLength, DraftOutline, DraftPart, DraftSection, DraftStats, DraftStatus, DraftType, OutlineSection,
+  ReviseInstruction, ReviseRequest,
+} from "../api/draftTypes";
 
 export const MAX_SECTIONS = 12;
 export const MAX_POINTS = 8;
@@ -13,10 +16,12 @@ export const DRAFT_TYPES: { value: DraftType; title: string; hint: string }[] = 
 ];
 export const draftTypeName = (t: DraftType) => DRAFT_TYPES.find((d) => d.value === t)?.title ?? t;
 
-export const STATUS_TEXT: Record<DraftInfo["status"], string> = {
-  outlining: "Outlining…", outline_ready: "Outline ready", writing: "Writing…", done: "Done", failed: "Failed",
+export const STATUS_TEXT: Record<DraftStatus, string> = {
+  outlining: "Outlining…", outline_ready: "Outline ready", writing: "Writing…", revising: "Revising…", done: "Done",
+  failed: "Failed",
 };
-export const isBusy = (status: DraftInfo["status"]) => status === "outlining" || status === "writing";
+/** A job is working on the draft: nothing else may be started on it (the backend answers 409). */
+export const isBusy = (status: DraftStatus) => status === "outlining" || status === "writing" || status === "revising";
 
 // ---------- outline editing (each returns a NEW outline) ----------
 
@@ -82,7 +87,7 @@ export const sameOutline = (a: DraftOutline | null | undefined, b: DraftOutline 
 
 // ---------- the written draft ----------
 
-/** "41 sentences · 38 checked · 3 removed · 9 of 10 papers cited" (zero flagged/removed/rewritten left out). */
+/** "41 sentences · 38 checked · 3 removed · 2 unclear · 9 of 10 papers cited" (zero counts left out). */
 export function statsText(stats: Partial<DraftStats> | undefined): string {
   const s: Partial<DraftStats> = stats ?? {};
   const cited = s.papers_cited ?? 0;
@@ -93,8 +98,24 @@ export function statsText(stats: Partial<DraftStats> | undefined): string {
     s.flagged ? `${s.flagged} flagged` : null,
     s.removed ? `${s.removed} removed` : null,
     s.rewritten ? `${s.rewritten} rewritten` : null,
+    s.unclear ? `${s.unclear} unclear` : null,
+    s.contradicted_fixed ? `${s.contradicted_fixed} fixed after a contradiction` : null,
     total ? `${cited} of ${total} papers cited` : null,
   ].filter(Boolean).join(" · ");
+}
+
+/** Shown on a sentence whose quote the local NLI check (support_check.py) could neither confirm nor refute. */
+export const UNCLEAR_NOTE = "The local check could not confirm the quote supports this";
+
+/** Saved before its rewrite/polish (sections appear while the draft is written): its checks may still change it. */
+export const isChecking = (section: Pick<DraftSection, "final">) => section.final === false;
+
+/** The sections saved so far, in the outline's order (they are saved as each writer call is checked, in any order);
+ *  sections not in the outline go last. */
+export function inOutlineOrder(sections: DraftSection[] | undefined, outline: DraftOutline | null | undefined): DraftSection[] {
+  const order = new Map((outline?.sections ?? []).map((s, i) => [s.key, i]));
+  const at = (s: DraftSection) => order.get(s.key) ?? Number.MAX_SAFE_INTEGER;
+  return [...(sections ?? [])].sort((a, b) => at(a) - at(b));
 }
 
 /** The note under a section whose sentences were dropped, or null. */
@@ -133,6 +154,33 @@ export function draftErrorText(status: number | undefined, message: string): { t
   return { text: message, prepare: false };
 }
 
+// ---------- revising one section of a done draft ----------
+
+export const REVISE_CUSTOM_MAX = 300;          // the backend's limit for the custom instruction
+
+export const REVISE_OPTIONS: { value: Exclude<ReviseInstruction, "custom">; label: string; hint: string }[] = [
+  { value: "expand", label: "Expand", hint: "more detail from its papers" },
+  { value: "simplify", label: "Simplify", hint: "plainer words" },
+  { value: "shorten", label: "Shorten", hint: "fewer sentences" },
+  { value: "more_technical", label: "More technical", hint: "for experts" },
+];
+
+/** What stops a custom instruction from being sent (null = fine). */
+export function customProblem(text: string): string | null {
+  const t = text.trim();
+  if (!t) return "Say how this section should change.";
+  if (t.length > REVISE_CUSTOM_MAX) return `Use at most ${REVISE_CUSTOM_MAX} characters.`;
+  return null;
+}
+
+/** The body of POST /api/drafts/{id}/sections/{key}/revise: `custom` only with the "custom" instruction. */
+export const reviseBody = (instruction: ReviseInstruction, custom = ""): ReviseRequest =>
+  instruction === "custom" ? { instruction, custom: custom.trim() } : { instruction, custom: null };
+
+/** How long to wait before fetching the draft again on a job event, so a burst of events costs at most one
+ *  GET per `gap` ms (0 = now). */
+export const refetchDelay = (lastAt: number, now: number, gap = 1000) => Math.max(0, lastAt + gap - now);
+
 // ---------- references (the venue comes in Markdown italics: "*Journal of Sports Sciences*") ----------
 
 /** A reference split into plain and italic pieces, for showing it with real italics. */
@@ -149,7 +197,7 @@ export const WRITE_STEPS = ["Choose", "Plan", "Edit outline", "Write", "Read & e
 export function stepOf(draft: Pick<DraftInfo, "status" | "outline"> | null): number {
   if (!draft) return 0;
   if (draft.status === "failed") return draft.outline ? 3 : 1;
-  return { outlining: 1, outline_ready: 2, writing: 3, done: 4 }[draft.status];
+  return { outlining: 1, outline_ready: 2, writing: 3, revising: 4, done: 4 }[draft.status];
 }
 
 // sections at most / sentences per section, as in the backend's draft_templates.LENGTHS
@@ -172,19 +220,41 @@ export function draftEstimate(length: DraftLength, depth: DraftDepth) {
   };
 }
 
-/** How far a draft job has got, read from its progress messages (written by the backend's draft_pipeline.py). */
-export function draftProgress(messages: string[], stage: "outline" | "write", deep: boolean) {
-  const phases = stage === "write" ? ["Find passages", "Write sections", "Check & polish"]
-    : deep ? ["Ask the papers questions", "Plan the outline"] : ["Plan the outline"];
+export type DraftStage = "outline" | "write" | "revise";
+
+/** The job stage a draft's status means (the progress panel's wording and phases). */
+export const stageOf = (status: DraftStatus): DraftStage =>
+  status === "writing" ? "write" : status === "revising" ? "revise" : "outline";
+
+const PHASES: Record<Exclude<DraftStage, "outline">, string[]> = {
+  write: ["Find passages", "Write sections", "Check & polish"],
+  revise: ["Rewrite the section", "Check it again"],
+};
+
+/** How far a draft job has got, read from its progress messages (written by the backend's draft_pipeline.py).
+ *  v2: one writer call may write several sections ("Writing sections 1-2/5: A; B"), a thin section may be refilled
+ *  ("Section 3 had little evidence: …"), and a revise job rewrites one section. */
+export function draftProgress(messages: string[], stage: DraftStage, deep: boolean) {
+  const phases = stage === "outline" ? (deep ? ["Ask the papers questions", "Plan the outline"] : ["Plan the outline"])
+    : PHASES[stage];
   let current = 0, fraction = 0.03, detail: string | null = null;
   for (const m of messages) {
     let x: RegExpExecArray | null;
     if (stage === "write") {
       if (/^Gathering evidence/.test(m)) { current = 0; fraction = 0.08; }
-      else if ((x = /^Writing section (\d+)\/(\d+): (.*)/.exec(m))) {
-        current = 1; fraction = 0.1 + (0.7 * (Number(x[1]) - 1)) / Number(x[2]); detail = `Section ${x[1]} of ${x[2]}: ${x[3]}`;
-      } else if (/^Polishing/.test(m)) { current = 2; fraction = 0.85; detail = null; }
+      else if ((x = /^Writing sections? (\d+)(?:\s*[-–]\s*(\d+))?\/(\d+): (.*)/.exec(m))) {
+        const [from, to, of] = [x[1], x[2], x[3]];
+        current = 1; fraction = 0.1 + (0.7 * (Number(from) - 1)) / Number(of);
+        detail = to ? `Sections ${from}–${to} of ${of}: ${x[4]}` : `Section ${from} of ${of}: ${x[4]}`;
+      } else if (/^Section \d+ had little evidence/.test(m)) { current = 1; detail = m; }
+      else if (/^Polishing/.test(m)) { current = 2; fraction = 0.85; detail = null; }
       else if (/^Draft written/.test(m)) { current = phases.length; fraction = 1; detail = null; }
+    } else if (stage === "revise") {
+      // the revise job's messages are new in v2: matched loosely, so a reworded message still moves the bar
+      if (/^(Section revised|Revised|Draft written|Done)/i.test(m)) { current = phases.length; fraction = 1; detail = null; }
+      else if ((x = /^Revising section[^:]*: (.*)/i.exec(m))) { current = 0; fraction = Math.max(fraction, 0.2); detail = x[1]; }
+      else if (/check|support|rewrit/i.test(m)) { current = 1; fraction = Math.max(fraction, 0.7); detail = null; }
+      else if (current === 0) fraction = Math.min(0.6, fraction + 0.15);
     } else {
       if ((x = /question (\d+)\/(\d+)/.exec(m))) {
         current = 0; fraction = (0.8 * (Number(x[1]) - 1)) / Number(x[2]); detail = `Question ${x[1]} of ${x[2]}`;

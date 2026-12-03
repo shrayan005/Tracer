@@ -1,0 +1,14 @@
+how_to: >
+  The draft eval (python -m app.evals run draft) writes real drafts from these topics. A draft needs a finished
+  research run (selected papers, summaries, connections, gaps) whose papers are prepared for questions, so a topic
+  is named here by its database id. The topic must belong to the LOCAL user (local@localhost: who the CLI and every
+  eval act as). The ids are pinned on purpose: the same input every run, so a change in scores comes from the code.
+  After a database rebuild: research the query again as the local user, prepare it, and put the new id here.
+  You can also pass a topic id directly: python -m app.evals run draft --cases 9594
+topics:
+  caffeine_endurance:
+    topic: 9594
+    note: "caffeine and endurance performance (10 papers). Same query as your own topic 3965 (other papers)."
+  creatine_older:
+    topic: 10294
+    note: "creatine supplementation in older adults (10 papers)"

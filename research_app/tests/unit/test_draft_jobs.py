@@ -11,8 +11,8 @@ class FakeDrafts:
     def __init__(self, error=None, cancel=False):
         self.error, self.cancel, self.calls = error, cancel, []
 
-    async def run_stage(self, draft_id, stage, progress):
-        self.calls.append((draft_id, stage))
+    async def run_stage(self, draft_id, stage, progress, **revise):
+        self.calls.append((draft_id, stage, *revise.values()) if revise else (draft_id, stage))
         await progress(f"{stage}: working...")
         if self.cancel:
             raise asyncio.CancelledError()
@@ -53,3 +53,12 @@ async def test_a_worker_without_drafts_fails_clearly():
     job = await s.submit("draft", PARAMS, user_id=1)
     await s.run(job.id, FakeResearch())
     assert "can't write drafts" in ROWS[job.id].error
+
+
+async def test_a_revise_job_passes_the_section_and_the_instruction():
+    s, drafts = service(), FakeDrafts()
+    job = await s.submit("draft", {**PARAMS, "stage": "revise", "section": "s2", "instruction": "custom",
+                                   "custom": "simpler"}, user_id=1)
+    await s.run(job.id, FakeResearch(), drafts=drafts)
+    assert drafts.calls == [(3, "revise", "s2", "custom", "simpler")]
+    assert (await s.get(job.id, user_id=1)).status == "done"

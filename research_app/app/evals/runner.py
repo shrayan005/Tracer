@@ -17,8 +17,10 @@ from app.integrations.llm.gateway import LlmGateway
 from app.repositories.models import LlmCall
 from app.repositories.session import session_scope
 from app.services.analysis_service import ANALYSIS_VERSION, AnalysisService
+from app.domain.schemas import DraftBrief
 from app.services.ask_service import AskService
 from app.services.connection_service import ConnectionService
+from app.services.draft_pipeline import DraftPipeline
 from app.services.discovery_service import DiscoveryService
 from app.services.reading_service import ReadingService
 from app.services.screening_service import ScreeningService
@@ -44,6 +46,9 @@ class Services:
     summarizer: SummaryService | None = None       # reading suite: the OLD way (summary + analysis, 2 calls)
     reader: ReadingService | None = None           # reading suite: the NEW way (1 call)
     abstracts: AbstractFiller | None = None        # screening + search-recall: missing abstracts from PubMed
+    drafter: DraftPipeline | None = None           # draft suite: the draft writer's pipeline
+    draft_brief: DraftBrief | None = None          # draft suite: what to write (--type/--length/--depth)
+    user_id: int | None = None                     # draft suite: the local user (owns the topics and the drafts)
 
 
 SuiteResult = tuple[dict[str, float], list[str]]
@@ -93,8 +98,12 @@ async def run_suite(name: str, cases: list[EvalCase], services: Services) -> Sco
     run_id = int(started.timestamp())                       # unique enough for runs started by hand
     with run_scope(run_id):
         metrics, details = await SUITES[name](cases, services)
+    settings = settings_snapshot()
+    if services.draft_brief is not None:          # quick vs deep shows up in `compare` as a changed setting
+        b = services.draft_brief
+        settings["draft_brief"] = f"{b.type}/{b.length}/{b.depth}/{b.audience}"
     return Scorecard(suite=name, run_id=run_id, started_at=started, seconds=round(time.monotonic() - clock, 1),
-                     cases=[c.name for c in cases], settings=settings_snapshot(), metrics=metrics,
+                     cases=[c.name for c in cases], settings=settings, metrics=metrics,
                      details=details, cost=await cost_of(run_id))
 
 

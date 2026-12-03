@@ -1,21 +1,23 @@
 import { AlertTriangle, CheckCircle2, Copy, Download, FileText, MoreHorizontal, RotateCw, Trash2 } from "lucide-react";
-import { useState } from "react";
 import { useRebuildOutline } from "../../api/queries";
-import type { DraftInfo, DraftPart } from "../../api/draftTypes";
-import { draftPlainText, draftTypeName, referencePieces, removedNote } from "../../lib/draft";
-import { bareCitation } from "../../lib/format";
-import { CitationChip, type OpenPaper } from "../CitationChip";
+import type { DraftInfo } from "../../api/draftTypes";
+import { draftPlainText, draftTypeName, isBusy, referencePieces } from "../../lib/draft";
+import type { OpenPaper } from "../CitationChip";
 import { Menu } from "../Menu";
 import { useToast } from "../Toast";
 import { ActionError } from "./ActionError";
 import { useConfirmDelete } from "./DeleteDraftButton";
+import { DraftParagraph } from "./DraftParagraph";
+import { DraftSections } from "./DraftSections";
 import { paperLabel, usePaperLabels } from "./usePaperLabels";
 
 const STYLE_NAMES = { apa: "APA", mla: "MLA", harvard: "Harvard" } as const;
 const AUDIENCE_NAMES = { general: "general public", students: "students", experts: "experts" } as const;
 
 /** Step 5: the written draft. A short "how to read this" line, what was checked (as tiles), the text with a
- *  citation chip after every claim (opens the passage, quote highlighted), ⚠ where a check failed (never hidden). */
+ *  citation chip after every claim (opens the passage, quote highlighted), ⚠ where a check failed (never hidden).
+ *  Each section can be revised on its own; while that runs (status "revising") the progress panel shows above
+ *  this, and exporting / other actions wait (the backend answers 409 until it is done). */
 export function DraftDocument({ draft, onOpen, onDeleted }: { draft: DraftInfo; onOpen: OpenPaper; onDeleted: () => void }) {
   const toast = useToast();
   const rebuild = useRebuildOutline(draft.id);
@@ -25,6 +27,7 @@ export function DraftDocument({ draft, onOpen, onDeleted }: { draft: DraftInfo; 
   const uncited = stats?.papers_uncited ?? [];
   const cited = stats?.papers_cited ?? 0;
   const brief = draft.brief;
+  const busy = isBusy(draft.status);
 
   const copy = async () => {
     try { await navigator.clipboard.writeText(draftPlainText(draft)); toast("Draft copied as text"); }
@@ -36,7 +39,7 @@ export function DraftDocument({ draft, onOpen, onDeleted }: { draft: DraftInfo; 
 
   return (
     <article className="draft-doc">
-      <div className="write-actions draft-toolbar">
+      {!busy && <div className="write-actions draft-toolbar">
         <a className="primary-button" href={`/api/drafts/${draft.id}/export.docx`} download><Download size={14} /> Word (.docx)</a>
         <a className="btn-outline" href={`/api/drafts/${draft.id}/export.md`} download><FileText size={14} /> Markdown</a>
         <button type="button" className="btn-outline" onClick={copy}><Copy size={14} /> Copy text</button>
@@ -49,18 +52,27 @@ export function DraftDocument({ draft, onOpen, onDeleted }: { draft: DraftInfo; 
               ]}>
           <MoreHorizontal size={16} />
         </Menu>
-      </div>
+      </div>}
       <ActionError error={rebuild.error ?? remove.error} />
+      {draft.status === "done" && draft.error && (
+        <div className="notice notice-error" role="alert">
+          <AlertTriangle size={16} />
+          <span><strong>Revising failed.</strong> {draft.error} The section was kept as it was.</span>
+        </div>
+      )}
 
       <div className="draft-checks">
         <Tile good value={`${stats?.checked ?? 0}/${stats?.sentences ?? 0}`} label="sentences checked against the papers" />
         <Tile value={`${cited}/${cited + uncited.length}`} label="papers cited" />
         {!!stats?.removed && <Tile warn value={String(stats.removed)} label="removed: couldn't be checked" />}
         {!!stats?.flagged && <Tile warn value={String(stats.flagged)} label="marked ⚠: check these" />}
+        {!!stats?.unclear && <Tile value={String(stats.unclear)} label="unclear: the local check couldn't confirm (hover the sentence)" />}
+        {!!stats?.contradicted_fixed && <Tile value={String(stats.contradicted_fixed)} label="fixed after a contradiction" />}
       </div>
       <p className="muted small draft-legend">
         <strong>How to read this:</strong> click a source chip after a sentence to see the exact passage it comes from.
         {stats?.flagged ? " ⚠ marks a sentence whose check failed: read its source before using it." : ""}
+        {stats?.unclear ? " Unclear sentences passed the checks, but a small local model could not confirm the quote supports them: hover one to see the note." : ""}
         {" "}The wording is the AI's: check every claim before you use or hand in this draft.
       </p>
 
@@ -74,15 +86,7 @@ export function DraftDocument({ draft, onOpen, onDeleted }: { draft: DraftInfo; 
 
       {!!draft.lead?.length && <div className="doc-lead"><DraftParagraph parts={draft.lead} onOpen={onOpen} /></div>}
 
-      {(draft.sections ?? []).map((s) => (
-        <section key={s.key} className="draft-section">
-          <h3>{s.heading}</h3>
-          {s.parts?.length
-            ? <DraftParagraph parts={s.parts} onOpen={onOpen} />
-            : <p className="muted small">Nothing could be written for this section: no passage in the papers matched it.</p>}
-          {removedNote(s.removed) && <p className="muted small draft-removed">{removedNote(s.removed)}</p>}
-        </section>
-      ))}
+      <DraftSections draft={draft} sections={draft.sections ?? []} onOpen={onOpen} revise={busy ? "busy" : "ready"} />
 
       <footer className="draft-foot">
         {!!draft.references?.length && (
@@ -112,37 +116,5 @@ function Tile({ value, label, good, warn }: { value: string; label: string; good
       <span className="draft-tile-value">{good && <CheckCircle2 size={15} />}{warn && <AlertTriangle size={15} />}{value}</span>
       <span className="draft-tile-label">{label}</span>
     </div>
-  );
-}
-
-/** A section's sentences as one paragraph. ⚠ opens the flags of that sentence in place (and shows them on hover). */
-function DraftParagraph({ parts, onOpen }: { parts: DraftPart[]; onOpen: OpenPaper }) {
-  const [open, setOpen] = useState<Set<number>>(new Set());
-  const toggle = (i: number) => setOpen((o) => { const n = new Set(o); if (n.has(i)) n.delete(i); else n.add(i); return n; });
-  return (
-    <p className="draft-text">
-      {parts.map((p, i) => {
-        const flags = p.flags ?? [];
-        return (
-          <span key={i} className={flags.length ? "flagged" : undefined}>
-            {p.text}
-            {p.kind !== "transition" && p.citation && (
-              <CitationChip citation={p.citation} onOpen={onOpen} label={`Source: ${p.citation.label}`}>
-                {bareCitation(p.citation.label)}
-              </CitationChip>
-            )}
-            {flags.length > 0 && (
-              <>
-                <button type="button" className="flag-mark flag-button" title={flags.join("\n")} aria-expanded={open.has(i)}
-                        aria-label={`A check failed for this sentence: ${open.has(i) ? "hide" : "show"} why`}
-                        onClick={() => toggle(i)}><AlertTriangle size={13} /></button>
-                {open.has(i) && <span className="draft-flags">{flags.join("; ")}</span>}
-              </>
-            )}
-            {" "}
-          </span>
-        );
-      })}
-    </p>
   );
 }

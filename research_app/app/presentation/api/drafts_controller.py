@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, Response, status
 
 from app.dependencies import get_draft_service, require_user_id
 from app.domain.errors import ConflictError
-from app.domain.schemas import DraftBrief, DraftInfo, DraftOutline, DraftSummary
+from app.domain.schemas import DraftBrief, DraftInfo, DraftOutline, DraftRevision, DraftSummary
 from app.presentation.draft_export import to_docx, to_markdown
 from app.presentation.report_markdown import slugify
 from app.services.draft_service import DraftService
@@ -55,6 +55,17 @@ async def write_draft(draft_id: int, drafts: DraftService = Depends(get_draft_se
                       user_id: int = Depends(require_user_id)) -> DraftInfo:
     """Write the draft from its outline, as a job (409 unless the outline is ready, or a write failed)."""
     return await drafts.start_writing(draft_id, user_id)
+
+
+@router.post("/drafts/{draft_id}/sections/{key}/revise", response_model=DraftInfo,
+             status_code=status.HTTP_202_ACCEPTED)
+async def revise_section(draft_id: int, key: str, request: DraftRevision,
+                         drafts: DraftService = Depends(get_draft_service),
+                         user_id: int = Depends(require_user_id)) -> DraftInfo:
+    """Rewrite ONE section of a done draft (expand, simplify, shorten, more technical, or `custom` words), as a
+    job (`job_id`; the draft is 'revising' meanwhile). 409 unless the draft is done; 404 for an unknown section;
+    429 if over budget. If the revision fails, the draft is 'done' again with its old section and `error` set."""
+    return await drafts.start_revising(draft_id, user_id, key, request)
 
 
 @router.delete("/drafts/{draft_id}", status_code=status.HTTP_204_NO_CONTENT)

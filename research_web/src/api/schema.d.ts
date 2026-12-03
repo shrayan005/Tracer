@@ -656,6 +656,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/drafts/{draft_id}/sections/{key}/revise": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Revise Section
+         * @description Rewrite ONE section of a done draft (expand, simplify, shorten, more technical, or `custom` words), as a
+         *     job (`job_id`; the draft is 'revising' meanwhile). 409 unless the draft is done; 404 for an unknown section;
+         *     429 if over budget. If the revision fails, the draft is 'done' again with its old section and `error` set.
+         */
+        post: operations["revise_section_api_drafts__draft_id__sections__key__revise_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/drafts/{draft_id}/export.md": {
         parameters: {
             query?: never;
@@ -1177,7 +1199,7 @@ export interface components {
              * Status
              * @enum {string}
              */
-            status: "outlining" | "outline_ready" | "writing" | "done" | "failed";
+            status: "outlining" | "outline_ready" | "writing" | "revising" | "done" | "failed";
             brief: components["schemas"]["DraftBrief"];
             /** Title */
             title?: string | null;
@@ -1230,6 +1252,24 @@ export interface components {
              * @enum {string}
              */
             kind: "claim" | "transition";
+            /** Support */
+            support?: ("supported" | "unclear" | "contradicted") | null;
+        };
+        /**
+         * DraftRevision
+         * @description POST /api/drafts/{id}/sections/{key}/revise: how to rewrite ONE section of a done draft.
+         */
+        DraftRevision: {
+            /**
+             * Instruction
+             * @enum {string}
+             */
+            instruction: "expand" | "simplify" | "shorten" | "more_technical" | "custom";
+            /**
+             * Custom
+             * @description instruction 'custom': what to change
+             */
+            custom?: string | null;
         };
         /** DraftSection */
         DraftSection: {
@@ -1244,6 +1284,11 @@ export interface components {
              * @default 0
              */
             removed: number;
+            /**
+             * Final
+             * @default true
+             */
+            final: boolean;
         };
         /** DraftStats */
         DraftStats: {
@@ -1273,6 +1318,26 @@ export interface components {
              */
             rewritten: number;
             /**
+             * Unclear
+             * @default 0
+             */
+            unclear: number;
+            /**
+             * Contradicted Fixed
+             * @default 0
+             */
+            contradicted_fixed: number;
+            /**
+             * Refills
+             * @default 0
+             */
+            refills: number;
+            /**
+             * Empty Sections Dropped
+             * @default 0
+             */
+            empty_sections_dropped: number;
+            /**
              * Papers Cited
              * @default 0
              */
@@ -1293,7 +1358,7 @@ export interface components {
              * Status
              * @enum {string}
              */
-            status: "outlining" | "outline_ready" | "writing" | "done" | "failed";
+            status: "outlining" | "outline_ready" | "writing" | "revising" | "done" | "failed";
             /**
              * Type
              * @enum {string}
@@ -3315,6 +3380,42 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DraftInfo"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    revise_section_api_drafts__draft_id__sections__key__revise_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                draft_id: number;
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DraftRevision"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             202: {

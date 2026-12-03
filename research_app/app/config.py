@@ -68,7 +68,7 @@ class Settings(BaseSettings):
     # "connect" reasons across ~30 claims at once: the bigger reasoning model (groq) does it far better
     llm_routes: dict[str, list[str]] = {"summarize": ["gemini"], "analyze": ["gemini"], "read": ["gemini"],
                                         "connect": ["groq"], "gaps": ["gemini"], "chat": ["gemini"],
-                                        "draft": ["gemini"]}
+                                        "draft": ["gemini"], "draft_light": ["groq"]}
 
     # --- LLM reliability ---
     llm_timeout_seconds: float = 60
@@ -283,6 +283,44 @@ class Settings(BaseSettings):
     snowball_seed_reviews: int = 12               # ...reviews picked first: their reference lists are the best source
     snowball_max_references: int = 150            # new referenced works looked up (most seeds citing them first)
     snowball_citing: int = 50                     # works citing the seeds (one request; 0 = backward only)
+
+    # --- Draft writer v2 (docs/draft_writer_v2_plan.md) ---
+    # Sections written by ONE writer call, each shown with its own excerpts (checks stay per section). Measured
+    # 3 Dec 2026 (docs/draft_eval_baseline.md): a writer call is ~2.4-3.3k input tokens (the excerpts) and only
+    # 80-400 output tokens, and 5 of a quick short draft's 7 calls were writers; 2 per call = 3 writer calls
+    # instead of 5 (requests per minute are the scarce free-tier limit, not tokens). 1 = one call per section.
+    draft_sections_per_call: int = 2
+    # A section with fewer kept sentences than its length asks for, or with outline points no sentence covers,
+    # gets ONE more writer call after a code-only search for those points over ALL the topic's papers. At most
+    # this many such calls per draft (each is one more request on the "draft" route). 0 = off.
+    # Off by default (measured 3 Dec, 2 topics, quick short): with 2 refills a draft took 8 calls and 28k tokens
+    # and the judge called 83% of claims supported; with 0 it took 5.5 calls, 18k tokens, 96% supported, and
+    # outline points covered rose anyway (0.48 -> 0.88) thanks to the gaps/outline fixes. Turn on to experiment.
+    draft_max_refills: int = 0
+    # The small steps (perspective plan, outline, polish) use purpose "draft_light", routed to groq above, so they
+    # use another free-tier quota than the section writers ("draft" -> gemini, which answered 429 after ~20 draft
+    # calls in 35 s in the baseline).
+
+    # --- Support check (draft writer v2) ---
+    # A local NLI model (app/services/support_check.py) reads each cited quote + sentence: does the quote really
+    # say this? off = not run; flag = "contradicted" goes to the rewrite, "unclear" is kept with a soft note;
+    # strict = "unclear" is a failure too. Downloaded into local_model_dir on first use (~85 MB quantized).
+    # Measured 3 Dec 2026 (`python -m app.evals run support-check`, docs/draft_writer_v2_plan.md "5a results"):
+    # contradiction is the reliable signal (0 of 18 labelled-supported claims called contradicted; the labelled
+    # "opposite" item and 15 of 18 planted flipped-direction claims caught); entailment is NOT: about half of real,
+    # code-checked draft sentences come out "unclear" (the small model wants every detail of the sentence in the
+    # quote), so "strict" would fail about half the sentences. Model comparison (xsmall fp32, small,
+    # base-mnli-fever-anli): xsmall quantized caught the most flipped claims and was fastest; base said
+    # "supported" more often but also passed all 8 doubtful labelled items.
+    support_check: Literal["off", "flag", "strict"] = "flag"
+    support_model: str = "Xenova/nli-deberta-v3-xsmall"
+    support_model_file: str = "onnx/model_quantized.onnx"   # same accuracy as onnx/model.onnx, ~2x faster
+    support_max_tokens: int = 256                 # premise + sentence; a longer premise is cut at its end
+    # 0.5: no false alarm on the labelled-supported claims at any value 0.3-0.9; the labelled "opposite" scores
+    # 0.70 (missed at 0.8). On 513 real draft sentences 0.5 calls 7 "contradicted" (5 a real problem on reading
+    # them), 0.8 calls 6 (drops one false alarm at 0.75).
+    support_contradict_threshold: float = 0.5     # P(contradiction) >= this -> "contradicted"
+    support_entail_threshold: float = 0.5         # else P(entailment) >= this -> "supported", else "unclear"
 
 
 @lru_cache

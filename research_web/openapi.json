@@ -1607,6 +1607,68 @@
     }
    }
   },
+  "/api/drafts/{draft_id}/sections/{key}/revise": {
+   "post": {
+    "tags": [
+     "drafts"
+    ],
+    "summary": "Revise Section",
+    "description": "Rewrite ONE section of a done draft (expand, simplify, shorten, more technical, or `custom` words), as a\njob (`job_id`; the draft is 'revising' meanwhile). 409 unless the draft is done; 404 for an unknown section;\n429 if over budget. If the revision fails, the draft is 'done' again with its old section and `error` set.",
+    "operationId": "revise_section_api_drafts__draft_id__sections__key__revise_post",
+    "parameters": [
+     {
+      "name": "draft_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "title": "Draft Id"
+      }
+     },
+     {
+      "name": "key",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Key"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/DraftRevision"
+       }
+      }
+     }
+    },
+    "responses": {
+     "202": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/DraftInfo"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/api/drafts/{draft_id}/export.md": {
    "get": {
     "tags": [
@@ -2799,6 +2861,7 @@
        "outlining",
        "outline_ready",
        "writing",
+       "revising",
        "done",
        "failed"
       ],
@@ -2959,6 +3022,22 @@
       ],
       "title": "Kind",
       "default": "claim"
+     },
+     "support": {
+      "anyOf": [
+       {
+        "type": "string",
+        "enum": [
+         "supported",
+         "unclear",
+         "contradicted"
+        ]
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Support"
      }
     },
     "type": "object",
@@ -2967,6 +3046,40 @@
     ],
     "title": "DraftPart",
     "description": "One sentence of the draft. A claim cites a passage whose quote and numbers code checked (like Ask);\na transition is a short linking sentence with no facts or numbers of its own (no citation needed)."
+   },
+   "DraftRevision": {
+    "properties": {
+     "instruction": {
+      "type": "string",
+      "enum": [
+       "expand",
+       "simplify",
+       "shorten",
+       "more_technical",
+       "custom"
+      ],
+      "title": "Instruction"
+     },
+     "custom": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 300
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Custom",
+      "description": "instruction 'custom': what to change"
+     }
+    },
+    "type": "object",
+    "required": [
+     "instruction"
+    ],
+    "title": "DraftRevision",
+    "description": "POST /api/drafts/{id}/sections/{key}/revise: how to rewrite ONE section of a done draft."
    },
    "DraftSection": {
     "properties": {
@@ -2989,6 +3102,11 @@
       "type": "integer",
       "title": "Removed",
       "default": 0
+     },
+     "final": {
+      "type": "boolean",
+      "title": "Final",
+      "default": true
      }
     },
     "type": "object",
@@ -3025,6 +3143,26 @@
       "title": "Rewritten",
       "default": 0
      },
+     "unclear": {
+      "type": "integer",
+      "title": "Unclear",
+      "default": 0
+     },
+     "contradicted_fixed": {
+      "type": "integer",
+      "title": "Contradicted Fixed",
+      "default": 0
+     },
+     "refills": {
+      "type": "integer",
+      "title": "Refills",
+      "default": 0
+     },
+     "empty_sections_dropped": {
+      "type": "integer",
+      "title": "Empty Sections Dropped",
+      "default": 0
+     },
      "papers_cited": {
       "type": "integer",
       "title": "Papers Cited",
@@ -3057,6 +3195,7 @@
        "outlining",
        "outline_ready",
        "writing",
+       "revising",
        "done",
        "failed"
       ],

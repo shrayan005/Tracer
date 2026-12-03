@@ -15,7 +15,7 @@ Command line (presentation layer, like the HTTP controllers).
     python -m app.cli analyze 12 --synthesis-only        # connections + gaps again, from the stored analyses
     python -m app.cli paper 12 3                         # detailed page for the paper ranked 3 in topic 12
     python -m app.cli index 12 [--refresh]               # prepare topic 12's papers for questions
-    python -m app.cli models fetch                       # download the local embedding + reranking models once
+    python -m app.cli models fetch                       # download the local embedding, reranking + support models once
     python -m app.cli reindex                            # after switching embedding model: embed every paper again
     python -m app.cli jobs submit research "topic"       # queue a background job (workers: arq app.worker.WorkerSettings + arq app.worker.UploadWorkerSettings)
     python -m app.cli jobs status 42 | jobs list | jobs retry 42
@@ -104,7 +104,8 @@ def main() -> None:
     pp.add_argument("--out", default=None, help="folder for the page (default: REPORTS_DIR)")
     sub.add_parser("reindex", help="embed again every paper indexed by another embedding model (after switching "
                                    "EMBEDDING_PROVIDER or the local model)")
-    mo = sub.add_parser("models", help="local embedding + reranking models (EMBEDDING_PROVIDER=local, RERANK_ENABLED)")
+    mo = sub.add_parser("models", help="local embedding + reranking models (EMBEDDING_PROVIDER=local, RERANK_ENABLED) "
+                                       "and the drafts' support-check model (SUPPORT_CHECK)")
     mo.add_argument("models_command", choices=["fetch"], help="fetch: download them once into LOCAL_MODEL_DIR")
     ix = sub.add_parser("index", help="prepare a topic's papers for questions (passages + embeddings)")
     ix.add_argument("topic_id", type=int)
@@ -234,6 +235,12 @@ async def dispatch(args: argparse.Namespace) -> None:
         # the reranker (~80 MB) only when it is switched on: it gave no gain in the evals (docs/local_models.md)
         fetch([("embed", s.local_embedding_model)] + ([("rerank", s.rerank_model)] if s.rerank_enabled else []),
               s.local_model_dir)
+        if s.support_check != "off":
+            # the draft writer's local support check (~85 MB): loading it once downloads it, so the first draft
+            # need not (with no network then, the check would be skipped for 5 minutes)
+            from app.services.support_check import OnnxNli
+            OnnxNli(s.support_model, s.support_model_file, s.local_model_dir, max_tokens=s.support_max_tokens)
+            print(f"support model ready: {s.support_model} ({s.support_model_file})")
     elif args.command == "reindex":
         await run_reindex()
     elif args.command == "index":

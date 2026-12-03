@@ -47,7 +47,7 @@ class FakeGateway:
     def __init__(self, scripts):
         self.scripts, self.calls = scripts, []
 
-    async def complete_structured(self, messages, schema, *, purpose, max_tokens):
+    async def complete_structured(self, messages, schema, *, purpose, max_tokens, **kwargs):
         self.calls.append((schema.__name__, purpose, messages))
         script = self.scripts[schema.__name__]
         item = script(messages) if callable(script) else script.pop(0)
@@ -124,7 +124,15 @@ def row(status="outlining", outline=None, perspectives=None, **brief):
     return ROWS[1]
 
 
-def pipeline(gateway, agent=None, search=None):
+def settings(**changes):
+    """v1's shape by default (one section per writer call, no refills, no support check), so the older tests keep
+    testing what they did; the v2 tests switch each feature on."""
+    base = dict(draft_sections_per_call=1, draft_max_refills=0, support_check="off",
+                support_contradict_threshold=0.5, support_entail_threshold=0.5)
+    return SimpleNamespace(**{**base, **changes})
+
+
+def pipeline(gateway, agent=None, search=None, support=None, **changes):
     searches = []
 
     async def topic_papers(topic_id, user_id):
@@ -152,7 +160,8 @@ def pipeline(gateway, agent=None, search=None):
     async def load(topic_id, user_id):
         return report
 
-    pipe = DraftPipeline(unit_of_work, asker, SimpleNamespace(load=load), gateway)
+    pipe = DraftPipeline(unit_of_work, asker, SimpleNamespace(load=load), gateway, support=support,
+                         settings=settings(**changes))
     pipe.searches = searches
     return pipe
 
@@ -176,15 +185,17 @@ async def test_quick_outline_refines_the_template_and_maps_paper_numbers_back():
     said = Said()
     await pipeline(gateway).build_outline(1, said)
     draft = ROWS[1]
-    assert [c[0] for c in gateway.calls] == ["OutlinePlan"] and all(c[1] == "draft" for c in gateway.calls)
+    assert [c[:2] for c in gateway.calls] == [("OutlinePlan", "draft_light")]      # a light step: groq's quota
     outline = DraftOutline.model_validate(draft.outline)
     assert draft.status == "outline_ready" and draft.title == "Creatine and ageing muscle"
     assert [s.key for s in outline.sections] == [f"s{i}" for i in range(1, 8)]      # medium: at most 7 sections
+    assert outline.sections[-1].heading == "Conclusion"           # the template's Conclusion is never lost
     assert outline.sections[0].paper_ids == [10, 30]                                 # paper 99 doesn't exist: dropped
     assert outline.sections[0].points == ["a", "b", "c", "d", "e"]                   # blank dropped, 5 at most
     prompt = gateway.calls[0][2][1]["content"]
     assert "[2] (Gualano et al., 2014) · Creatine in women" in prompt and "main finding: lean mass rose" in prompt
     assert "agree: creatine raises strength (papers 1, 2)" in prompt and "no trials longer than a year" in prompt
+    assert "the app's own count: context only, never a point" in prompt
     assert "Standard outline:\n- Introduction" in prompt
     assert said[-1] == "Outline ready: 7 sections"
 
@@ -227,7 +238,7 @@ async def test_deep_outline_answers_perspective_questions_in_batches_and_keeps_o
     await pipe.build_outline(1, said)
     # 4 perspectives x 3 = 12 questions, cut to 9: ONE plan call, TWO answer calls (5 + 4), one outline call
     assert [c[0] for c in gateway.calls] == ["PerspectivePlan", "BatchAnswers", "BatchAnswers", "OutlinePlan"]
-    assert all(c[1] == "draft" for c in gateway.calls)
+    assert [c[1] for c in gateway.calls] == ["draft_light", "draft", "draft", "draft_light"]
     assert len(pipe.searches) == 9                       # one search per question (no LLM)
     saved = ROWS[1].perspectives
     assert len(saved) == 9 and not any(q["answered"] for q in saved[:5])    # the failed batch: unanswered
@@ -302,14 +313,16 @@ async def test_write_checks_rewrites_once_removes_what_still_fails_and_polishes(
     draft = ROWS[1]
     assert draft.status == "done" and draft.title == "Creatine review"
     assert sorted(c[0] for c in gateway.calls) == ["Fixes", "PolishPlan", "SectionText", "SectionText"]
-    assert all(c[1] == "draft" for c in gateway.calls)
+    assert {c[0]: c[1] for c in gateway.calls} == {"SectionText": "draft", "Fixes": "draft",
+                                                   "PolishPlan": "draft_light"}
     assert pipe.searches[1][1] == [20]                   # a section searches its own (existing) papers
     first, second = draft.sections
     assert [p["text"] for p in first["parts"]] == ["Creatine raised lean mass by 1.4 kg.",
                                                    "Strength gains were larger with creatine than placebo."]
     assert first["removed"] == 1 and all(not p["flags"] for p in first["parts"])
     assert second["parts"][0] == {"text": "Results in women tell a similar story.", "citation": None, "flags": [],
-                                  "kind": "transition"}
+                                  "kind": "transition", "support": None}
+    assert first["final"] is True and second["final"] is True
     assert [p["text"] for p in second["parts"][1:]] == ["Older women gained more leg press strength.",
                                                         "The trial enrolled 47 women."]      # S5 was a repeat
     assert [p["text"] for p in draft.lead] == ["Creatine added 1.4 kg of lean mass in older men."]
@@ -320,7 +333,8 @@ async def test_write_checks_rewrites_once_removes_what_still_fails_and_polishes(
     assert cited == {10: (501, True), 20: (502, False)}
     assert draft.references == ["Brose, A. (2003). Creatine in older adults.",
                                 "Gualano, B. (2014). Creatine in women."]
-    assert draft.stats == {"sentences": 4, "checked": 4, "flagged": 0, "removed": 1, "rewritten": 1,
+    assert draft.stats == {"sentences": 4, "checked": 4, "flagged": 0, "removed": 1, "rewritten": 1, "unclear": 0,
+                           "contradicted_fixed": 0, "refills": 0, "empty_sections_dropped": 0,
                            "papers_cited": 2, "papers_uncited": [30]}
     assert "Writing section 2/2: Women" in said and said[-1].startswith("Draft written: 4 sentences")
     rewrite = next(c for c in gateway.calls if c[0] == "Fixes")[2][1]["content"]
@@ -480,7 +494,9 @@ def test_needs_polish_runs_only_the_code_checks():
     assert dp._needs_polish(short, good) is False
     assert dp._needs_polish(DraftBrief(length="medium"), good) is True                    # longer: always
     assert dp._needs_polish(short, draft(["Only one opening sentence."], ["However, more."])) is True   # no lead
-    assert dp._needs_polish(short, draft(opening, ["Women gained less lean mass."])) is True           # no link
+    # at most ONE later section may start without a linking word (requiring all of them never held: baseline)
+    assert dp._needs_polish(short, draft(opening, ["Women gained less lean mass."], ["However, men did."])) is False
+    assert dp._needs_polish(short, draft(opening, ["Women gained less lean mass."], ["Men gained more."])) is True
     assert dp._needs_polish(short, draft(opening, ["However, creatine raised lean mass in older men!"])) is True  # repeat
     assert dp._needs_polish(short, draft(opening, *[["Moreover, more."]] * 20)) is True   # too long to skip
     assert dp._needs_polish(short, draft([], [])) is True                                 # nothing written

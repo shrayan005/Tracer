@@ -10,7 +10,7 @@ import pytest
 
 from app.domain.errors import (AllProvidersFailed, ConflictError, NotFoundError, NotReadyError,
                                QuotaExceededError)
-from app.domain.schemas import DraftBrief, DraftOutline, OutlineSection, Readiness
+from app.domain.schemas import DraftBrief, DraftOutline, DraftRevision, OutlineSection, Readiness
 from app.services import draft_service as ds
 from app.services.draft_service import DraftService
 
@@ -109,6 +109,10 @@ class FakePipeline:
     async def write(self, draft_id, progress):
         await self._run(draft_id, "write")
 
+    async def revise(self, draft_id, key, instruction, custom, progress):
+        self.revised = (key, instruction, custom)
+        await self._run(draft_id, "revise")
+
     async def _run(self, draft_id, stage):
         self.calls.append((draft_id, stage))
         if self.cancel:
@@ -153,7 +157,7 @@ async def test_create_checks_ownership_results_and_readiness_first():
 async def test_only_one_busy_draft_per_topic():
     s = service()
     await s.create(119, ME, DraftBrief())
-    with pytest.raises(ConflictError, match="already being outlined or written"):
+    with pytest.raises(ConflictError, match="already being outlined, written or revised"):
         await s.create(119, ME, DraftBrief())
     DRAFTS[1].status = "outline_ready"                             # not busy any more: a second one may start
     assert (await s.create(119, ME, DraftBrief())).id == 2
@@ -287,3 +291,114 @@ async def test_a_cancelled_stage_marks_the_draft_failed_and_still_stops():
     with pytest.raises(asyncio.CancelledError):
         await s.run_stage(info.id, "outline", no_progress)
     assert DRAFTS[info.id].status == "failed" and "took too long" in DRAFTS[info.id].error
+
+
+# ---------- revise one section (v2 item 7) ----------
+
+SECTIONS = [{"key": "s1", "heading": "Muscle", "parts": []}, {"key": "s2", "heading": "Safety", "parts": []}]
+
+
+async def done_draft(s):
+    info = await s.create(119, ME, DraftBrief())
+    DRAFTS[info.id].status, DRAFTS[info.id].sections, DRAFTS[info.id].error = "done", SECTIONS, "old problem"
+    return info.id
+
+
+async def test_revising_a_section_queues_a_revise_job():
+    jobs = FakeJobs()
+    s = service(jobs)
+    draft_id = await done_draft(s)
+    request = DraftRevision(instruction="custom", custom="  more   on kidneys ")
+    info = await s.start_revising(draft_id, ME, "s2", request)
+    assert info.status == "revising" and info.error is None and info.job_id == 42
+    assert jobs.submitted[-1] == ("draft", {"draft_id": draft_id, "topic_id": 119, "stage": "revise", "section": "s2",
+                                            "instruction": "custom", "custom": "more on kidneys"}, ME)
+
+
+async def test_revise_needs_a_done_draft_a_known_section_and_budget():
+    jobs = FakeJobs()
+    s = service(jobs)
+    draft_id = await done_draft(s)
+    with pytest.raises(NotFoundError):
+        await s.start_revising(draft_id, ME, "s9", DraftRevision(instruction="expand"))
+    with pytest.raises(NotFoundError):
+        await s.start_revising(draft_id, OTHER, "s1", DraftRevision(instruction="expand"))
+    jobs.over_budget = True
+    with pytest.raises(QuotaExceededError):
+        await s.start_revising(draft_id, ME, "s1", DraftRevision(instruction="expand"))
+    assert DRAFTS[draft_id].status == "done"
+    jobs.over_budget = False
+    await s.start_revising(draft_id, ME, "s1", DraftRevision(instruction="shorten"))
+    with pytest.raises(ConflictError):                             # already revising
+        await s.start_revising(draft_id, ME, "s1", DraftRevision(instruction="expand"))
+
+
+async def test_a_revising_draft_is_busy():
+    s = service()
+    draft_id = await done_draft(s)
+    await s.start_revising(draft_id, ME, "s1", DraftRevision(instruction="expand"))
+    for refused in (s.delete(draft_id, ME), s.rebuild_outline(draft_id, ME),
+                    s.create(119, ME, DraftBrief())):                 # another draft of the topic: wait
+        with pytest.raises(ConflictError):
+            await refused
+
+
+async def test_run_stage_revise_calls_the_pipeline_with_the_section():
+    pipeline = FakePipeline()
+    await service(pipeline=pipeline).run_stage(3, "revise", no_progress, section="s2", instruction="expand")
+    assert pipeline.calls == [(3, "revise")] and pipeline.revised == ("s2", "expand", None)
+
+
+@pytest.mark.parametrize("error, message", [
+    (AllProvidersFailed([]), "could not revise the section: the AI service is busy"),
+    (RuntimeError("boom"), "something went wrong while revising the section"),
+])
+async def test_a_failed_revise_puts_the_draft_back_to_done_with_the_old_text(error, message):
+    s = service(pipeline=FakePipeline(error=error))
+    draft_id = await done_draft(s)
+    await s.start_revising(draft_id, ME, "s1", DraftRevision(instruction="expand"))
+    with pytest.raises(type(error)):
+        await s.run_stage(draft_id, "revise", no_progress, section="s1", instruction="expand")
+    draft = DRAFTS[draft_id]
+    assert draft.status == "done" and message in draft.error and "the section is unchanged" in draft.error
+    assert draft.sections == SECTIONS
+
+
+async def test_a_cancelled_revise_is_done_again():
+    s = service(pipeline=FakePipeline(cancel=True))
+    draft_id = await done_draft(s)
+    await s.start_revising(draft_id, ME, "s1", DraftRevision(instruction="expand"))
+    with pytest.raises(asyncio.CancelledError):
+        await s.run_stage(draft_id, "revise", no_progress, section="s1", instruction="expand")
+    assert DRAFTS[draft_id].status == "done" and "took too long" in DRAFTS[draft_id].error
+
+
+async def test_a_revise_whose_job_died_shows_the_done_draft_with_an_error():
+    jobs = FakeJobs()
+    s = service(jobs)
+    draft_id = await done_draft(s)
+    await s.start_revising(draft_id, ME, "s1", DraftRevision(instruction="expand"))
+    jobs.status = "failed"
+    again = await s.get(draft_id, ME)
+    assert again.status == "done" and "the revision stopped" in again.error
+
+
+async def test_a_revise_that_cannot_be_queued_leaves_the_draft_done():
+    jobs = FakeJobs()
+    s = service(jobs)
+    draft_id = await done_draft(s)
+    jobs.fail_submit = True
+    with pytest.raises(ConnectionError):
+        await s.start_revising(draft_id, ME, "s1", DraftRevision(instruction="expand"))
+    assert DRAFTS[draft_id].status == "done" and "could not start" in DRAFTS[draft_id].error
+
+
+def test_a_custom_revision_needs_words():
+    from pydantic import ValidationError
+    with pytest.raises(ValidationError):
+        DraftRevision(instruction="custom", custom="   ")
+    with pytest.raises(ValidationError):
+        DraftRevision(instruction="custom", custom="x" * 301)
+    with pytest.raises(ValidationError):
+        DraftRevision(instruction="rhyme")
+    assert DraftRevision(instruction="expand").custom is None

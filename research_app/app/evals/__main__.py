@@ -24,6 +24,10 @@ Eval command line (milestone 6).
     python -m app.evals run ask-multi             multi-part questions (gold/ask_multipart.yaml): every part covered?
     python -m app.evals run ask-agent-multi       the same, answered by the research agent
     python -m app.evals run reading               summary + analysis (2 calls) vs one reading (1 call), same texts
+    python -m app.evals run draft [--depth quick|deep] [--length short|medium|long] [--type literature_review]
+                                                  write real drafts from the topics in evals/gold/draft_topics.yaml:
+                                                  cost per stage, grounding, coverage, judge (draft_eval.py)
+    python -m app.evals run support-check         local NLI model vs your judge-check labels + planted errors (no LLM)
     python -m app.evals compare A.json B.json     what changed between two runs
     python -m app.evals review-cases [--refresh]  build the recall cases in evals/gold/review_cases.yaml (OpenAlex only)
     python -m app.evals run search-recall --split dev|holdout|all   dev (default) = cases you may tune on;
@@ -41,12 +45,14 @@ from pathlib import Path
 from app.common.logging import setup_logging
 from app.config import get_settings
 from app.dependencies import (close_resources, get_analysis_service, get_ask_service, get_connection_service, get_current_user_id,
-                              get_reading_service, get_summary_service, get_abstract_filler,
+                              get_draft_pipeline, get_reading_service, get_summary_service, get_abstract_filler,
                               get_discovery_service, get_judge_gateway, get_research_service, get_screening_service,
                               get_source_clients)
 from app.domain.errors import NotFoundError
-from app.evals import (appraisal, ask_eval, connections_eval, grounding, reading_eval, recall, screening_eval,  # noqa: F401
-                       stability)
+from app.domain.schemas import DraftBrief
+from app.evals import (appraisal, ask_eval, connections_eval, draft_eval, grounding, reading_eval, recall,  # noqa: F401
+                       screening_eval, stability)
+from app.evals import support_eval  # noqa: F401  (registers the support-check suite)
 from app.evals.connections_eval import prefill_connections
 from app.evals.appraisal import prefill as prefill_appraisal
 from app.evals.recall import prefill_recall
@@ -79,6 +85,10 @@ def main() -> None:
     r.add_argument("--replan", action="store_true", help="search-recall: plan again instead of the stored plan")
     r.add_argument("--split", choices=SPLITS, default="dev",
                    help="dev (default): cases you may tune on · holdout: test cases, never tune on them · all")
+    r.add_argument("--depth", choices=["quick", "deep"], default="quick", help="draft: quick, or deep (perspectives)")
+    r.add_argument("--length", choices=["short", "medium", "long"], default="short", help="draft: length")
+    r.add_argument("--type", dest="draft_type", default="literature_review",
+                   choices=["literature_review", "explainer", "research_proposal", "policy_brief"], help="draft: type")
     c = sub.add_parser("compare", help="compare two scorecards (JSON files)")
     c.add_argument("old")
     c.add_argument("new")
@@ -138,11 +148,14 @@ async def run(args: argparse.Namespace) -> None:
             if args.suite not in SUITES:
                 sys.exit(f"error: unknown suite '{args.suite}' (known: {', '.join(sorted(SUITES))})")
             names = args.cases or list_cases()
-            if not names:
+            if not names and args.suite != "draft":
                 sys.exit("error: no frozen cases (python -m app.evals freeze <topic id> <name>)")
             try:
-                cases, notes = choose_cases([load_case(n) for n in names], args.split, named=bool(args.cases),
-                                            suite=args.suite)
+                if args.suite == "draft":       # drafts need researched topics, not frozen case files (draft_eval.py)
+                    cases, notes = draft_eval.draft_cases(args.cases), []
+                else:
+                    cases, notes = choose_cases([load_case(n) for n in names], args.split, named=bool(args.cases),
+                                                suite=args.suite)
             except (FileNotFoundError, ValueError) as e:
                 sys.exit(f"error: {e}")
             for note in notes:
@@ -155,6 +168,9 @@ async def run(args: argparse.Namespace) -> None:
                                 replan=args.replan, asker=get_ask_service(),
                                 summarizer=get_summary_service(), reader=get_reading_service(),
                                 abstracts=get_abstract_filler(store=False))
+            if args.suite == "draft":
+                services.drafter, services.user_id = get_draft_pipeline(), await get_current_user_id()
+                services.draft_brief = DraftBrief(type=args.draft_type, length=args.length, depth=args.depth)
             try:
                 card = await run_suite(args.suite, cases, services)
             except (FileNotFoundError, ValueError) as e:      # e.g. labels missing or unfinished

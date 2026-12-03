@@ -38,5 +38,5 @@ from app.domain.jobs import (  # noqa: F401
 from app.domain.drafts import (  # noqa: F401
     DraftType, DraftAudience, DraftLength, DraftDepth, CitationStyle, DraftStatus, DraftBrief,
     PerspectiveQuestion, OutlineSection, DraftOutline, DraftPart, DraftSection, DraftStats, DraftInfo,
-    DraftSummary,
+    DraftSummary, DraftSupport, ReviseInstruction, DraftRevision,
 )

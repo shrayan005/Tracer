@@ -310,7 +310,10 @@ class JobService:
                     if drafts is None:
                         raise JobError("this worker can't write drafts (no DraftService)")
                     topic_id = params["topic_id"]
-                    await drafts.run_stage(params["draft_id"], params["stage"], say)
+                    # a revise (one section of a done draft) also says which section and how to change it
+                    extra = ({k: params.get(k) for k in ("section", "instruction", "custom")}
+                             if params["stage"] == "revise" else {})
+                    await drafts.run_stage(params["draft_id"], params["stage"], say, **extra)
                 case _:                                      # never guess (it used to fall through to analyze)
                     raise ValueError(f"unknown job kind {kind!r} (known: {', '.join(KINDS)})")
             if kind not in ("upload", "draft") and getattr(research, "indexer", None) is not None:   # now prepare

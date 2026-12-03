@@ -3,7 +3,7 @@
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from app.domain.chat import AnswerPart
 
@@ -15,7 +15,11 @@ DraftAudience = Literal["general", "students", "experts"]
 DraftLength = Literal["short", "medium", "long"]
 DraftDepth = Literal["quick", "deep"]            # deep = perspective questions answered first, in batches, from retrieved passages
 CitationStyle = Literal["apa", "mla", "harvard"]
-DraftStatus = Literal["outlining", "outline_ready", "writing", "done", "failed"]
+# "revising": a done draft whose one section is being rewritten (v2 item 7); busy like "writing"
+DraftStatus = Literal["outlining", "outline_ready", "writing", "revising", "done", "failed"]
+# what the local NLI check (support_check.py) said about a claim: does its quote support it?
+DraftSupport = Literal["supported", "unclear", "contradicted"]
+ReviseInstruction = Literal["expand", "simplify", "shorten", "more_technical", "custom"]
 
 
 class DraftBrief(BaseModel):
@@ -55,6 +59,9 @@ class DraftPart(AnswerPart):
     """One sentence of the draft. A claim cites a passage whose quote and numbers code checked (like Ask);
     a transition is a short linking sentence with no facts or numbers of its own (no citation needed)."""
     kind: Literal["claim", "transition"] = "claim"
+    # the local support check (v2 5b). None = not checked (a transition, the check off or unavailable).
+    # "unclear" is a soft note only: about half of good, code-checked sentences get it (measured 3 Dec 2026)
+    support: DraftSupport | None = None
 
 
 class DraftSection(BaseModel):
@@ -62,6 +69,9 @@ class DraftSection(BaseModel):
     heading: str
     parts: list[DraftPart] = Field(default_factory=list)
     removed: int = 0                 # sentences dropped: they still failed the check after one rewrite
+    # False while the draft is still being written: the section is on the page early (v2 item 4) but its rewrite,
+    # refill or polish may still change it. The finished draft's sections are all final.
+    final: bool = True
 
 
 class DraftStats(BaseModel):
@@ -70,8 +80,24 @@ class DraftStats(BaseModel):
     flagged: int = 0                 # claims kept but marked (shown with their flags, never hidden)
     removed: int = 0
     rewritten: int = 0
+    unclear: int = 0                 # claims the local check could not confirm (a soft note, never a failure)
+    contradicted_fixed: int = 0      # claims whose quote seemed to say the opposite, rewritten and then passed
+    refills: int = 0                 # extra writer calls for thin sections (more evidence searched first)
+    empty_sections_dropped: int = 0  # outline sections that ended with no checked sentence (not shown)
     papers_cited: int = 0
     papers_uncited: list[int] = Field(default_factory=list)   # topic papers the draft never cites
+
+
+class DraftRevision(BaseModel):
+    """POST /api/drafts/{id}/sections/{key}/revise: how to rewrite ONE section of a done draft."""
+    instruction: ReviseInstruction
+    custom: str | None = Field(default=None, max_length=300, description="instruction 'custom': what to change")
+
+    @model_validator(mode="after")
+    def _custom_needs_text(self) -> "DraftRevision":
+        if self.instruction == "custom" and not (self.custom or "").strip():
+            raise ValueError("a custom revision needs a text saying what to change")
+        return self
 
 
 class DraftInfo(BaseModel):

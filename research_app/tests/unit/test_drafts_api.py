@@ -56,6 +56,16 @@ class FakeDrafts:
     async def delete(self, draft_id, user_id):
         self.calls.append(("delete", draft_id))
 
+    async def start_revising(self, draft_id, user_id, key, request):
+        self.calls.append(("revise", draft_id, key, request.instruction, request.custom))
+        if draft_id == 13:
+            raise ConflictError("a section can be revised only when the draft is done (it is outlining)")
+        if key != "s1":
+            raise NotFoundError(f"draft {draft_id} has no section {key}")
+        if draft_id == 7:
+            raise QuotaExceededError("your daily LLM budget is used up", retry_after=60)
+        return make_draft(status="revising", job_id=44)
+
 
 @pytest.fixture
 async def client():
@@ -110,3 +120,16 @@ async def test_exports_are_attachments_only_when_done(client):
     assert r.headers["content-disposition"] == 'attachment; filename="12-creatine-in-older-adults.docx"'
     assert (await client.get("/api/drafts/13/export.md")).status_code == 409   # still outlining
     assert (await client.get("/api/drafts/99/export.docx")).status_code == 404
+
+
+async def test_revise_a_section(client):
+    r = await client.post("/api/drafts/12/sections/s1/revise", json={"instruction": "expand", "custom": None})
+    assert r.status_code == 202 and r.json()["status"] == "revising" and r.json()["job_id"] == 44
+    r = await client.post("/api/drafts/12/sections/s1/revise", json={"instruction": "custom", "custom": "simpler"})
+    assert r.status_code == 202 and ("revise", 12, "s1", "custom", "simpler") in client.drafts.calls
+    assert (await client.post("/api/drafts/13/sections/s1/revise", json={"instruction": "expand"})).status_code == 409
+    assert (await client.post("/api/drafts/12/sections/s9/revise", json={"instruction": "expand"})).status_code == 404
+    r = await client.post("/api/drafts/7/sections/s1/revise", json={"instruction": "shorten"})
+    assert r.status_code == 429
+    for bad in ({"instruction": "rhyme"}, {"instruction": "custom"}, {"instruction": "custom", "custom": "x" * 301}):
+        assert (await client.post("/api/drafts/12/sections/s1/revise", json=bad)).status_code == 422
