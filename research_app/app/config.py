@@ -158,7 +158,10 @@ class Settings(BaseSettings):
     # Local models (1 Dec 2026, app/integrations/embeddings/local.py): FastEmbed on this machine's CPU, no quota.
     # gemini = the API (90 texts/minute on the free tier); local = local_embedding_model. Switching re-indexes
     # papers (their index_version names the model) and needs the screening gate thresholds of that model.
-    embedding_provider: Literal["gemini", "local"] = "gemini"
+    # Default local since 1 Dec 2026 (the user's choice after the benchmark: meaning MRR 0.75 vs Gemini's 0.83, but
+    # no quota: preparing a topic for questions no longer waits ~2 min, and nothing stops at the daily limit).
+    # Re-indexed then: 136 papers / 4,657 passages; a live question gave the same papers and quotes as Gemini.
+    embedding_provider: Literal["gemini", "local"] = "local"
     # the screening gate + semantic ranking (topic vs paper: their own vectors, not the passages): None = the same
     # as embedding_provider. Benchmark 1 Dec 2026 (evals/results/*-embeddings.md): Gemini searches passages better
     # (meaning MRR 0.83 vs bge-small 0.75), but these research-run steps are the quota-bound ones (job 2582 slept

@@ -12,8 +12,8 @@ python -m app.cli models fetch      # once: downloads bge-small (67 MB) + the re
 
 | Setting | What it does |
 |---|---|
-| `SCREENING_EMBEDDING_PROVIDER=local` | the screening gate + semantic ranking use bge-small (the research run's quota-bound part) |
-| `EMBEDDING_PROVIDER=local` | passages + questions use bge-small too; then run `python -m app.cli reindex` |
+| `SCREENING_EMBEDDING_PROVIDER` | default `local`: the screening gate + semantic ranking use bge-small |
+| `EMBEDDING_PROVIDER` | default `local` (since 1 Dec 2026): passages + questions use bge-small too. `gemini` = the API; after switching either way, run `python -m app.cli reindex` |
 | `LOCAL_EMBEDDING_MODEL`, `LOCAL_EMBEDDING_DIMENSIONS` | default `BAAI/bge-small-en-v1.5`, 384 |
 | `RERANK_ENABLED=true` | a cross-encoder re-orders a search's 30 best passages (off: the benchmark found no gain) |
 
@@ -79,3 +79,9 @@ worst-scoring "relevant" one. Run on Gemini, it reproduces 0.644 / 0.715. bge-sm
 - A paper counts as "prepared" only when the current model indexed it.
 - Since migration `c4e8a1f7b2d9` the vector column takes any size. The HNSW index was dropped because `EXPLAIN`
   showed searches never used it: they filter to a topic's ~300 passages first and sort them exactly (10 ms).
+
+## Decision (1 Dec 2026)
+
+Everything runs locally now: the user switched Ask to bge-small as well, accepting the benchmark's weaker meaning
+search (MRR 0.75 vs 0.83) in exchange for no quota. `cli reindex` re-embedded 127 papers (4,147 passages) in
+7 min 55 s; a live question on topic 9196 returned the same three papers and checked quotes as with Gemini, in 2.1 s.
