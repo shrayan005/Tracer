@@ -11,11 +11,11 @@ import {
 type Open = { onOpen: (rank: number) => void };
 
 /** The title block every report view starts with. */
-function ViewHeader({ eyebrow, title, sub, actions }: { eyebrow: string; title: string; sub?: ReactNode; actions?: ReactNode }) {
+export function ViewHeader({ eyebrow, title, sub, actions }: { eyebrow?: string; title: string; sub?: ReactNode; actions?: ReactNode }) {
   return (
     <header className="doc-head">
       <div>
-        <p className="doc-eyebrow">{eyebrow}</p>
+        {eyebrow && <p className="doc-eyebrow">{eyebrow}</p>}
         <h2 className="doc-title">{title}</h2>
         {sub && <p className="doc-sub">{sub}</p>}
       </div>
@@ -24,7 +24,7 @@ function ViewHeader({ eyebrow, title, sub, actions }: { eyebrow: string; title: 
   );
 }
 
-function Label({ children, aside }: { children: ReactNode; aside?: ReactNode }) {
+export function Label({ children, aside }: { children: ReactNode; aside?: ReactNode }) {
   return <div className="doc-label"><span>{children}</span>{aside && <span className="doc-label-aside">{aside}</span>}</div>;
 }
 
@@ -50,7 +50,7 @@ export function ConnectionsView({ report, onOpen }: { report: ResearchReport } &
   }
   return (
     <div className="doc">
-      <ViewHeader eyebrow="Connections" title="Where the papers meet"
+      <ViewHeader title="Where the papers meet"
                   sub="Questions that several papers answer, and how their results line up. Matched by code from each paper's claims." />
       {connections.map((c, i) => <ConnectionCard key={i} c={c} report={report} onOpen={onOpen} />)}
     </div>
@@ -121,7 +121,7 @@ export function GapsView({ report }: { report: ResearchReport }) {
   const shared = g.shared_limitations ?? [];
   return (
     <div className="doc">
-      <ViewHeader eyebrow="Evidence gaps" title="What the evidence leaves open"
+      <ViewHeader title="What the evidence leaves open"
                   sub={`Across ${g.n_papers} analysed papers: what is missing, what the authors admit, and what to study next.`} />
 
       {g.write_up && (
@@ -178,7 +178,7 @@ export function GapsView({ report }: { report: ResearchReport }) {
 
 const FUNNEL: Record<string, [string, string]> = {
   found: ["Found", "in the databases"],
-  prefiltered: ["Prefiltered", "by keywords"],
+  prefiltered: ["Prefiltered", "closest to the topic"],
   screened: ["Screened", "abstracts read"],
   shortlisted: ["Shortlisted", "full text tried"],
   selected: ["Selected", "full text first"],

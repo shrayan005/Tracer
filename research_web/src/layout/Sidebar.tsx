@@ -1,4 +1,4 @@
-import { ChevronDown, FolderClosed, FolderX, Gauge, Library, Loader2, LogOut, MessageSquare, PenSquare, Plug, Search } from "lucide-react";
+import { CircleCheck, CircleX, ChevronDown, FolderClosed, FolderX, Gauge, Library, Loader2, LogOut, MessageSquare, PenSquare, Plug, Search } from "lucide-react";
 import { useState } from "react";
 import { NavLink, useNavigate } from "react-router-dom";
 import { Mark } from "../components/Logo";
@@ -6,7 +6,7 @@ import { Menu } from "../components/Menu";
 import { SkeletonList } from "../components/Skeleton";
 import { UsageMeter } from "../components/UsageMeter";
 import { isActive, useChats, useJobs, useLlmStatus, useLogout, usePrefetchTopic, useTopics, useUsage } from "../api/queries";
-import { compactTokens, jobTitle } from "../lib/format";
+import { compactTokens, jobTitle, relativeDate } from "../lib/format";
 import { llmSummary } from "../lib/llmStatus";
 import type { UserInfo } from "../api/types";
 
@@ -113,6 +113,7 @@ function TopicList() {
                  onMouseEnter={() => t.has_results && prefetch(t.id)}>
           {t.has_results ? <FolderClosed size={16} /> : <FolderX size={16} />}
           <span className="nav-label">{t.query}</span>
+          {t.has_results && <span className="nav-count">{t.papers}</span>}
         </NavLink>
       ))}
       {!running.length && !topics.data.length && <div className="side-empty">No topics yet</div>}
@@ -120,18 +121,34 @@ function TopicList() {
   );
 }
 
+const KIND_NAMES: Record<string, string> = {
+  research: "Research", analyze: "Analysis", index: "Prepare for questions", upload: "PDF upload", draft: "Draft",
+};
+
+/** Every run, newest first: what it was, whether it is running / done / failed, and when. */
 function RunList() {
   const jobs = useJobs();
   if (jobs.isPending) return <SkeletonList />;
   if (!jobs.data?.length) return <div className="side-empty">No runs yet</div>;
   return (
     <>
-      {jobs.data.map((job) => (
-        <NavLink key={job.id} to={`/app/new?job=${job.id}`} className="nav-item" title={job.status}>
-          {isActive(job) ? <Loader2 size={16} className="spin" /> : <span className="nav-note" style={{ margin: 0, width: 16 }}>{job.status === "failed" ? "✕" : "✓"}</span>}
-          <span className="nav-label">{jobTitle(job)}</span>
-        </NavLink>
-      ))}
+      {jobs.data.map((job) => {
+        const active = isActive(job);
+        const state = active ? (job.status === "queued" ? "Waiting" : "Running")
+          : job.status === "failed" ? "Failed" : relativeDate(job.finished_at ?? job.created_at);
+        return (
+          <NavLink key={job.id} to={`/app/new?job=${job.id}`} className={`nav-item run-item run-${job.status}`}
+                   title={`${jobTitle(job)} (${job.status})`}>
+            {active ? <Loader2 size={15} className="spin" />
+              : job.status === "failed" ? <CircleX size={15} className="run-icon-failed" />
+              : <CircleCheck size={15} className="run-icon-done" />}
+            <span className="run-text">
+              <span className="nav-label">{jobTitle(job)}</span>
+              <span className="run-meta">{KIND_NAMES[job.kind] ?? job.kind} · {state}</span>
+            </span>
+          </NavLink>
+        );
+      })}
     </>
   );
 }

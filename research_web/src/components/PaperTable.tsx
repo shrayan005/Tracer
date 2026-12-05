@@ -12,7 +12,7 @@ type Props = {
 
 const COLUMNS: { key: SortKey; label: string; className?: string }[] = [
   { key: "rank", label: "#", className: "col-rank" },
-  { key: "title", label: "Name" },
+  { key: "title", label: "Title" },
   { key: "authors", label: "Authors", className: "hide-small" },
   { key: "venue", label: "Publication", className: "hide-medium" },
   { key: "year", label: "Year", className: "hide-small col-year" },
@@ -41,7 +41,9 @@ export function PaperTable({ papers, selected, onSelect, uploads = [], selectedU
     } else if (event.key === "Enter") onSelect(rows[index].rank);
   };
 
+  const fullTexts = papers.filter((p) => p.summary?.based_on === "full text").length;
   return (
+    <>
     <table className="table papers">
       <colgroup>
         <col className="w-rank" /><col /><col className="w-authors hide-small" />
@@ -98,5 +100,14 @@ export function PaperTable({ papers, selected, onSelect, uploads = [], selectedU
         ))}
       </tbody>
     </table>
+    {/* what the icons and dots mean, once, under the table */}
+    <p className="table-key">
+      <span><FileText size={14} aria-hidden="true" /> Full text read ({fullTexts})</span>
+      <span><File size={14} className="muted" aria-hidden="true" /> Abstract only ({papers.length - fullTexts})</span>
+      <span><span className="dots" aria-hidden="true"><i className="on" /><i className="on" /><i className="on" /><i /><i /></span>
+        Trust: study design, peer review and citations (hover the dots for why)</span>
+      <span className="table-key-hint">Click a row to open the paper · ↑ ↓ to move</span>
+    </p>
+    </>
   );
 }

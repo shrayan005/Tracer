@@ -5,6 +5,7 @@ import { BrowserRouter } from "react-router-dom";
 import { ApiError } from "./api/client";
 import { App } from "./App";
 import "@fontsource-variable/inter";
+import "@fontsource-variable/source-serif-4";
 import "./styles/app.css";
 import { ToastProvider } from "./components/Toast";
 

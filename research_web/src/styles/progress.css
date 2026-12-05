@@ -1,0 +1,213 @@
+/* Progress tracking and the New research page (design pass 2026-12-04): the start form, a run's stage stepper,
+   what it does now, the funnel of counts, and the plain-words log behind Details. Tokens from app.css :root. */
+
+/* ---------- the start form ---------- */
+
+.nr { max-width: 760px; margin: 0 auto; padding: 48px 32px 56px; }
+.nr-title { margin: 0 0 10px; font-size: 28px; line-height: 1.2; letter-spacing: -0.025em; font-weight: 650; }
+.nr-lede { margin: 0 0 28px; max-width: 62ch; font-size: 15px; line-height: 1.6; color: var(--text-2); }
+.nr-running { margin-bottom: 16px; }
+
+/* one card: the topic on top, the options under a hairline (the Composer's own pill and ↑ step back) */
+.nr-box {
+  border: 1px solid var(--line-strong); border-radius: 14px; background: var(--bg); box-shadow: var(--shadow-sm);
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+.nr-box:focus-within { border-color: var(--brand-line); box-shadow: 0 0 0 3px var(--brand-soft), var(--shadow-sm); }
+.nr-box .composer { border: 0; box-shadow: none; border-radius: 14px 14px 0 0; padding: 10px 12px 4px; background: none; }
+.nr-box .composer:focus-within { box-shadow: none; }
+.nr-box .composer textarea { font-size: 16px; line-height: 1.55; min-height: 76px; padding: 8px 6px; }
+.nr-box .composer textarea::placeholder { color: #a1a1aa; }
+.nr-box .send-button { display: none; }            /* the labelled "Start research" below does it; Enter still works */
+.nr-options {
+  display: flex; align-items: center; gap: 10px 16px; flex-wrap: wrap; padding: 10px 12px 10px 16px;
+  border-top: 1px solid var(--line);
+}
+.nr-count { display: flex; align-items: center; gap: 10px; }
+.nr-count-label { font-size: 13px; color: var(--text-2); font-weight: 500; }
+.nr-count .seg { padding: 4px 12px; font-size: 13px; }
+.nr-estimate { display: inline-flex; align-items: center; gap: 5px; font-size: 12.5px; color: var(--muted);
+               font-variant-numeric: tabular-nums; }
+.nr-submit { margin-left: auto; display: inline-flex; align-items: center; gap: 7px; font-size: 14px; }
+.nr-submit:disabled { opacity: 1; background: var(--bg-active); color: var(--muted); box-shadow: none; cursor: default; }
+.nr-hint { margin: 10px 2px 0; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.nr-hint.warn { color: var(--warn); }
+.nr .dock-error { margin: 10px 2px 0; }
+
+.nr-section { margin-top: 40px; }
+.nr-eyebrow, .run-eyebrow {
+  margin: 0 0 12px; font-size: 11px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase;
+  color: var(--muted);
+}
+.nr-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.nr-chip {
+  border: 1px solid var(--line-strong); background: var(--bg); border-radius: 999px; padding: 6px 13px;
+  font-size: 13px; color: var(--text-2); transition: border-color 0.12s, color 0.12s, background 0.12s;
+}
+.nr-chip:hover { border-color: var(--brand-line); background: var(--brand-soft); color: var(--text); }
+.nr-chip:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+
+/* the five stages as a strip: number, name, one line; a hairline joins the numbers */
+.nr-strip { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 16px; }
+.nr-strip li { position: relative; display: flex; flex-direction: column; gap: 3px; font-size: 12.5px; line-height: 1.45;
+               color: var(--text-2); }
+.nr-strip li:not(:last-child)::after {
+  content: ""; position: absolute; top: 11px; left: 30px; right: -12px; height: 1px; background: var(--line-strong);
+}
+.nr-strip-num {
+  width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; margin-bottom: 6px;
+  border: 1px solid var(--line-strong); background: var(--bg); font-size: 11.5px; font-weight: 600; color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+.nr-strip strong { font-size: 13.5px; font-weight: 600; color: var(--text); }
+.nr-after { margin: 18px 0 0; font-size: 13px; line-height: 1.55; color: var(--muted); max-width: 70ch; }
+
+/* ---------- a run ---------- */
+
+.run { max-width: 820px; margin: 0 auto; padding: 36px 32px 56px; }
+.run-loading { display: flex; align-items: center; gap: 8px; }
+.run-kicker { display: flex; align-items: center; gap: 6px 12px; flex-wrap: wrap; margin: 0 0 12px; font-size: 12.5px;
+              color: var(--muted); font-variant-numeric: tabular-nums; }
+.run-badge {
+  display: inline-flex; align-items: center; gap: 5px; padding: 2px 9px 2px 7px; border-radius: 999px;
+  font-size: 12px; font-weight: 550; background: var(--bg-hover); color: var(--text-2);
+}
+.run-badge.is-running { background: var(--brand-soft); color: var(--brand); }
+.run-badge.is-done { background: var(--ok-soft); color: var(--ok); }
+.run-badge.is-failed { background: var(--danger-soft); color: var(--danger); }
+.run-title { margin: 0 0 8px; font-size: 26px; line-height: 1.25; letter-spacing: -0.022em; font-weight: 650; }
+.run-meta { margin: 0 0 32px; font-size: 13.5px; color: var(--text-2); font-variant-numeric: tabular-nums; }
+.run-meta strong { font-weight: 600; color: var(--text); }
+
+/* the stepper: five dots on a line; the line is ink up to where the run is */
+.stepper { list-style: none; margin: 0 0 24px; padding: 0; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.stepper-step { position: relative; display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding-right: 8px; }
+.stepper-step:not(:last-child)::after {
+  content: ""; position: absolute; top: 12px; left: 32px; right: 8px; height: 2px; border-radius: 1px;
+  background: var(--line-strong);
+}
+.stepper-step.is-done:not(:last-child)::after { background: var(--text); }
+.stepper-dot {
+  width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; margin-bottom: 8px; flex: none;
+  border: 1.5px solid var(--line-strong); background: var(--bg); color: var(--muted); font-size: 12px; font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.stepper .is-done .stepper-dot { background: var(--text); border-color: var(--text); color: #fff; }
+.stepper .is-current .stepper-dot { border-color: var(--brand); color: var(--brand); box-shadow: 0 0 0 4px var(--brand-soft); }
+.stepper .is-failed .stepper-dot { background: var(--danger); border-color: var(--danger); color: #fff; }
+.stepper-label { font-size: 13.5px; font-weight: 600; color: var(--text); }
+.stepper .is-todo .stepper-label { color: var(--muted); font-weight: 500; }
+.stepper .is-current .stepper-label { color: var(--brand); }
+.stepper .is-failed .stepper-label { color: var(--danger); }
+.stepper-fact { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; line-height: 1.35; }
+
+/* what it does now / how it ended */
+.run-now {
+  border: 1px solid var(--line-strong); border-radius: 12px; padding: 18px 20px; background: var(--bg);
+  box-shadow: var(--shadow-sm);
+}
+.run-now .run-eyebrow { margin-bottom: 6px; color: var(--brand); }
+.run-now-text { margin: 0; display: flex; align-items: center; gap: 10px; font-size: 17px; line-height: 1.4;
+                font-weight: 550; letter-spacing: -0.012em; }
+.run-now-detail { margin: 6px 0 0; font-size: 14px; line-height: 1.55; color: var(--text-2); font-variant-numeric: tabular-nums; }
+.run-now-icon { width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; flex: none; color: #fff; }
+.run-now.is-done { border-color: #cfe6d6; }
+.run-now.is-done .run-now-icon { background: var(--ok); }
+.run-now.is-done .run-now-detail, .run-now.is-failed .run-now-detail { padding-left: 34px; }
+.run-now.is-failed { border-color: #f4c7c3; }
+.run-now.is-failed .run-now-icon { background: var(--danger); }
+.run-error { color: var(--text); overflow-wrap: anywhere; }
+.run-now .dock-error { margin: 10px 0 0 34px; }
+.run-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 16px 0 0 34px; }
+.run-button { display: inline-flex; align-items: center; gap: 7px; text-decoration: none; font-size: 14px; }
+.run-now-foot { margin: 10px 0 0 34px; font-size: 12.5px; color: var(--muted); }
+.run-bar { margin-top: 14px; height: 6px; border-radius: 999px; background: var(--bg-active); overflow: hidden; }
+.run-bar span { display: block; height: 100%; border-radius: inherit; background: var(--brand); transition: width 0.6s ease; }
+@media (prefers-reduced-motion: reduce) { .run-bar span { transition: none; } }
+
+/* the funnel: five numbers in a row, filled in as the run reaches them */
+.run-section { margin-top: 32px; }
+.run-funnel { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr));
+              border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+.run-funnel li { display: flex; flex-direction: column; gap: 1px; padding: 14px 16px; min-width: 0; }
+.run-funnel li + li { border-left: 1px solid var(--line); }
+.run-funnel strong { font-size: 22px; line-height: 1.2; font-weight: 600; letter-spacing: -0.02em;
+                     font-variant-numeric: tabular-nums; }
+.run-funnel span { font-size: 13px; font-weight: 550; }
+.run-funnel small { font-size: 12px; color: var(--muted); }
+.run-funnel .is-pending strong, .run-funnel .is-pending span { color: #b4b4ba; }
+
+/* Details: the log in plain words, then the timeline and AI calls */
+.run-details { margin-top: 28px; border-top: 1px solid var(--line); padding-top: 14px; }
+.run-details > summary {
+  cursor: pointer; list-style: none; display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+  font-size: 14px; font-weight: 550; padding: 4px 0; border-radius: 6px;
+}
+.run-details > summary::-webkit-details-marker { display: none; }
+.run-details > summary:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+.run-details > summary .chev { transition: transform 0.15s; color: var(--muted); }
+.run-details[open] > summary .chev { transform: rotate(90deg); }
+.run-details-hint { font-weight: 400; font-size: 12.5px; color: var(--muted); }
+.run-details-body { padding: 10px 0 0 21px; }
+.run-details-body .job-details { margin-top: 20px; }
+.run-leave { margin: 24px 0 0; font-size: 12.5px; color: var(--muted); }
+
+.run-log-group + .run-log-group { margin-top: 14px; }
+.run-log-group h4 { margin: 0 0 4px; font-size: 12px; font-weight: 600; color: var(--text-2); }
+.log-failed { display: flex; align-items: flex-start; gap: 8px; margin: 12px 0 0; color: var(--danger); font-size: 13px; }
+.log-failed svg { flex: none; margin-top: 2px; }
+
+/* ---------- the log (also the "every step" list of drafts and other jobs) ---------- */
+
+.job-steps-title { margin: 0 0 12px; font-weight: 550; line-height: 1.45; }
+.log { list-style: none; margin: 0; padding: 0; }
+.log-line {
+  display: grid; grid-template-columns: 40px 16px minmax(0, 1fr); align-items: baseline; gap: 6px;
+  padding: 4px 0; font-size: 13px; line-height: 1.5; color: var(--text-2);
+}
+.run-log .log-line { grid-template-columns: 40px minmax(0, 1fr); }
+.log-time { font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.log-icon { position: relative; top: 2px; color: var(--muted); }
+.log-text { overflow-wrap: anywhere; }
+.log-detail { display: block; font-size: 12px; color: var(--muted); }
+.log-line.current { color: var(--text); }
+.log-line.current .log-icon { color: var(--brand); }
+.log-line.failed { color: var(--danger); }
+.log-line.failed .log-icon { color: var(--danger); }
+.job-meta { margin: 14px 0 0; font-size: 12.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+
+/* ---------- phones ---------- */
+
+@media (max-width: 640px) {
+  .nr { padding: 28px 18px 40px; }
+  .nr-title { font-size: 23px; }
+  .nr-lede { font-size: 14.5px; margin-bottom: 20px; }
+  .nr-options { padding: 10px 12px; }
+  .nr-submit { margin-left: 0; width: 100%; justify-content: center; padding: 10px 16px; }
+  .nr-section { margin-top: 32px; }
+  /* the stages stack: number on the left, name and line on the right, joined by a vertical hairline */
+  .nr-strip { grid-template-columns: 1fr; gap: 0; }
+  .nr-strip li { display: grid; grid-template-columns: 22px 1fr; column-gap: 12px; padding-bottom: 14px; }
+  .nr-strip li:not(:last-child)::after { top: 26px; bottom: 2px; left: 11px; right: auto; width: 1px; height: auto; }
+  .nr-strip-num { grid-row: span 2; margin: 0; }
+
+  .run { padding: 24px 18px 40px; }
+  .run-title { font-size: 21px; }
+  .run-meta { margin-bottom: 24px; }
+  .stepper-step { align-items: center; text-align: center; padding: 0; }
+  .stepper-step:not(:last-child)::after { left: calc(50% + 17px); right: calc(-50% + 17px); }
+  .stepper-label { font-size: 12px; }
+  .stepper-fact { display: none; }
+  .run-now { padding: 16px; }
+  .run-now-text { font-size: 16px; }
+  .run-actions, .run-now-foot, .run-now .dock-error { margin-left: 0; }
+  .run-now.is-done .run-now-detail, .run-now.is-failed .run-now-detail { padding-left: 0; }
+  .run-actions .run-button { flex: 1 1 auto; justify-content: center; }
+  /* the funnel as rows: number, name, hint */
+  .run-funnel { grid-template-columns: 1fr; }
+  .run-funnel li { flex-direction: row; align-items: baseline; gap: 10px; padding: 10px 14px; }
+  .run-funnel li + li { border-left: 0; border-top: 1px solid var(--line); }
+  .run-funnel strong { min-width: 48px; font-size: 18px; }
+  .run-funnel small { margin-left: auto; text-align: right; }
+  .run-details-body { padding-left: 0; }
+}

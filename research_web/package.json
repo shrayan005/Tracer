@@ -14,6 +14,7 @@
   },
   "dependencies": {
     "@fontsource-variable/inter": "5.1.0",
+    "@fontsource-variable/source-serif-4": "5.3.1",
     "@tanstack/react-query": "5.62.0",
     "lucide-react": "0.468.0",
     "pdfjs-dist": "5.4.624",

@@ -1,4 +1,4 @@
-import { Library, Loader2, X } from "lucide-react";
+import { CircleDashed, FileUp, GitCompareArrows, LayoutList, Library, Lightbulb, Loader2, type LucideIcon, MessageSquareText, PenLine, Rows3, Waypoints, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useNavigate, useOutletContext, useParams, useSearchParams } from "react-router-dom";
 import { ApiError } from "../api/client";
@@ -22,6 +22,22 @@ import { useOpenTopics } from "../lib/openTopics";
 
 const VIEWS = ["papers", "connections", "map", "gaps", "overview", "ask", "ideas", "write", "uploads"] as const;
 type View = (typeof VIEWS)[number];
+/** The view bar, in groups: what the papers say, then working with them, then your own PDFs. */
+const VIEW_GROUPS: { view: View; label: string; icon: LucideIcon; hint: string }[][] = [
+  [
+    { view: "papers", label: "Papers", icon: Rows3, hint: "The selected papers, ranked" },
+    { view: "map", label: "Map", icon: Waypoints, hint: "How the papers relate: agree, disagree, cite" },
+    { view: "connections", label: "Connections", icon: GitCompareArrows, hint: "Questions several papers answer, side by side" },
+    { view: "gaps", label: "Gaps", icon: CircleDashed, hint: "What the evidence doesn't cover yet" },
+    { view: "overview", label: "Overview", icon: LayoutList, hint: "How the papers were found and chosen" },
+  ],
+  [
+    { view: "ask", label: "Ask", icon: MessageSquareText, hint: "Ask questions; answers cite the passages" },
+    { view: "ideas", label: "Ideas", icon: Lightbulb, hint: "New studies these papers point to, with a guide on how to do each" },
+    { view: "write", label: "Write", icon: PenLine, hint: "Write a cited draft from these papers" },
+  ],
+  [{ view: "uploads", label: "Your PDFs", icon: FileUp, hint: "Add your own PDFs to this topic" }],
+];
 
 /** One topic: tabs of open topics, its views (incl. your own uploaded PDFs), and the selected paper in the right panel.
  *  Everything comes from ONE request (GET /api/topics/{id}); switching views and papers is instant. */
@@ -127,17 +143,26 @@ export function TopicPage() {
       {topic.error && <TopicError error={topic.error} />}
       {report && (
         <>
-          <div className="viewbar">
-            {VIEWS.map((v) => (
-              <button key={v} className={v === view ? "view-tab active" : "view-tab"}
-                      onClick={() => setSearch(v === "papers" ? {} : { view: v })}>
-                {v[0].toUpperCase() + v.slice(1)}
-                {v === "papers" && <span className="count">{report.papers.length + readyUploads.length}</span>}
-                {v === "connections" && !!report.connections?.length && <span className="count">{report.connections.length}</span>}
-                {v === "uploads" && !!uploads.data?.length && <span className="count">{uploads.data.length}</span>}
-              </button>
+          <nav className="viewbar" aria-label="Topic views">
+            {VIEW_GROUPS.map((group, g) => (
+              <div key={g} className="view-group">
+                {group.map(({ view: v, label, icon: Icon, hint }) => {
+                  const count = v === "papers" ? report.papers.length + readyUploads.length
+                    : v === "connections" ? report.connections?.length
+                    : v === "uploads" ? uploads.data?.length : undefined;
+                  return (
+                    <button key={v} className={v === view ? "view-tab active" : "view-tab"} title={hint}
+                            aria-current={v === view ? "page" : undefined}
+                            onClick={() => setSearch(v === "papers" ? {} : { view: v })}>
+                      <Icon size={15} strokeWidth={1.8} aria-hidden="true" />
+                      {label}
+                      {!!count && <span className="count">{count}</span>}
+                    </button>
+                  );
+                })}
+              </div>
             ))}
-          </div>
+          </nav>
           <div className="main-body">
             {view === "papers" && <PaperTable papers={report.papers} selected={rank} onSelect={openPaper}
                                               uploads={readyUploads} selectedUpload={uploadId} onSelectUpload={openUpload} />}

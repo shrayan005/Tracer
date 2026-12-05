@@ -14,7 +14,7 @@ export function JobDetailsPanel({ job }: { job: JobInfo }) {
 
   return (
     <details className="job-details" onToggle={(e) => setOpen((e.target as HTMLDetailsElement).open)}>
-      <summary><ChevronRight size={14} className="chev" /> Details: timeline and AI calls per step</summary>
+      <summary><ChevronRight size={14} className="chev" /> Where the time went, and AI calls per step</summary>
       {open && <JobTimeline job={job} open={open} />}
       {details.isPending && open && <p className="muted">Loading…</p>}
       {details.error && <p className="error">{details.error.message}</p>}
