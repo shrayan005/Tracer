@@ -9,6 +9,7 @@ changes (plan: `docs/draft_writer_v2_plan.md`). Phase 3 runs the same commands a
 ```
 python -m app.evals run draft [--cases NAME|TOPIC_ID ...] [--depth quick|deep] [--length short|medium|long] [--type literature_review|explainer|research_proposal|policy_brief]
 ```
+(Update 2026-12-05: `--length full` was added later, for full paper drafts.)
 
 In WSL:
 ```

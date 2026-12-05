@@ -1,6 +1,6 @@
 # Job timelines (tracing)
 
-Every background job (research, analyze, index, upload, draft) records a **timeline**: what ran, when, for how
+Every background job (research, analyze, index, upload, draft; since 4 Dec also ideas) records a **timeline**: what ran, when, for how
 long, and when it was waiting instead of working. Built 1 Dec 2026 with OpenTelemetry.
 
 - **See it:** `python -m app.cli jobs timeline 42` · web: the job's panel → *Details: timeline and AI calls per step*

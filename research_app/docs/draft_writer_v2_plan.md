@@ -1,5 +1,9 @@
 # Draft writer v2: shared plan (3 Dec 2026)
 
+> Update 2026-12-05: built (committed ebf5ff4). Differences from this plan: `draft_max_refills` defaults to 0, not 2
+> (measured, see `docs/draft_eval_baseline.md` "After v2"); the support model IS now downloaded by
+> `python -m app.cli models fetch` (when SUPPORT_CHECK is not "off"); `draft_rerank` (default false) was added later.
+
 Seven improvements to the draft writer (see `docs/draft_writer_contract.md` for v1). Each agent edits ONLY the
 files it owns. Never touch, revert or reformat the user's unrelated uncommitted changes in
 `app/services/research_service.py`, `tests/integration/test_mcp_oauth.py` and `tests/unit/test_research_service.py`.

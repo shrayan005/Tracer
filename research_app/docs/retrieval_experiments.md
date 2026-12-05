@@ -97,6 +97,10 @@ The reranker, dynamic k and neighbours apply to Ask (Short and Detailed) only: t
 writer (25+ searches a draft, about +0.7 s each with the reranker), the agent and the Search page keep the fused order
 and their fixed k; they get refill only.
 
+Update 2026-12-05: the draft writer can now use the reranker too (`DRAFT_RERANK`, default **false**: measured
+worse for drafts, quote check first time 0.98 -> 0.88; see the comment in `app/config.py`). A ColBERT benchmark
+(`python -m app.evals.colbert_eval`) tied the cross-encoder at a fraction of the time but is not wired in.
+
 ## Caveats
 
 - **Small sample:** 29 facts over 2 topics. Abstract-only papers have 1–4 passages, where these settings matter

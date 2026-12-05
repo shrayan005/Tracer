@@ -149,5 +149,6 @@ Connect 3.3 s · `list_topics` 0.3 s · `get_report` 0.1 s · `search_passages` 
 
 ## Not yet
 
-- Expired token rows are never deleted yet.
+- ~~Expired token rows are never deleted yet.~~ Update 2026-12-05: done. The worker's housekeeping deletes them
+  (`delete_expired_tokens`), and `python -m app.cli oauth cleanup` does it on demand.
 - Per-app permissions (read-only vs. may start research): every app gets the one `tracer` scope.

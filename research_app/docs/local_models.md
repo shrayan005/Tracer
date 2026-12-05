@@ -9,6 +9,8 @@ waiting for Gemini's free embedding quota** (90 texts a minute). Code: `app/inte
 ```
 python -m app.cli models fetch      # once: downloads bge-small (67 MB) + the reranker (80 MB) into data/models
 ```
+(Update 2026-12-05: it now also downloads the draft writer's support-check NLI model, ~85 MB, unless
+`SUPPORT_CHECK=off`.)
 
 | Setting | What it does |
 |---|---|

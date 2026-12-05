@@ -4,6 +4,11 @@ The draft writer turns ONE topic's papers (a finished research run, prepared for
 draft such as a literature review, an explainer article, a research proposal or a policy brief. Every
 factual sentence cites a passage, and code checks its quote and numbers, as in Ask. There is no "tips" step.
 
+> Update 2026-12-05: this is the v1 contract. Since then: v2 (`docs/draft_writer_v2_plan.md`) added
+> `POST /api/drafts/{id}/sections/{key}/revise` and the status "revising"; brief length "full" writes a full
+> paper (`app/services/draft_longform.py`). The draft schemas now live in `app/domain/drafts.py` (still
+> re-exported from `app/domain/schemas.py`).
+
 ## Flow
 ```
 POST /api/topics/{topic_id}/drafts {brief}      -> DraftInfo(status "outlining") + a job (kind "draft", stage "outline")

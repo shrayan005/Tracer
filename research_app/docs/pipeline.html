@@ -126,6 +126,7 @@ html { scroll-behavior: smooth; }
     <span class="eyebrow">research_app · research_web</span>
     <h1>How Tracer turns a topic into checked answers</h1>
     <p class="lede">From the moment you type a topic to an answer whose every sentence points at a passage in a paper: the system, the research run, preparing for questions, asking, your own PDFs, writing a draft, and the jobs that carry the slow work.</p>
+    <p><strong>Update 2026-12-05</strong> (the diagrams below are as of 30 Nov): embeddings are now local by default (FastEmbed bge-small, <code>EMBEDDING_PROVIDER=local</code>), so screening and preparing no longer wait on Gemini's quota and the screening gate uses bge-small's thresholds (include ≥ 0.824, exclude &lt; 0.673); Ask now reranks the 15 best fused passages with a local cross-encoder, sends a dynamic number of them (3–12) and adds neighbouring passages; the LLM gateway skips providers that are out of quota (circuit breaker, <code>integrations/llm/health.py</code>); and the topic page also has Map and Ideas views, and drafts can be revised per section or written as a full paper.</p>
     <nav aria-label="Sections">
       <ul>
         <li><a href="#system">System</a></li>
