@@ -1,0 +1,14 @@
+# secrets come in at run time (compose env_file), never baked into the image
+.env
+.env.*
+!.env.example
+# big or generated: data/ is mounted as a volume, the rest isn't needed to run
+data/
+reports/
+evals/results/
+.pytest_cache/
+.ruff_cache/
+**/__pycache__/
+**/*.pyc
+.venv/
+venv/
