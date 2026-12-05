@@ -1,11 +1,11 @@
 import {
-  ArrowDown, ArrowUp, ChevronDown, ChevronUp, Info, Loader2, MoreHorizontal, PenLine, Plus, RotateCw, Trash2, X,
+  ArrowDown, ArrowUp, BookOpen, ChevronDown, ChevronUp, Info, Loader2, MoreHorizontal, PenLine, Plus, RotateCw, Trash2, X,
 } from "lucide-react";
 import { useId, useState } from "react";
 import { useRebuildOutline, useSaveOutline, useWriteDraft } from "../../api/queries";
 import type { DraftInfo, DraftOutline, OutlineSection, PerspectiveQuestion } from "../../api/draftTypes";
 import {
-  addSection, cleanOutline, draftEstimate, MAX_POINTS, MAX_SECTIONS, moveSection, outlineProblems, removeSection,
+  addSection, cleanOutline, draftEstimate, estimateFacts, MAX_POINTS, MAX_SECTIONS, moveSection, outlineProblems, removeSection,
   sameOutline, updateSection,
 } from "../../lib/draft";
 import { Menu } from "../Menu";
@@ -75,12 +75,12 @@ export function OutlineEditor({ draft, onDeleted }: { draft: DraftInfo; onDelete
 
   return (
     <div className="outline-editor">
-      <div className="notice notice-info write-guide" role="note">
-        <Info size={16} />
+      <p className="write-guide" role="note">
+        <Info size={15} />
         <span><strong>This is the plan: nothing is written yet.</strong>{" "}
-          <span className="muted">Rename, reorder, add or remove sections, and choose which papers each one uses. When it
-            looks right, click <em>Write draft</em>.</span></span>
-      </div>
+          Rename, reorder, add or remove sections, and choose which papers each one uses. When it looks right, click
+          {" "}<em>Write draft</em>.</span>
+      </p>
 
       <div className="write-field">
         <label className="write-label" htmlFor={titleId}>Title</label>
@@ -91,7 +91,9 @@ export function OutlineEditor({ draft, onDeleted }: { draft: DraftInfo; onDelete
       {!!draft.perspectives?.length && <Perspectives questions={draft.perspectives} />}
 
       <div className="write-head">
-        <h3 className="write-h3">Sections <span className="muted">({outline.sections.length})</span></h3>
+        <h3 className="write-h3">Sections <span className="write-count-badge">{outline.sections.length}</span></h3>
+        <span className="spacer" />
+        <span className="write-hint">Click a heading to edit it</span>
       </div>
       <ol className="plain outline-sections" aria-label="Sections">
         {outline.sections.map((s, i) => (
@@ -114,7 +116,7 @@ export function OutlineEditor({ draft, onDeleted }: { draft: DraftInfo; onDelete
         <button type="button" className="primary-button" disabled={busy || problems.length > 0} onClick={writeDraft}>
           {write.isPending ? <Loader2 size={14} className="spin" /> : <PenLine size={14} />} Write draft
         </button>
-        <span className="muted small write-sticky-hint">{estimate.time} · ~{outline.sections.length + 2} AI calls</span>
+        <span className="write-sticky-hint">{estimateFacts({ time: estimate.time, calls: outline.sections.length + 2 })}</span>
         <span className="spacer" />
         <button type="button" className="btn-outline" disabled={busy || !dirty || problems.length > 0} onClick={saveOutline}>
           {save.isPending && <Loader2 size={14} className="spin" />} {dirty ? "Save changes" : "Saved"}
@@ -151,7 +153,7 @@ function SectionCard({ section: s, index, count, labels, open, onToggle, onChang
   return (
     <li className={open ? "outline-section open" : "outline-section"}>
       <div className="outline-section-head">
-        <span className="source-n" aria-hidden>{n}</span>
+        <span className="outline-n" aria-hidden>{n}</span>
         {open ? (
           <>
             <label className="sr-only" htmlFor={headingId}>Section {n} heading</label>
@@ -177,7 +179,7 @@ function SectionCard({ section: s, index, count, labels, open, onToggle, onChang
         <div className="outline-summary">
           {s.goal && <p className="outline-goal-text">{s.goal}</p>}
           {points.length > 0 && <ul className="outline-point-list">{points.map((p, j) => <li key={j}>{p}</li>)}</ul>}
-          <p className="muted small outline-papers-text">Uses: {papers}</p>
+          <p className="outline-papers-text"><BookOpen size={13} /> <span>Uses {papers}</span></p>
         </div>
       )}
 
@@ -203,7 +205,7 @@ function SectionCard({ section: s, index, count, labels, open, onToggle, onChang
 
           <span className="mini-label">Papers this section uses</span>
           <div className="outline-papers">
-            {!paperIds.length && <span className="muted small">None chosen: the writer looks in all papers.</span>}
+            {!paperIds.length && <span className="write-hint">None chosen: the writer looks in all papers.</span>}
             {paperIds.map((id) => (
               <span key={id} className="tag outline-paper">
                 {paperLabel(labels, id)}
@@ -229,9 +231,9 @@ function SectionCard({ section: s, index, count, labels, open, onToggle, onChang
 function Perspectives({ questions }: { questions: PerspectiveQuestion[] }) {
   const answered = questions.filter((q) => q.answered).length;
   return (
-    <details className="note-details doc-card perspectives">
+    <details className="note-details write-card perspectives">
       <summary><strong>What the papers say</strong>
-        <span className="muted small">{questions.length} questions from several viewpoints · {answered} answered</span>
+        <span className="write-hint">{questions.length} questions from several viewpoints · {answered} answered</span>
         <ChevronDown size={15} /></summary>
       <ol className="plain perspective-list">
         {questions.map((q, i) => (

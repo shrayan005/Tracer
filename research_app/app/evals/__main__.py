@@ -24,7 +24,7 @@ Eval command line (milestone 6).
     python -m app.evals run ask-multi             multi-part questions (gold/ask_multipart.yaml): every part covered?
     python -m app.evals run ask-agent-multi       the same, answered by the research agent
     python -m app.evals run reading               summary + analysis (2 calls) vs one reading (1 call), same texts
-    python -m app.evals run draft [--depth quick|deep] [--length short|medium|long] [--type literature_review]
+    python -m app.evals run draft [--depth quick|deep] [--length short|medium|long|full] [--type literature_review]
                                                   write real drafts from the topics in evals/gold/draft_topics.yaml:
                                                   cost per stage, grounding, coverage, judge (draft_eval.py)
     python -m app.evals run support-check         local NLI model vs your judge-check labels + planted errors (no LLM)

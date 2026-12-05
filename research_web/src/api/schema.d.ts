@@ -1170,7 +1170,7 @@ export interface components {
              * @default medium
              * @enum {string}
              */
-            length: "short" | "medium" | "long";
+            length: "short" | "medium" | "long" | "full";
             /**
              * Depth
              * @default quick
@@ -1239,6 +1239,8 @@ export interface components {
          * DraftPart
          * @description One sentence of the draft. A claim cites a passage whose quote and numbers code checked (like Ask);
          *     a transition is a short linking sentence with no facts or numbers of its own (no citation needed).
+         *     Full drafts only: an idea is the writer's own reasoning (interpretation, hypothesis, a proposed study), never
+         *     checked and shown as such; a heading is a subsection's title (its text only).
          */
         DraftPart: {
             /** Text */
@@ -1251,7 +1253,12 @@ export interface components {
              * @default claim
              * @enum {string}
              */
-            kind: "claim" | "transition";
+            kind: "claim" | "transition" | "idea" | "heading";
+            /**
+             * Paragraph
+             * @default 0
+             */
+            paragraph: number;
             /** Support */
             support?: ("supported" | "unclear" | "contradicted") | null;
         };
@@ -1337,6 +1344,21 @@ export interface components {
              * @default 0
              */
             empty_sections_dropped: number;
+            /**
+             * Ideas
+             * @default 0
+             */
+            ideas: number;
+            /**
+             * Words
+             * @default 0
+             */
+            words: number;
+            /**
+             * Repeats Dropped
+             * @default 0
+             */
+            repeats_dropped: number;
             /**
              * Papers Cited
              * @default 0

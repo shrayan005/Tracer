@@ -7,7 +7,9 @@ Draft templates (draft writer, outline pass 1): the standard shape of each kind 
                 to have an outline
     styles      how to write for each audience and each draft type (put into the section writer's prompt)
     length      how many sentences per section and how many sections at most: the brief's fixed choices keep
-                every draft within free-tier limits (one LLM call per section)
+                every draft within free-tier limits (one LLM call per section). "full" (a full paper draft,
+                draft_longform.py) counts words instead: settings.draft_full_words over its sections, and adds a
+                Discussion and an "Open problems and new ideas" section before the last one
 """
 
 from dataclasses import dataclass
@@ -24,7 +26,16 @@ class Length:
 
 LENGTHS: dict[DraftLength, Length] = {"short": Length((3, 4), 5, 1),
                                       "medium": Length((5, 7), 7, 2),
-                                      "long": Length((8, 10), 9, 3)}
+                                      "long": Length((8, 10), 9, 3),
+                                      # sentences: only used if a full draft's section is revised the old way
+                                      "full": Length((8, 12), 10, 3)}
+
+# A full paper draft has room to think: these go before the template's last section (its Conclusion, or a
+# proposal's "Expected contribution"). Their sentences are mostly the writer's own reasoning, marked as ideas.
+FULL_EXTRA = [("Discussion", "What the findings mean together: interpret them, compare the studies, and explain "
+                             "why their results differ."),
+              ("Open problems and new ideas", "Hypotheses, research directions and study ideas that the gaps and "
+                                              "disagreements suggest, built on the papers' findings.")]
 
 # (heading, goal) per draft type. "{themes}" marks where the literature review's theme sections go.
 THEMES = [("Main findings", "What the studies found about the central question, paper by paper where useful."),
@@ -80,6 +91,9 @@ def template_outline(brief: DraftBrief, topic: str) -> DraftOutline:
     rows: list[tuple[str, str]] = []
     for heading, goal in TEMPLATES[brief.type]:
         rows += THEMES[:length.themes] if heading == "{themes}" else [(heading, goal)]
+    if brief.length == "full":
+        have = {h.lower() for h, _ in rows}
+        rows[-1:-1] = [(h, g) for h, g in FULL_EXTRA if h.lower() not in have]
     if brief.focus:
         heading, goal = rows[0]
         rows[0] = (heading, f"{goal} Focus: {brief.focus}"[:500])

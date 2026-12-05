@@ -2803,7 +2803,8 @@
       "enum": [
        "short",
        "medium",
-       "long"
+       "long",
+       "full"
       ],
       "title": "Length",
       "default": "medium"
@@ -3018,10 +3019,17 @@
       "type": "string",
       "enum": [
        "claim",
-       "transition"
+       "transition",
+       "idea",
+       "heading"
       ],
       "title": "Kind",
       "default": "claim"
+     },
+     "paragraph": {
+      "type": "integer",
+      "title": "Paragraph",
+      "default": 0
      },
      "support": {
       "anyOf": [
@@ -3045,7 +3053,7 @@
      "text"
     ],
     "title": "DraftPart",
-    "description": "One sentence of the draft. A claim cites a passage whose quote and numbers code checked (like Ask);\na transition is a short linking sentence with no facts or numbers of its own (no citation needed)."
+    "description": "One sentence of the draft. A claim cites a passage whose quote and numbers code checked (like Ask);\na transition is a short linking sentence with no facts or numbers of its own (no citation needed).\nFull drafts only: an idea is the writer's own reasoning (interpretation, hypothesis, a proposed study), never\nchecked and shown as such; a heading is a subsection's title (its text only)."
    },
    "DraftRevision": {
     "properties": {
@@ -3161,6 +3169,21 @@
      "empty_sections_dropped": {
       "type": "integer",
       "title": "Empty Sections Dropped",
+      "default": 0
+     },
+     "ideas": {
+      "type": "integer",
+      "title": "Ideas",
+      "default": 0
+     },
+     "words": {
+      "type": "integer",
+      "title": "Words",
+      "default": 0
+     },
+     "repeats_dropped": {
+      "type": "integer",
+      "title": "Repeats Dropped",
       "default": 0
      },
      "papers_cited": {

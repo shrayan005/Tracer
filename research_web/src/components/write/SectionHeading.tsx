@@ -13,7 +13,8 @@ type Props = {
 };
 
 /** A section's heading, with "checking…" while it may still change, and (on a done draft) a "Revise" menu:
- *  Expand / Simplify / Shorten / More technical / Custom… (a short instruction of your own). */
+ *  Expand / Simplify / Shorten / More technical / Custom… (a short instruction of your own). On screens with a
+ *  mouse the menu shows when the section is hovered or has focus, so the page reads like a document. */
 export function SectionHeading({ draftId, section, revise }: Props) {
   const mutation = useReviseSection(draftId);
   const [custom, setCustom] = useState<string | null>(null);   // null: the custom box is closed
@@ -30,8 +31,8 @@ export function SectionHeading({ draftId, section, revise }: Props) {
         {isChecking(section) && <span className="draft-checking"><Loader2 size={11} className="spin" /> checking…</span>}
         {revisingHere && <span className="draft-checking"><Loader2 size={11} className="spin" /> revising…</span>}
         {revise !== "off" && (busy
-          ? <button type="button" className="ghost-button" disabled><PenLine size={13} /> Revise</button>
-          : <Menu title={`Revise “${section.heading}”`} className="ghost-button" align="right"
+          ? <button type="button" className="ghost-button draft-revise-trigger" disabled><PenLine size={13} /> Revise</button>
+          : <Menu title={`Revise “${section.heading}”`} className="ghost-button draft-revise-trigger" align="right"
                   items={[
                     ...REVISE_OPTIONS.map((o) => ({ label: o.label, hint: o.hint, onSelect: () => send(o.value) })),
                     "divider" as const,
@@ -67,7 +68,7 @@ function CustomRevise({ value, onChange, busy, onSend, onCancel }: {
         </button>
         <button type="button" className="ghost-button" onClick={onCancel}>Cancel</button>
         <span className="spacer" />
-        <span className="muted small write-count">{value.length}/{REVISE_CUSTOM_MAX}</span>
+        <span className="write-count">{value.length}/{REVISE_CUSTOM_MAX}</span>
       </div>
     </form>
   );

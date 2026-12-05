@@ -331,9 +331,27 @@ class Settings(BaseSettings):
     # and the judge called 83% of claims supported; with 0 it took 5.5 calls, 18k tokens, 96% supported, and
     # outline points covered rose anyway (0.48 -> 0.88) thanks to the gaps/outline fixes. Turn on to experiment.
     draft_max_refills: int = 0
+    # The cross-encoder (rerank_model, Ask's reranker) re-orders the best rerank_candidates passages of EVERY draft
+    # search (section, point, perspective question, refill), as Ask does; the draft keeps its fixed k (no dynamic
+    # k). ~0.7 s per search on CPU, about 25 searches a draft. Needs RERANK_ENABLED (else the fused order stays).
+    # 5 Dec 2026: ColBERT (LateOn) tied it at 67 ms but needs per-token vectors stored (app/evals/colbert_eval.py).
+    # OFF: measured 5 Dec, draft eval quick/short, 2 topics x 2 runs each, off/on alternated (results
+    # 20261205-021105/-021329/-021710/-021954): sentences passing the quote check first time 0.98 -> 0.88 (fewer in
+    # all 4 matched drafts), so every reranked draft needed a rewrite call (5.25 -> 6 calls, tokens +20%); judge
+    # supported 0.95 -> 0.94, points covered 0.56 -> 0.50, search time +5 s a draft. The reranker pulls in
+    # Discussion passages that report OTHER studies' results, which the writer then cites wrongly.
+    draft_rerank: bool = False
     # The small steps (perspective plan, outline, polish) use purpose "draft_light", routed to groq above, so they
     # use another free-tier quota than the section writers ("draft" -> gemini, which answered 429 after ~20 draft
     # calls in 35 s in the baseline).
+
+    # --- Full paper drafts (brief.length "full", app/services/draft_longform.py) ---
+    # The words a full draft aims for, shared out over its sections (each section asks for at least
+    # FULL_MIN_SECTION_WORDS). One writer call per section, so about 9-10 writer calls on the "draft" route.
+    draft_full_words: int = 8000
+    # A paragraph whose local embedding (bge-small) is at least this close to an EARLIER paragraph of another
+    # section is dropped as a repeat (never a section's only paragraph). 1.0 = off.
+    draft_full_repeat_similarity: float = 0.93
 
     # --- Support check (draft writer v2) ---
     # A local NLI model (app/services/support_check.py) reads each cited quote + sentence: does the quote really

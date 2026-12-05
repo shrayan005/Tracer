@@ -6,6 +6,7 @@ import {
   removedNote, removeSection, sameOutline, statsText, updateSection, withCitation,
   draftEstimate, draftProgress, plainReference, referencePieces, stepOf,
   customProblem, inOutlineOrder, isBusy, isChecking, refetchDelay, REVISE_CUSTOM_MAX, reviseBody, stageOf, STATUS_TEXT,
+  draftDate, estimateFacts, sentenceEnd, titleTag, sectionBlocks,
 } from "./draft";
 
 const outline = (n = 3): DraftOutline => ({
@@ -185,5 +186,64 @@ describe("draft writer v2", () => {
     expect([revise.current, revise.detail]).toEqual([0, "Dosing"]);
     expect(draftProgress(["Revising section 2: Dosing", "Checking the new sentences"], "revise", false).current).toBe(1);
     expect(draftProgress(["Revising section 2: Dosing", "Section revised: 6 sentences"], "revise", false).fraction).toBe(1);
+  });
+});
+
+describe("display helpers", () => {
+  it("splits a sentence before its final punctuation", () => {
+    expect(sentenceEnd(" Strength rose. ")).toEqual(["Strength rose", "."]);
+    expect(sentenceEnd("Did it help?”")).toEqual(["Did it help", "?”"]);
+    expect(sentenceEnd("No stop")).toEqual(["No stop", ""]);
+  });
+
+  it("finds a leading [tag] in a title, and leaves other titles alone", () => {
+    expect(titleTag("[eval] Creatine in older adults")).toEqual({ tag: "eval", text: "Creatine in older adults" });
+    expect(titleTag("Creatine [eval]")).toEqual({ tag: null, text: "Creatine [eval]" });
+    expect(titleTag("[eval]")).toEqual({ tag: null, text: "[eval]" });
+  });
+
+  it("dates a draft with the time for this year's, the year for older ones", () => {
+    const now = new Date(2026, 11, 4, 15, 0);
+    expect(draftDate(new Date(2026, 11, 4, 9, 5).toISOString(), now)).toBe("Today, 09:05");
+    expect(draftDate(new Date(2026, 11, 3, 21, 59).toISOString(), now)).toBe("Yesterday, 21:59");
+    expect(draftDate(new Date(2026, 10, 28, 8, 0).toISOString(), now)).toBe("28 Nov, 08:00");
+    expect(draftDate(new Date(2025, 2, 4, 8, 0).toISOString(), now)).toBe("4 Mar 2025");
+  });
+
+  it("says the estimate as plain facts", () => {
+    expect(estimateFacts(draftEstimate("short", "quick"))).toBe("Under a minute · about 8 model calls");
+  });
+
+  it("estimates a full paper draft in words", () => {
+    expect(draftEstimate("full", "quick")).toEqual({ sections: 9, words: "about 8,000", calls: 11, time: "3–6 minutes" });
+    expect(draftEstimate("full", "deep").time).toBe("5–9 minutes");
+  });
+});
+
+describe("full paper drafts", () => {
+  const parts = [
+    { text: "Lean mass", kind: "heading" as const, paragraph: 0, flags: [] },
+    { text: "It rose.", kind: "idea" as const, paragraph: 0, flags: [] },
+    { text: "Then more.", kind: "idea" as const, paragraph: 0, flags: [] },
+    { text: "A new paragraph.", kind: "idea" as const, paragraph: 1, flags: [] },
+  ];
+
+  it("splits a section into subheadings and paragraphs", () => {
+    const blocks = sectionBlocks(parts);
+    expect(blocks.map((b) => (b.kind === "heading" ? `# ${b.text}` : b.parts.map((p) => p.text).join(" ")))).toEqual(
+      ["# Lean mass", "It rose. Then more.", "A new paragraph."]);
+    const claim = (text: string) => ({ text, flags: [], kind: "claim" as const, paragraph: 0 });
+    expect(sectionBlocks([claim("One."), claim("Two.")])).toHaveLength(1);       // other drafts: one paragraph
+  });
+
+  it("copies subheadings and paragraphs as text, and counts words and ideas", () => {
+    const draft = { title: "T", sections: [{ key: "s1", heading: "H", parts }], references: [] } as unknown as DraftInfo;
+    expect(draftPlainText(draft)).toBe("T\n\nH\n\nLean mass\n\nIt rose. Then more.\n\nA new paragraph.");
+    expect(statsText({ sentences: 2, checked: 2, ideas: 3, words: 8123 })).toBe("2 sentences · 2 checked · 3 ideas · 8,123 words");
+  });
+
+  it("reads the full draft's last steps", () => {
+    const p = draftProgress(["Writing section 9/9: Conclusion", "Rewriting 4 sentences that failed the check"], "write", false);
+    expect(p.current).toBe(2);
   });
 });

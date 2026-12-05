@@ -1,25 +1,27 @@
-import { Clock, FileText, Loader2, Sparkles } from "lucide-react";
+import { Loader2 } from "lucide-react";
 import { useId, useState } from "react";
 import { useCreateDraft } from "../../api/queries";
 import type { CitationStyle, DraftAudience, DraftDepth, DraftLength, DraftType } from "../../api/draftTypes";
-import { DRAFT_TYPES, draftEstimate } from "../../lib/draft";
+import { DRAFT_TYPES, draftEstimate, estimateFacts } from "../../lib/draft";
 import { ActionError } from "./ActionError";
 import { WriteSteps } from "./WriteSteps";
 
 const FOCUS_MAX = 300;
 
-type Props = { topicId: number; onCreated: (id: number) => void; onCancel?: () => void };
+/** initialType / initialFocus: a preset, e.g. a research idea's "Write as a proposal" (type + its question). */
+type Props = { topicId: number; onCreated: (id: number) => void; onCancel?: () => void;
+               initialType?: DraftType; initialFocus?: string };
 
 /** Step 1: what to write. Good defaults, so "Plan the outline" works straight away; each choice says in plain
- *  words what it changes, and the box at the bottom shows what you'll get before anything runs. */
-export function NewDraftForm({ topicId, onCreated, onCancel }: Props) {
+ *  words what it changes, and the line by the button says how long it takes and how many model calls it uses. */
+export function NewDraftForm({ topicId, onCreated, onCancel, initialType, initialFocus }: Props) {
   const create = useCreateDraft(topicId);
-  const [type, setType] = useState<DraftType>("literature_review");
+  const [type, setType] = useState<DraftType>(initialType ?? "literature_review");
   const [audience, setAudience] = useState<DraftAudience>("students");
   const [length, setLength] = useState<DraftLength>("medium");
   const [depth, setDepth] = useState<DraftDepth>("quick");
   const [style, setStyle] = useState<CitationStyle>("apa");
-  const [focus, setFocus] = useState("");
+  const [focus, setFocus] = useState((initialFocus ?? "").slice(0, FOCUS_MAX));
   const focusId = useId();
   const estimate = draftEstimate(length, depth);
 
@@ -33,11 +35,11 @@ export function NewDraftForm({ topicId, onCreated, onCancel }: Props) {
   };
 
   return (
-    <form className="doc-card new-draft" onSubmit={submit}>
+    <form className="write-card new-draft" onSubmit={submit}>
       <WriteSteps current={0} />
       <div>
         <h2 className="write-h2">What do you want to write?</h2>
-        <p className="muted small write-lede">Pick a type; the other choices already have sensible defaults.</p>
+        <p className="write-lede">Pick a type; the other choices already have sensible defaults.</p>
       </div>
 
       <fieldset className="write-field">
@@ -47,6 +49,7 @@ export function NewDraftForm({ topicId, onCreated, onCancel }: Props) {
             <label key={t.value} className={t.value === type ? "type-card active" : "type-card"}>
               <input type="radio" name="draft-type" className="sr-only" value={t.value}
                      checked={t.value === type} onChange={() => setType(t.value)} />
+              <span className="type-card-radio" aria-hidden />
               <span className="type-card-title">{t.title}</span>
               <span className="type-card-hint">{t.hint}</span>
             </label>
@@ -60,8 +63,10 @@ export function NewDraftForm({ topicId, onCreated, onCancel }: Props) {
                 help={{ general: "Plain words, no jargon.", students: "Clear, explains key terms.",
                         experts: "Technical, assumes the field." }[audience]} />
         <Choice label="How long?" value={length} onChange={setLength}
-                options={[["short", "Short"], ["medium", "Medium"], ["long", "Long"]]}
-                help={`Up to ${estimate.sections} sections, about ${estimate.words} words.`} />
+                options={[["short", "Short"], ["medium", "Medium"], ["long", "Long"], ["full", "Full paper"]]}
+                help={length === "full"
+                  ? `A first draft of a whole paper: ${estimate.words} words in about ${estimate.sections} sections with subsections. Facts cite the papers; the writer's own ideas are allowed and marked.`
+                  : `Up to ${estimate.sections} sections, about ${estimate.words} words.`} />
         <Choice label="How thorough?" value={depth} onChange={setDepth}
                 options={[["quick", "Quick"], ["deep", "Deep"]]}
                 help={depth === "deep"
@@ -73,25 +78,24 @@ export function NewDraftForm({ topicId, onCreated, onCancel }: Props) {
       </div>
 
       <div className="write-field">
-        <label className="write-label" htmlFor={focusId}>Focus on something? <span className="muted">(optional)</span></label>
+        <label className="write-label" htmlFor={focusId}>Focus on something? <span className="write-optional">Optional</span></label>
         <textarea id={focusId} className="input write-focus" rows={2} maxLength={FOCUS_MAX} value={focus}
                   onChange={(e) => setFocus(e.target.value)} placeholder="e.g. “effects in women” or “practical advice for coaches”" />
-        {focus.length > FOCUS_MAX * 0.8 && <span className="muted small write-count">{focus.length}/{FOCUS_MAX}</span>}
-      </div>
-
-      <div className="write-estimate" aria-live="polite">
-        <span><FileText size={14} /> ~{estimate.words} words</span>
-        <span><Clock size={14} /> {estimate.time}</span>
-        <span><Sparkles size={14} /> ~{estimate.calls} AI calls</span>
+        {focus.length > FOCUS_MAX * 0.8 && <span className="write-count">{focus.length}/{FOCUS_MAX}</span>}
       </div>
 
       <ActionError error={create.error} />
-      <div className="write-actions">
-        <button type="submit" className="primary-button" disabled={create.isPending}>
-          {create.isPending && <Loader2 size={14} className="spin" />} Plan the outline
-        </button>
-        {onCancel && <button type="button" className="ghost-button" onClick={onCancel}>Cancel</button>}
-        <span className="muted small">Nothing is written yet: you'll see and edit the outline first.</span>
+      <div className="new-draft-foot">
+        <p className="new-draft-facts" aria-live="polite">
+          <span>{estimateFacts(estimate)}</span>
+          <span className="new-draft-note">Nothing is written yet: you'll see and edit the outline first.</span>
+        </p>
+        <div className="write-actions">
+          {onCancel && <button type="button" className="ghost-button write-cancel" onClick={onCancel}>Cancel</button>}
+          <button type="submit" className="primary-button" disabled={create.isPending}>
+            {create.isPending && <Loader2 size={14} className="spin" />} Plan the outline
+          </button>
+        </div>
       </div>
     </form>
   );
@@ -111,7 +115,7 @@ function Choice<T extends string>({ label, value, onChange, options, help }: {
                   className={v === value ? "seg active" : "seg"} onClick={() => onChange(v)}>{text}</button>
         ))}
       </div>
-      {help && <p className="muted small write-help">{help}</p>}
+      {help && <p className="write-help">{help}</p>}
     </div>
   );
 }

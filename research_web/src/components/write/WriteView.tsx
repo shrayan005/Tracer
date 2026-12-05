@@ -1,4 +1,4 @@
-import { AlertTriangle, ArrowLeft, Loader2, RotateCw } from "lucide-react";
+import { AlertTriangle, Loader2, RotateCw } from "lucide-react";
 import { useSearchParams } from "react-router-dom";
 import { useDraft, useRebuildOutline, useWriteDraft } from "../../api/queries";
 import type { DraftInfo } from "../../api/draftTypes";
@@ -10,9 +10,11 @@ import { DraftHome } from "./DraftHome";
 import { DraftProgress } from "./DraftProgress";
 import { LiveSections } from "./DraftSections";
 import { ActionError } from "./ActionError";
+import { BackToDrafts } from "./BackToDrafts";
 import { DeleteDraftButton } from "./DeleteDraftButton";
 import { OutlineEditor } from "./OutlineEditor";
 import { WriteSteps } from "./WriteSteps";
+import "../../styles/write.css";
 
 type Props = { topicId: number; onOpen: OpenPaper };
 
@@ -24,6 +26,8 @@ export function WriteView({ topicId, onOpen }: Props) {
   const draftId = search.get("draft") ? Number(search.get("draft")) : null;
   const openDraft = (id: number | null) => {
     const next = new URLSearchParams(search);
+    next.delete("new");                               // a new-draft preset (DraftHome) is used up once a draft opens
+    next.delete("focus");
     if (id) next.set("draft", String(id)); else next.delete("draft");
     setSearch(next);
   };
@@ -38,42 +42,47 @@ export function WriteView({ topicId, onOpen }: Props) {
 
 function DraftPage({ id, topicId, onOpen, onBack }: { id: number; topicId: number; onOpen: OpenPaper; onBack: () => void }) {
   const draft = useDraft(id);
-  const back = (
-    <button type="button" className="ghost-button write-back" onClick={onBack}><ArrowLeft size={14} /> All drafts</button>
-  );
+  const back = <BackToDrafts onBack={onBack} />;
   if (draft.isPending) return <>{back}<SkeletonList rows={6} /></>;
   if (draft.error || draft.data.topic_id !== topicId) {
     return <>{back}<div className="empty"><strong>Can't open this draft</strong>{draft.error?.message ?? "It belongs to another topic."}</div></>;
   }
   const d = draft.data;
+  // the finished draft (also while one of its sections is revised) has its own slim toolbar
+  if (d.status === "done" || d.status === "revising") {
+    return <DraftDocument draft={d} onOpen={onOpen} onDeleted={onBack} nav={back} />;
+  }
   return (
     <>
       <div className="write-top">
         {back}
         <span className="spacer" />
-        <span className="pill">{draftTypeName(d.brief.type ?? "literature_review")}</span>
+        <span className="write-top-kind">{draftTypeName(d.brief.type ?? "literature_review")}</span>
       </div>
       <WriteSteps current={stepOf(d)} failed={d.status === "failed"} />
       {isBusy(d.status) && <DraftProgress draft={d} />}
       {d.status === "writing" && <LiveSections draft={d} onOpen={onOpen} />}
       {d.status === "outline_ready" && <OutlineEditor draft={d} onDeleted={onBack} />}
-      {(d.status === "done" || d.status === "revising") && <DraftDocument draft={d} onOpen={onOpen} onDeleted={onBack} />}
       {d.status === "failed" && <DraftFailed draft={d} onDeleted={onBack} />}
     </>
   );
 }
 
-/** Something went wrong: say what, and offer the step to retry (a new outline, or writing again from the outline). */
+/** Something went wrong: say which step, what, and offer the step to retry (a new outline, or writing again from
+ *  the outline). */
 function DraftFailed({ draft, onDeleted }: { draft: DraftInfo; onDeleted: () => void }) {
   const rebuild = useRebuildOutline(draft.id);
   const write = useWriteDraft(draft.id);
   const busy = rebuild.isPending || write.isPending;
   return (
-    <div className="empty-card write-failed">
-      <div className="notice notice-error" role="alert">
-        <AlertTriangle size={16} />
-        <span><strong>{draft.outline ? "Writing the draft failed." : "Planning the outline failed."}</strong>{" "}
-          {draft.error ?? "Something went wrong."} Nothing was lost: try again below.</span>
+    <section className="write-card write-failed" role="alert">
+      <div className="write-failed-head">
+        <span className="write-failed-icon"><AlertTriangle size={16} /></span>
+        <div>
+          <h2 className="write-h2">{draft.outline ? "Writing the draft failed" : "Planning the outline failed"}</h2>
+          <p className="write-failed-error">{draft.error ?? "Something went wrong."}</p>
+          <p className="write-lede">Nothing was lost{draft.outline ? ": your outline is kept" : ""}. Try again below.</p>
+        </div>
       </div>
       <div className="write-actions">
         {draft.outline && (
@@ -81,12 +90,13 @@ function DraftFailed({ draft, onDeleted }: { draft: DraftInfo; onDeleted: () => 
             {write.isPending ? <Loader2 size={14} className="spin" /> : null} Write again from the outline
           </button>
         )}
-        <button type="button" className="btn-outline" disabled={busy} onClick={() => rebuild.mutate()}>
+        <button type="button" className={draft.outline ? "btn-outline" : "primary-button"} disabled={busy} onClick={() => rebuild.mutate()}>
           <RotateCw size={14} /> Plan a new outline
         </button>
+        <span className="spacer" />
         <DeleteDraftButton draft={draft} onDeleted={onDeleted} />
       </div>
       <ActionError error={write.error ?? rebuild.error} />
-    </div>
+    </section>
   );
 }

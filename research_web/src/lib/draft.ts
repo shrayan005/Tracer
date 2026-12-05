@@ -20,6 +20,32 @@ export const STATUS_TEXT: Record<DraftStatus, string> = {
   outlining: "Outlining…", outline_ready: "Outline ready", writing: "Writing…", revising: "Revising…", done: "Done",
   failed: "Failed",
 };
+/** What the drafts list says about a draft that isn't finished (a done draft needs no label). */
+export const LIST_STATUS: Record<Exclude<DraftStatus, "done">, string> = {
+  outlining: "Planning the outline…", outline_ready: "Outline to review", writing: "Writing…", revising: "Revising…",
+  failed: "Failed",
+};
+
+/** "[eval] Creatine and…" -> { tag: "eval", text: "Creatine and…" }: a leading bracketed tag, shown as a small
+ *  label next to the title (the title itself is not changed). */
+export function titleTag(title: string): { tag: string | null; text: string } {
+  const m = /^\[([^[\]]{1,24})\]\s*(\S.*)$/s.exec(title.trim());
+  return m ? { tag: m[1], text: m[2] } : { tag: null, text: title };
+}
+
+/** When a draft was made, for the list: "Today, 09:59", "Yesterday, 09:59", "3 Dec, 09:59", "3 Dec 2025" (local
+ *  time). Drafts made the same day differ only by the time, so it is shown for this year's. */
+export function draftDate(iso: string, now: Date = new Date()): string {
+  const date = new Date(iso);
+  const day = (d: Date) => Date.UTC(d.getFullYear(), d.getMonth(), d.getDate());
+  const days = Math.round((day(now) - day(date)) / 86_400_000);
+  const time = `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
+  if (days === 0) return `Today, ${time}`;
+  if (days === 1) return `Yesterday, ${time}`;
+  const dm = date.toLocaleDateString("en-GB", { day: "numeric", month: "short" });
+  return date.getFullYear() === now.getFullYear() ? `${dm}, ${time}` : `${dm} ${date.getFullYear()}`;
+}
+
 /** A job is working on the draft: nothing else may be started on it (the backend answers 409). */
 export const isBusy = (status: DraftStatus) => status === "outlining" || status === "writing" || status === "revising";
 
@@ -100,12 +126,32 @@ export function statsText(stats: Partial<DraftStats> | undefined): string {
     s.rewritten ? `${s.rewritten} rewritten` : null,
     s.unclear ? `${s.unclear} unclear` : null,
     s.contradicted_fixed ? `${s.contradicted_fixed} fixed after a contradiction` : null,
+    s.ideas ? `${s.ideas} ${s.ideas === 1 ? "idea" : "ideas"}` : null,
     total ? `${cited} of ${total} papers cited` : null,
+    s.words ? `${s.words.toLocaleString("en")} words` : null,
   ].filter(Boolean).join(" · ");
 }
 
 /** Shown on a sentence whose quote the local NLI check (support_check.py) could neither confirm nor refute. */
 export const UNCLEAR_NOTE = "The local check could not confirm the quote supports this";
+/** Shown on a full draft's uncited sentence: the writer's own reasoning (draft_longform.py), never checked. */
+export const IDEA_NOTE = "The writer's own idea or reasoning: not from a paper, not checked";
+
+/** A section's parts as blocks to show: subheadings, and paragraphs (parts with the same `paragraph` number, in
+ *  order). Drafts that aren't "full" have no headings and all parts in paragraph 0: one paragraph, as before. */
+export type SectionBlock = { kind: "heading"; text: string } | { kind: "paragraph"; parts: DraftPart[] };
+export function sectionBlocks(parts: DraftPart[] | undefined): SectionBlock[] {
+  const out: SectionBlock[] = [];
+  let run: DraftPart[] = [];
+  const flush = () => { if (run.length) out.push({ kind: "paragraph", parts: run }); run = []; };
+  for (const p of parts ?? []) {
+    if (p.kind === "heading") { flush(); out.push({ kind: "heading", text: p.text }); continue; }
+    if (run.length && (p.paragraph ?? 0) !== (run[run.length - 1].paragraph ?? 0)) flush();
+    run.push(p);
+  }
+  flush();
+  return out;
+}
 
 /** Saved before its rewrite/polish (sections appear while the draft is written): its checks may still change it. */
 export const isChecking = (section: Pick<DraftSection, "final">) => section.final === false;
@@ -126,21 +172,32 @@ export function removedNote(removed: number | undefined): string | null {
     : `${removed} sentences were removed: they couldn't be checked against the papers.`;
 }
 
-/** A cited sentence with its marker before the final full stop: "X rose (Brose et al., 2003)." */
-export function withCitation(text: string, label: string): string {
+/** A sentence split before its final punctuation, so a citation can go inside it: ["X rose", "."]
+ *  (["No stop", ""] when it has none). */
+export function sentenceEnd(text: string): [string, string] {
   const t = text.trim();
   const m = /^(.*?)([.!?]+["”’]?)$/s.exec(t);
-  return m ? `${m[1]} ${label}${m[2]}` : `${t} ${label}`;
+  return m ? [m[1], m[2]] : [t, ""];
+}
+
+/** A cited sentence with its marker before the final full stop: "X rose (Brose et al., 2003)." */
+export function withCitation(text: string, label: string): string {
+  const [body, end] = sentenceEnd(text);
+  return `${body} ${label}${end}`;
 }
 
 const paragraph = (parts: DraftPart[] | undefined) =>
   (parts ?? []).map((p) => (p.citation ? withCitation(p.text, p.citation.label) : p.text.trim())).join(" ");
 
-/** The whole draft as plain text (for "Copy as text"): title, lead, sections, references. */
+/** The whole draft as plain text (for "Copy as text"): title, lead, sections (with a full draft's subheadings
+ *  and paragraphs), references. */
 export function draftPlainText(draft: DraftInfo): string {
   const blocks = [draft.title ?? draft.outline?.title ?? "Draft"];
   if (draft.lead?.length) blocks.push(paragraph(draft.lead));
-  for (const s of draft.sections ?? []) blocks.push(`${s.heading}\n\n${paragraph(s.parts)}`);
+  for (const s of draft.sections ?? []) {
+    const body = sectionBlocks(s.parts).map((b) => (b.kind === "heading" ? b.text : paragraph(b.parts)));
+    blocks.push([s.heading, ...body].join("\n\n"));
+  }
   if (draft.references?.length) blocks.push(`References\n\n${draft.references.map(plainReference).join("\n")}`);
   return blocks.join("\n\n");
 }
@@ -200,10 +257,14 @@ export function stepOf(draft: Pick<DraftInfo, "status" | "outline"> | null): num
   return { outlining: 1, outline_ready: 2, writing: 3, revising: 4, done: 4 }[draft.status];
 }
 
-// sections at most / sentences per section, as in the backend's draft_templates.LENGTHS
+// sections at most / sentences per section, as in the backend's draft_templates.LENGTHS. "full" counts words
+// instead (settings.draft_full_words): its sentence range is only what a sentence-based estimate would say
 const SIZES: Record<DraftLength, { sections: number; lo: number; hi: number }> = {
   short: { sections: 5, lo: 3, hi: 4 }, medium: { sections: 7, lo: 5, hi: 7 }, long: { sections: 9, lo: 8, hi: 10 },
+  full: { sections: 9, lo: 30, hi: 40 },
 };
+/** The words a full paper draft aims for (the backend's settings.draft_full_words). */
+export const FULL_WORDS = 8000;
 const WORDS_PER_SENTENCE = 22;
 const round50 = (n: number) => Math.round(n / 50) * 50;
 
@@ -212,6 +273,15 @@ const round50 = (n: number) => Math.round(n / 50) * 50;
 export function draftEstimate(length: DraftLength, depth: DraftDepth) {
   const s = SIZES[length];
   const deep = depth === "deep";
+  if (length === "full") {
+    // one writer call per section, the outline and at most one rewrite; each section is a long reply
+    return {
+      sections: s.sections,
+      words: `about ${FULL_WORDS.toLocaleString("en")}`,
+      calls: 1 + s.sections + 1 + (deep ? 1 + 9 * 4 : 0),
+      time: deep ? "5–9 minutes" : "3–6 minutes",
+    };
+  }
   return {
     sections: s.sections,
     words: `${round50(s.sections * s.lo * WORDS_PER_SENTENCE).toLocaleString("en")}–${round50(s.sections * s.hi * WORDS_PER_SENTENCE).toLocaleString("en")}`,
@@ -219,6 +289,10 @@ export function draftEstimate(length: DraftLength, depth: DraftDepth) {
     time: deep ? "3–6 minutes" : length === "long" ? "about a minute" : "under a minute",
   };
 }
+
+/** The estimate as plain facts: "Under a minute · about 10 model calls". */
+export const estimateFacts = (e: { time: string; calls: number }) =>
+  `${e.time[0].toUpperCase()}${e.time.slice(1)} · about ${e.calls} model calls`;
 
 export type DraftStage = "outline" | "write" | "revise";
 
@@ -247,6 +321,7 @@ export function draftProgress(messages: string[], stage: DraftStage, deep: boole
         current = 1; fraction = 0.1 + (0.7 * (Number(from) - 1)) / Number(of);
         detail = to ? `Sections ${from}–${to} of ${of}: ${x[4]}` : `Section ${from} of ${of}: ${x[4]}`;
       } else if (/^Section \d+ had little evidence/.test(m)) { current = 1; detail = m; }
+      else if (/^(Rewriting \d+ sentence|Checking for repeated)/.test(m)) { current = 2; fraction = 0.88; detail = m; }
       else if (/^Polishing/.test(m)) { current = 2; fraction = 0.85; detail = null; }
       else if (/^Draft written/.test(m)) { current = phases.length; fraction = 1; detail = null; }
     } else if (stage === "revise") {

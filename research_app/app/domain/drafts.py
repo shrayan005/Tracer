@@ -12,7 +12,9 @@ from app.domain.chat import AnswerPart
 
 DraftType = Literal["literature_review", "explainer", "research_proposal", "policy_brief"]
 DraftAudience = Literal["general", "students", "experts"]
-DraftLength = Literal["short", "medium", "long"]
+# "full": a full paper draft (~8,000 words): subsections, paragraphs, and the writer's own ideas, marked as such
+# (draft_longform.py). The other lengths cite a passage in every sentence.
+DraftLength = Literal["short", "medium", "long", "full"]
 DraftDepth = Literal["quick", "deep"]            # deep = perspective questions answered first, in batches, from retrieved passages
 CitationStyle = Literal["apa", "mla", "harvard"]
 # "revising": a done draft whose one section is being rewritten (v2 item 7); busy like "writing"
@@ -57,8 +59,13 @@ class DraftOutline(BaseModel):
 
 class DraftPart(AnswerPart):
     """One sentence of the draft. A claim cites a passage whose quote and numbers code checked (like Ask);
-    a transition is a short linking sentence with no facts or numbers of its own (no citation needed)."""
-    kind: Literal["claim", "transition"] = "claim"
+    a transition is a short linking sentence with no facts or numbers of its own (no citation needed).
+    Full drafts only: an idea is the writer's own reasoning (interpretation, hypothesis, a proposed study), never
+    checked and shown as such; a heading is a subsection's title (its text only)."""
+    kind: Literal["claim", "transition", "idea", "heading"] = "claim"
+    # full drafts: which paragraph of its section the sentence belongs to (0, 1, ...). Other drafts: all 0 (one
+    # paragraph per section)
+    paragraph: int = 0
     # the local support check (v2 5b). None = not checked (a transition, the check off or unavailable).
     # "unclear" is a soft note only: about half of good, code-checked sentences get it (measured 3 Dec 2026)
     support: DraftSupport | None = None
@@ -84,6 +91,9 @@ class DraftStats(BaseModel):
     contradicted_fixed: int = 0      # claims whose quote seemed to say the opposite, rewritten and then passed
     refills: int = 0                 # extra writer calls for thin sections (more evidence searched first)
     empty_sections_dropped: int = 0  # outline sections that ended with no checked sentence (not shown)
+    ideas: int = 0                   # full drafts: the writer's own sentences (not from a paper, not checked)
+    words: int = 0                   # words of the text (lead + sections, headings left out)
+    repeats_dropped: int = 0         # full drafts: paragraphs dropped as near-copies of an earlier one
     papers_cited: int = 0
     papers_uncited: list[int] = Field(default_factory=list)   # topic papers the draft never cites
 

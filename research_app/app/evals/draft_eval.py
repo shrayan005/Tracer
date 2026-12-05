@@ -63,6 +63,7 @@ DRAFT_TOPICS = GOLD_DIR / "draft_topics.yaml"
 STAGES = ("perspectives", "outline", "sections", "rewrite", "polish")
 JUDGE_SAMPLE = 12                # claims judged per draft: enough to see a problem, small for the free-tier quota
 JUDGE_PASSAGE_CHARS = 1500       # the passage shown around the quote
+JUDGE_MAX_DRAFT_CHARS = 16000    # a longer draft (a full paper draft) is judged on its claims only
 EVAL_MARK = "[eval]"
 FAILED_LINE = re.compile(r"^F\d+:", re.MULTILINE)      # a failed sentence in the rewrite request (draft_pipeline)
 
@@ -131,10 +132,19 @@ class StageMeter:
         return getattr(self.inner, name)
 
     async def complete(self, messages, **kwargs):
+        # a plain-text call outside complete_structured: the full draft's section writer (purpose "draft")
+        stage = _STAGE.get()
+        plain = stage == "other" and kwargs.get("purpose") == "draft"
+        if plain:
+            stage = "sections"
+        start = time.monotonic()
         result = await self.inner.complete(messages, **kwargs)
-        self.calls.append(MeteredCall(_STAGE.get(), result.provider,
+        self.calls.append(MeteredCall(stage, result.provider,
                                       result.input_tokens + result.output_tokens + result.thinking_tokens,
                                       result.latency_s))
+        if plain:
+            window = self.windows.setdefault(stage, [start, start])
+            window[0], window[1] = min(window[0], start), max(window[1], time.monotonic())
         return result
 
     async def complete_structured(self, messages, schema, **kwargs):
@@ -443,6 +453,10 @@ def score(run: DraftRun) -> dict[str, float]:
         out[f"seconds_{stage}"] = round(m.seconds(stage), 1)
     out["seconds_code"] = max(0.0, out["seconds"] - sum(m.seconds(s) for s in m.windows))   # searches, checks, db
     n_written, n_failed = written(m.replies), failed_first(m.requests)
+    if not n_written:
+        # a full draft's writers answer in plain text (no sentence lists to count): what they wrote that code
+        # checked = what is on the page + what was removed (repeats dropped before the check are not counted)
+        n_written = st.sentences + st.removed
     checked = max(0, n_written - n_failed)
     out |= {"written": float(n_written), "checked_first": float(checked), "failed_first": float(n_failed),
             "rewritten": float(st.rewritten), "removed": float(st.removed), "flagged": float(st.flagged),
@@ -454,7 +468,8 @@ def score(run: DraftRun) -> dict[str, float]:
     points = covered = empty = 0
     by_key = {s.key: s for s in run.sections}
     for o in run.outline.sections if run.outline else []:
-        texts = [p.text for p in by_key[o.key].parts if p.kind == "claim"] if o.key in by_key else []
+        texts = ([p.text for p in by_key[o.key].parts if p.kind in ("claim", "idea")]
+                 if o.key in by_key else [])
         empty += not texts
         points += len(o.points)
         covered += sum(point_covered(p, texts, topic_words) for p in o.points)
@@ -463,7 +478,9 @@ def score(run: DraftRun) -> dict[str, float]:
             "questions": float(len(run.perspectives)),
             "questions_answered": float(sum(q.answered for q in run.perspectives)),
             "judge_points": float(len(run.points_judged)),
-            "judge_points_covered": float(sum(run.points_judged.values()))}
+            "judge_points_covered": float(sum(run.points_judged.values())),
+            "words": float(st.words), "ideas": float(st.ideas), "repeats_dropped": float(st.repeats_dropped),
+            "subsections": float(sum(p.kind == "heading" for s in run.sections for p in s.parts))}
     return out
 
 
@@ -510,8 +527,14 @@ async def draft(cases: list[EvalCase], services: Services) -> SuiteResult:
         if run.ok:
             run.judged = sample_claims(run.sections, seed=run.draft_id or 0)
             try:
+                text = draft_text(run.title, run.lead, run.sections)
+                if len(text) > JUDGE_MAX_DRAFT_CHARS:
+                    # measured 4 Dec: a full draft (5.8k words) asked groq for 15.9k tokens, over its 8k
+                    # tokens-per-minute limit (413): judge its claims only (no flow or points score)
+                    details.append(f"{case.name}: draft too long for the judge's flow score: claims only")
+                    text = None
                 run.flow, run.flow_reason, run.points_judged = await judge_draft(
-                    services.judge, run.judged, draft_text(run.title, run.lead, run.sections), run.outline)
+                    services.judge, run.judged, text, run.outline)
                 skipped = [j for j in run.judged if j.verdict is None]
                 if skipped:
                     await judge_draft(services.judge, skipped, None)
@@ -526,7 +549,7 @@ async def draft(cases: list[EvalCase], services: Services) -> SuiteResult:
                 *(f"{kind}_{stage}" for stage in STAGES for kind in ("calls", "tokens", "seconds")), "seconds_code",
                 "written", "checked_first", "failed_first", "rewritten", "removed", "flagged", "sentences",
                 "polish_dropped", "transitions", "lead", "sections", "empty_sections", "questions",
-                "questions_answered"):
+                "questions_answered", "words", "ideas", "repeats_dropped", "subsections"):
         metrics[key] = _mean(rows, key)
     total = lambda key: sum(r.get(key, 0.0) for r in rows)                   # noqa: E731
     share = lambda a, b: round(a / b, 3) if b else 0.0                      # noqa: E731
@@ -540,6 +563,8 @@ async def draft(cases: list[EvalCase], services: Services) -> SuiteResult:
                 "judge_supported": share(sum(j.verdict == "supported" for j in judged), len(judged)),
                 "judge_partly": share(sum(j.verdict == "partly" for j in judged), len(judged)),
                 "judge_not": share(sum(j.verdict == "not" for j in judged), len(judged)),
+                # full drafts: how much of the text is the writer's own (ideas vs checked claims)
+                "idea_share": share(total("ideas"), total("ideas") + total("sentences")),
                 "flow": round(sum(flows) / len(flows), 2) if flows else 0.0}
     details += await llm_calls_check(runs)
     return metrics, details
@@ -562,6 +587,9 @@ def describe(run: DraftRun) -> list[str]:
             stages.append(f"{stage} {len(calls)} calls, {sum(c.tokens for c in calls):,} tok, "
                           f"{m.seconds(stage):.1f} s ({providers})")
     lines.append(f"STAGES · {run.case}: " + " · ".join(stages) + f" · code (search, checks, db) {n['seconds_code']:.1f} s")
+    if st.words:
+        lines.append(f"LENGTH · {run.case}: {st.words:,} words, {n['subsections']:g} subsections, {st.ideas} ideas "
+                     f"vs {st.sentences} claims, {st.repeats_dropped} repeated paragraphs dropped")
     lines.append(f"GROUNDING · {run.case}: written {n['written']:g}, passed first time {n['checked_first']:g}, "
                  f"failed {n['failed_first']:g} -> rewritten {st.rewritten}, removed {st.removed}, flagged "
                  f"{st.flagged}; polish dropped {n['polish_dropped']:g}; lead {n['lead']:g}, transitions "
@@ -574,7 +602,8 @@ def describe(run: DraftRun) -> list[str]:
     for pid, key, _ in outline_points(run.outline):
         ids.setdefault(key, []).append(pid)
     for o in run.outline.sections if run.outline else []:
-        texts = [p.text for p in by_key[o.key].parts if p.kind == "claim"] if o.key in by_key else []
+        texts = ([p.text for p in by_key[o.key].parts if p.kind in ("claim", "idea")]
+                 if o.key in by_key else [])
         covered = sum(point_covered(p, texts, content_words(run.topic)) for p in o.points)
         judged = [run.points_judged[pid] for pid in ids.get(o.key, []) if pid in run.points_judged]
         lines.append(f"OUTLINE · {run.case} · {o.key} \"{o.heading}\": {len(texts)} sentences, points covered "

@@ -261,6 +261,19 @@ async def test_a_batch_with_no_passages_makes_no_llm_call():
     assert [q["answered"] for q in ROWS[1].perspectives] == [False, False]
 
 
+@pytest.mark.parametrize("on", [False, True])
+async def test_draft_searches_ask_for_the_reranker_only_when_draft_rerank_is_on(on):
+    asked = []
+
+    async def search(query, paper_ids, k=8, rerank=False):
+        asked.append(rerank)
+        return []
+    pipe = pipeline(FakeGateway({}), draft_rerank=on)
+    pipe.asker.retrieval = SimpleNamespace(search=search)
+    await pipe.search("creatine strength", [10, 20], k=8)
+    assert asked == [on]
+
+
 async def test_quick_outline_runs_no_perspectives_and_status_is_checked():
     row(status="writing")
     with pytest.raises(ValueError):
@@ -321,7 +334,7 @@ async def test_write_checks_rewrites_once_removes_what_still_fails_and_polishes(
                                                    "Strength gains were larger with creatine than placebo."]
     assert first["removed"] == 1 and all(not p["flags"] for p in first["parts"])
     assert second["parts"][0] == {"text": "Results in women tell a similar story.", "citation": None, "flags": [],
-                                  "kind": "transition", "support": None}
+                                  "kind": "transition", "support": None, "paragraph": 0}
     assert first["final"] is True and second["final"] is True
     assert [p["text"] for p in second["parts"][1:]] == ["Older women gained more leg press strength.",
                                                         "The trial enrolled 47 women."]      # S5 was a repeat
@@ -335,7 +348,8 @@ async def test_write_checks_rewrites_once_removes_what_still_fails_and_polishes(
                                 "Gualano, B. (2014). Creatine in women."]
     assert draft.stats == {"sentences": 4, "checked": 4, "flagged": 0, "removed": 1, "rewritten": 1, "unclear": 0,
                            "contradicted_fixed": 0, "refills": 0, "empty_sections_dropped": 0,
-                           "papers_cited": 2, "papers_uncited": [30]}
+                           "papers_cited": 2, "papers_uncited": [30], "ideas": 0, "words": 44,
+                           "repeats_dropped": 0}
     assert "Writing section 2/2: Women" in said and said[-1].startswith("Draft written: 4 sentences")
     rewrite = next(c for c in gateway.calls if c[0] == "Fixes")[2][1]["content"]
     assert "F1: Strength gains were bigger" in rewrite and "failed: quote not found in the passage" in rewrite
