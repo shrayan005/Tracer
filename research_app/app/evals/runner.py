@@ -43,6 +43,7 @@ class Services:
     discovery: DiscoveryService | None = None      # search-recall suite: live search, nothing saved
     replan: bool = False                           # search-recall: ask the planner again (test a plan prompt)
     asker: AskService | None = None                # ask suite (7.7): retrieval + checked answers
+    ask_k: int | None = None                       # ask suite: passages per answer (None = the Short answer's 8)
     summarizer: SummaryService | None = None       # reading suite: the OLD way (summary + analysis, 2 calls)
     reader: ReadingService | None = None           # reading suite: the NEW way (1 call)
     abstracts: AbstractFiller | None = None        # screening + search-recall: missing abstracts from PubMed
@@ -70,7 +71,10 @@ def settings_snapshot() -> dict[str, str]:
             "provider_order": ",".join(s.llm_provider_order),
             "routes": ",".join(f"{k}->{'/'.join(v)}" for k, v in sorted(s.llm_routes.items())),
             "groq_model": s.groq_model, "gemini_model": s.gemini_model,
-            "results_per_query": str(s.results_per_query), "prefilter_keep": str(s.prefilter_keep)}
+            "results_per_query": str(s.results_per_query), "prefilter_keep": str(s.prefilter_keep),
+            "retrieval": f"rerank={s.rerank_enabled}/reorder={s.rerank_reorder} refill={s.per_paper_refill} "
+                         f"dynamic_k={s.dynamic_k and f'{s.dynamic_k_min}-{s.dynamic_k_max}@{s.dynamic_k_min_relevance}'} "
+                         f"neighbors={s.neighbor_passages}x{s.neighbor_top}"}
 
 
 async def cost_of(run_id: int) -> dict[str, StageCost]:

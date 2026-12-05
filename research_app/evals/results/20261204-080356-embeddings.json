@@ -1,0 +1,38 @@
+{
+  "bge-small": {
+    "passages_per_s": 9.7,
+    "embed_all_seconds": 582.9,
+    "gold": {
+      "recall@8": 0.9583333333333334,
+      "mrr": 0.7322916666666667,
+      "meaning_mrr": 0.7655753968253968
+    },
+    "titles": {
+      "hit@1": 0.8097826086956522,
+      "hit@5": 0.9347826086956522,
+      "mrr": 0.8644553753324552
+    },
+    "gate": {
+      "labelled": 60,
+      "min_relevant": 0.693,
+      "max_not_relevant": 0.794,
+      "include_at": 0.824,
+      "exclude_below": 0.673,
+      "borderline_sim": 0.748,
+      "decided_without_llm": 0.3
+    },
+    "gold+rerank": {
+      "recall@8": 0.9583333333333334,
+      "mrr": 0.7548611111111111,
+      "meaning_mrr": 0.7655753968253968,
+      "seconds": 41.2
+    },
+    "gold+rerank jinaai/jina-reranker-v1-turbo-en": {
+      "recall@8": 0.9583333333333334,
+      "mrr": 0.7829861111111112,
+      "meaning_mrr": 0.7655753968253968,
+      "seconds": 67.5
+    },
+    "peak_memory_mb": 1870
+  }
+}

@@ -48,7 +48,7 @@ from app.repositories.session import get_engine, get_session_factory, session_sc
 from app.repositories.user_repository import UserRepository
 from app.services.abstract_service import NO_ABSTRACT_KEY, NO_PMID_KEY, AbstractFiller
 from app.services.analysis_service import AnalysisService
-from app.services.ask_service import AskService
+from app.services.ask_service import AskPassages, AskService
 from app.services.auth_service import AuthService, AuthSettings
 from app.services.oauth_provider import OAuthSettings, TracerOAuthProvider
 from app.services.connection_service import ConnectionService
@@ -353,12 +353,18 @@ def get_reranker() -> LocalReranker | None:
 
 
 def get_retrieval_service() -> RetrievalService:
+    s = get_settings()
     return RetrievalService(session_scope, get_embedder(), index_version=get_index_service().version,
-                            reranker=get_reranker(), rerank_candidates=get_settings().rerank_candidates)
+                            reranker=get_reranker(), rerank_candidates=s.rerank_candidates,
+                            rerank_reorder=s.rerank_reorder, refill=s.per_paper_refill,
+                            dynamic_k=(s.dynamic_k_min, s.dynamic_k_max, s.dynamic_k_min_relevance) if s.dynamic_k else None)
 
 
 def get_ask_service() -> AskService:
-    return AskService(session_scope, get_retrieval_service(), get_llm_gateway())
+    s = get_settings()
+    return AskService(session_scope, get_retrieval_service(), get_llm_gateway(),
+                      passages=AskPassages(dynamic=s.dynamic_k,
+                                           neighbor_top=s.neighbor_top, neighbor_window=s.neighbor_passages))
 
 
 def get_synthesis_service() -> SynthesisService:

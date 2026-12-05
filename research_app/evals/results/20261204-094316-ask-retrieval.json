@@ -1,0 +1,32 @@
+{
+ "suite": "ask-retrieval",
+ "run_id": 1796377396,
+ "started_at": "2026-12-04T09:43:16.321969Z",
+ "seconds": 27.3,
+ "cases": [
+  "creatine",
+  "triceps"
+ ],
+ "settings": {
+  "analysis_version": "r1-fa3beafcb6",
+  "judge": "groq",
+  "provider_order": "groq,gemini,openrouter",
+  "routes": "analyze->gemini,chat->gemini,connect->groq,draft->gemini,draft_light->groq,gaps->gemini,read->gemini,summarize->gemini",
+  "groq_model": "openai/gpt-oss-120b",
+  "gemini_model": "gemini-3.5-flash-lite",
+  "results_per_query": "15",
+  "prefilter_keep": "60",
+  "retrieval": "rerank=True/reorder=True refill=True dynamic_k=3-12@0.1 neighbors=1x3"
+ },
+ "metrics": {
+  "questions": 33.0,
+  "retrieval_recall": 1.0,
+  "evidence_recall": 1.0,
+  "passages_per_question": 6.212121212121212,
+  "chars_per_question": 7224.090909090909
+ },
+ "details": [
+  "SETTINGS · k=8 · AskPassages(dynamic=True, neighbor_top=3, neighbor_window=1)"
+ ],
+ "cost": {}
+}

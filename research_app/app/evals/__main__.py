@@ -86,8 +86,10 @@ def main() -> None:
     r.add_argument("--replan", action="store_true", help="search-recall: plan again instead of the stored plan")
     r.add_argument("--split", choices=SPLITS, default="dev",
                    help="dev (default): cases you may tune on · holdout: test cases, never tune on them · all")
+    r.add_argument("--k", type=int, default=None, help="ask: passages per answer (default: the Short answer's 8)")
     r.add_argument("--depth", choices=["quick", "deep"], default="quick", help="draft: quick, or deep (perspectives)")
-    r.add_argument("--length", choices=["short", "medium", "long"], default="short", help="draft: length")
+    r.add_argument("--length", choices=["short", "medium", "long", "full"], default="short",
+                   help="draft: length (full = a ~8,000-word paper draft with marked ideas)")
     r.add_argument("--type", dest="draft_type", default="literature_review",
                    choices=["literature_review", "explainer", "research_proposal", "policy_brief"], help="draft: type")
     c = sub.add_parser("compare", help="compare two scorecards (JSON files)")
@@ -166,7 +168,7 @@ async def run(args: argparse.Namespace) -> None:
             services = Services(analysis=get_analysis_service(), connection=get_connection_service(),
                                 runs=max(1, args.runs), judge=get_judge_gateway(),
                                 screener=get_screening_service(), discovery=get_discovery_service(),
-                                replan=args.replan, asker=get_ask_service(),
+                                replan=args.replan, asker=get_ask_service(), ask_k=args.k,
                                 summarizer=get_summary_service(), reader=get_reading_service(),
                                 abstracts=get_abstract_filler(store=False))
             if args.suite == "draft":

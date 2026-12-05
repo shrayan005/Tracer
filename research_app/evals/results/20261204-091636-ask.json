@@ -1,0 +1,53 @@
+{
+ "suite": "ask",
+ "run_id": 1796375796,
+ "started_at": "2026-12-04T09:16:36.327761Z",
+ "seconds": 219.0,
+ "cases": [
+  "creatine",
+  "triceps"
+ ],
+ "settings": {
+  "analysis_version": "r1-fa3beafcb6",
+  "judge": "groq",
+  "provider_order": "groq,gemini,openrouter",
+  "routes": "analyze->gemini,chat->gemini,connect->groq,draft->gemini,draft_light->groq,gaps->gemini,read->gemini,summarize->gemini",
+  "groq_model": "openai/gpt-oss-120b",
+  "gemini_model": "gemini-3.5-flash-lite",
+  "results_per_query": "15",
+  "prefilter_keep": "60",
+  "retrieval": "rerank=True/reorder=True refill=False dynamic_k=3-8@0.1 neighbors=0x3"
+ },
+ "metrics": {
+  "questions": 33.0,
+  "retrieval_recall": 1.0,
+  "answered_correctly": 0.9310344827586207,
+  "declined_correctly": 1.0,
+  "evidence_recall": 0.9310344827586207,
+  "facts_correct": 0.7931034482758621,
+  "quotes_ok": 0.9743589743589743,
+  "sentences_per_answer": 1.1818181818181819,
+  "passages_per_question": 5.575757575757576,
+  "chars_per_question": 4651.969696969697
+ },
+ "details": [
+  "SETTINGS · k=8 · AskPassages(dynamic_max=8, neighbor_top=3, neighbor_window=0)",
+  "FACT MISSED · creatine · Did any study find no effect of creatine on muscle mass? → Yao et al. found that pooled effects of creatine supplementation on muscle mass were not statistically significant.",
+  "FACT MISSED · creatine · Did creatine combined with HMB improve strength in older adults? → Ramos-Hernández et al. found that six weeks of creatine and HMB supplementation combined with physical conditioning enhanced functional strength and endurance i",
+  "FACT MISSED · creatine · How much did lean tissue mass increase with creatine in the meta-analy → Chilibeck et al. found that creatine supplementation resulted in greater increases in lean tissue mass. Specifically, the meta-analysis showed an increase of ~1",
+  "FACT NOT SENT · creatine · Did resistance training with creatine change malondialdehyde or other  · 8 passages, none of the expected papers' has ['re:decreas|reduc|lower']",
+  "FACT NOT SENT · triceps · Did a few days of training change triceps muscle thickness? · 5 passages, none of the expected papers' has ['re:\\\\bno (significant )?(change|effect|interaction|main effect)', 're:did not (significantly )?change', 're:not (significantly )?change', 're:\\\\bunchanged']",
+  "WRONG/NO ANSWER · triceps · Did a few days of training change triceps muscle thickness? → answered=True, cited ['(Stasinaki et al., 2018)']",
+  "FACT MISSED · creatine · What correlation between pre- and post-scores was assumed when estimat → Chilibeck et al. assumed a specific correlation between pre- and post-scores when estimating standard deviations for change scores.",
+  "FLAG · triceps · By how much did elbow extension 1-RM increase after six weeks of cable · quote not found in the passage",
+  "FACT MISSED · triceps · In the short fascicle length training, at what elbow angle did each ca → ",
+  "WRONG/NO ANSWER · triceps · In the short fascicle length training, at what elbow angle did each ca → answered=False, cited []"
+ ],
+ "cost": {
+  "chat · gemini": {
+   "calls": 33,
+   "tokens": 63302,
+   "seconds": 101.229
+  }
+ }
+}

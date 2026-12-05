@@ -1,0 +1,38 @@
+{
+ "suite": "ask-retrieval",
+ "run_id": 1796377448,
+ "started_at": "2026-12-04T09:44:08.928833Z",
+ "seconds": 15.9,
+ "cases": [
+  "creatine",
+  "triceps"
+ ],
+ "settings": {
+  "analysis_version": "r1-fa3beafcb6",
+  "judge": "groq",
+  "provider_order": "groq,gemini,openrouter",
+  "routes": "analyze->gemini,chat->gemini,connect->groq,draft->gemini,draft_light->groq,gaps->gemini,read->gemini,summarize->gemini",
+  "groq_model": "openai/gpt-oss-120b",
+  "gemini_model": "gemini-3.5-flash-lite",
+  "results_per_query": "15",
+  "prefilter_keep": "60",
+  "retrieval": "rerank=True/reorder=True refill=True dynamic_k=3-12@0.1 neighbors=1x3"
+ },
+ "metrics": {
+  "questions": 33.0,
+  "retrieval_recall": 0.9310344827586207,
+  "evidence_recall": 0.8620689655172413,
+  "passages_per_question": 4.757575757575758,
+  "chars_per_question": 6344.151515151515
+ },
+ "details": [
+  "SETTINGS · k=8 · AskPassages(dynamic=True, neighbor_top=3, neighbor_window=1)",
+  "FACT NOT SENT · creatine · Did any study find no effect of creatine on muscle mass? · 3 passages, none of the expected papers' has ['uncertain', 're:\\\\bunclear', 're:\\\\bno (clear|significant|consistent)', 're:\\\\bnot (statistically )?(clear|significant)']",
+  "NOT RETRIEVED · creatine · Did any study find no effect of creatine on muscle mass?",
+  "FACT NOT SENT · creatine · Did creatine combined with HMB improve strength in older adults? · 8 passages, none of the expected papers' has ['re:improv|enhanc|increas|better']",
+  "FACT NOT SENT · triceps · What was the maximal isometric elbow extension torque at 90 degrees in · 6 passages, none of the expected papers' has ['re:22\\\\.1', 're:21\\\\.4']",
+  "FACT NOT SENT · triceps · What percentage of type I fibers does the triceps brachii contain? · 3 passages, none of the expected papers' has ['re:32\\\\.5']",
+  "NOT RETRIEVED · triceps · What percentage of type I fibers does the triceps brachii contain?"
+ ],
+ "cost": {}
+}

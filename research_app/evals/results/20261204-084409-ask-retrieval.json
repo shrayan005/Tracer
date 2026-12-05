@@ -1,0 +1,35 @@
+{
+ "suite": "ask-retrieval",
+ "run_id": 1796373849,
+ "started_at": "2026-12-04T08:44:09.133650Z",
+ "seconds": 1.2,
+ "cases": [
+  "creatine",
+  "triceps"
+ ],
+ "settings": {
+  "analysis_version": "r1-fa3beafcb6",
+  "judge": "groq",
+  "provider_order": "groq,gemini,openrouter",
+  "routes": "analyze->gemini,chat->gemini,connect->groq,draft->gemini,draft_light->groq,gaps->gemini,read->gemini,summarize->gemini",
+  "groq_model": "openai/gpt-oss-120b",
+  "gemini_model": "gemini-3.5-flash-lite",
+  "results_per_query": "15",
+  "prefilter_keep": "60",
+  "retrieval": "rerank=False/reorder=True refill=False dynamic_k=False neighbors=1x8"
+ },
+ "metrics": {
+  "questions": 33.0,
+  "retrieval_recall": 1.0,
+  "evidence_recall": 0.896551724137931,
+  "passages_per_question": 7.666666666666667,
+  "chars_per_question": 12502.90909090909
+ },
+ "details": [
+  "SETTINGS · k=8 · AskPassages(dynamic_max=None, neighbor_top=8, neighbor_window=1)",
+  "FACT NOT SENT · creatine · Did creatine combined with HMB improve strength in older adults? · 8 passages, none of the expected papers' has ['re:improv']",
+  "FACT NOT SENT · triceps · By how much did elbow extension 1-RM increase after six weeks of cable · 8 passages, none of the expected papers' has ['re:\\\\b44\\\\.5', 're:\\\\b4[45] ?%']",
+  "FACT NOT SENT · triceps · What was the maximal isometric elbow extension torque at 90 degrees in · 8 passages, none of the expected papers' has ['re:22\\\\.1', 're:21\\\\.4']"
+ ],
+ "cost": {}
+}

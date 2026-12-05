@@ -232,7 +232,7 @@ async def dispatch(args: argparse.Namespace) -> None:
         from app.integrations.embeddings.local import fetch
         s = get_settings()
         print(f"downloading into {s.local_model_dir} ...")
-        # the reranker (~80 MB) only when it is switched on: it gave no gain in the evals (docs/local_models.md)
+        # the reranker (~80 MB) only when it is switched on (on by default since 4 Dec: docs/retrieval_experiments.md)
         fetch([("embed", s.local_embedding_model)] + ([("rerank", s.rerank_model)] if s.rerank_enabled else []),
               s.local_model_dir)
         if s.support_check != "off":

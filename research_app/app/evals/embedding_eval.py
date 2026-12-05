@@ -42,6 +42,7 @@ from app.evals.scorecard import RESULTS_DIR
 from app.repositories.models import Paper, PaperChunk
 from app.repositories.session import session_scope
 from app.services.ask_service import focus
+from app.services.chunking import with_header
 from app.services.retrieval_service import CANDIDATES, KIND_WEIGHT, PER_PAPER, Hit, diversify, fuse, or_query
 
 K = 8                                     # passages an answer gets (AskService)
@@ -62,6 +63,7 @@ class Passages:
     paper: dict[int, int]
     kind: dict[int, str]
     text: dict[int, str]
+    section: dict[int, str | None] = field(default_factory=dict)
     gemini: dict[int, list[float]] = field(default_factory=dict)
 
 
@@ -91,10 +93,10 @@ def mrr(ranks: list[int | None]) -> float:
 async def load_passages() -> Passages:
     async with session_scope() as session:
         rows = (await session.execute(select(PaperChunk.id, PaperChunk.paper_id, PaperChunk.kind, PaperChunk.text,
-                                             PaperChunk.embedding))).all()
+                                             PaperChunk.embedding, PaperChunk.title))).all()
     p = Passages(ids=[r[0] for r in rows], paper={}, kind={}, text={})
-    for cid, pid, kind, text_, vector in rows:
-        p.paper[cid], p.kind[cid], p.text[cid] = pid, kind, text_
+    for cid, pid, kind, text_, vector, section in rows:
+        p.paper[cid], p.kind[cid], p.text[cid], p.section[cid] = pid, kind, text_, section
         p.gemini[cid] = [float(x) for x in vector]
     return p
 
@@ -220,7 +222,7 @@ def peak_mb() -> float:
     return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024
 
 
-async def main(models: list[str], rerank: bool) -> None:
+async def main(models: list[str], rerank_models: list[str]) -> None:
     from app.config import get_settings
     from app.integrations.embeddings.local import LocalEmbedder, LocalReranker
     settings = get_settings()
@@ -231,7 +233,7 @@ async def main(models: list[str], rerank: bool) -> None:
     targets = gold_targets()
     keywords = [await keyword_ranking(t.question, t.scope) for t in targets]
     print(f"{len(p.ids)} passages of {len(titles)} papers · {len(targets)} gold targets · {len(titles)} title queries")
-    reranker = LocalReranker(settings.rerank_model, cache_dir=settings.local_model_dir) if rerank else None
+    rerankers = {m: LocalReranker(m, cache_dir=settings.local_model_dir) for m in rerank_models}
     rows: dict[str, dict] = {}
 
     for name in models:
@@ -246,11 +248,14 @@ async def main(models: list[str], rerank: bool) -> None:
             vectors = Matrix(p.gemini)
             await close_resources()
         else:
-            model, dims = MODELS[name]
+            base, headers = name.removesuffix("+headers"), name.endswith("+headers")
+            model, dims = MODELS[base]
             embedder = LocalEmbedder(model, dims, cache_dir=settings.local_model_dir)
             await embedder.embed(["warm up"], "document")   # load the model before the clock starts
             started = time.perf_counter()
-            docs = await embedder.embed([p.text[c] for c in p.ids], "document")
+            texts = [with_header(titles.get(p.paper[c]), p.kind[c], p.section.get(c), p.text[c]) if headers
+                     else p.text[c] for c in p.ids]
+            docs = await embedder.embed(texts, "document")
             seconds = time.perf_counter() - started
             row["passages_per_s"] = round(len(p.ids) / seconds, 1)
             row["embed_all_seconds"] = round(seconds, 1)
@@ -260,8 +265,11 @@ async def main(models: list[str], rerank: bool) -> None:
         row["gold"] = await gold_scores(targets, gold_q, vectors, p, keywords)
         row["titles"] = title_scores(titles, title_q, vectors, p)
         row["gate"] = await gate_calibration(embedder)
-        if reranker is not None:
-            row["gold+rerank"] = await gold_scores(targets, gold_q, vectors, p, keywords, reranker)
+        for m, reranker in rerankers.items():
+            started = time.perf_counter()
+            key = "gold+rerank" if m == rerank_models[0] else f"gold+rerank {m}"
+            row[key] = await gold_scores(targets, gold_q, vectors, p, keywords, reranker)
+            row[key]["seconds"] = round(time.perf_counter() - started, 1)
         row["peak_memory_mb"] = round(peak_mb())
         rows[name] = row
         print(name, json.dumps(row))
@@ -291,7 +299,11 @@ async def main(models: list[str], rerank: bool) -> None:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(prog="app.evals.embedding_eval")
     parser.add_argument("--models", nargs="+", default=["gemini", "bge-small", "bge-base"],
-                        choices=["gemini", *MODELS])
+                        choices=["gemini", *MODELS, *(f"{m}+headers" for m in MODELS)])
     parser.add_argument("--no-rerank", action="store_true")
+    parser.add_argument("--rerank-models", nargs="+", default=None,
+                        help="cross-encoders to compare (default: RERANK_MODEL); extra ones are printed as JSON")
     args = parser.parse_args()
-    asyncio.run(main(args.models, not args.no_rerank))
+    from app.config import get_settings
+    chosen = [] if args.no_rerank else (args.rerank_models or [get_settings().rerank_model])
+    asyncio.run(main(args.models, chosen))

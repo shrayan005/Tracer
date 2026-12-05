@@ -1,0 +1,44 @@
+{
+ "suite": "ask",
+ "run_id": 1796377954,
+ "started_at": "2026-12-04T09:52:34.161055Z",
+ "seconds": 138.4,
+ "cases": [
+  "creatine",
+  "triceps"
+ ],
+ "settings": {
+  "analysis_version": "r1-fa3beafcb6",
+  "judge": "groq",
+  "provider_order": "groq,gemini,openrouter",
+  "routes": "analyze->gemini,chat->gemini,connect->groq,draft->gemini,draft_light->groq,gaps->gemini,read->gemini,summarize->gemini",
+  "groq_model": "openai/gpt-oss-120b",
+  "gemini_model": "gemini-3.5-flash-lite",
+  "results_per_query": "15",
+  "prefilter_keep": "60",
+  "retrieval": "rerank=True/reorder=True refill=True dynamic_k=3-12@0.1 neighbors=1x3"
+ },
+ "metrics": {
+  "questions": 33.0,
+  "retrieval_recall": 1.0,
+  "answered_correctly": 1.0,
+  "declined_correctly": 1.0,
+  "evidence_recall": 1.0,
+  "facts_correct": 0.9655172413793104,
+  "quotes_ok": 1.0,
+  "sentences_per_answer": 1.121212121212121,
+  "passages_per_question": 6.212121212121212,
+  "chars_per_question": 7224.090909090909
+ },
+ "details": [
+  "SETTINGS · k=8 · AskPassages(dynamic=True, neighbor_top=3, neighbor_window=1)",
+  "FACT MISSED · creatine · What correlation between pre- and post-scores was assumed when estimat → Chilibeck et al. assumed a specific correlation between pre- and post-scores when estimating standard deviations for change scores."
+ ],
+ "cost": {
+  "chat · gemini": {
+   "calls": 33,
+   "tokens": 83656,
+   "seconds": 86.47
+  }
+ }
+}

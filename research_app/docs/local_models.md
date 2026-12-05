@@ -15,7 +15,7 @@ python -m app.cli models fetch      # once: downloads bge-small (67 MB) + the re
 | `SCREENING_EMBEDDING_PROVIDER` | default `local`: the screening gate + semantic ranking use bge-small |
 | `EMBEDDING_PROVIDER` | default `local` (since 1 Dec 2026): passages + questions use bge-small too. `gemini` = the API; after switching either way, run `python -m app.cli reindex` |
 | `LOCAL_EMBEDDING_MODEL`, `LOCAL_EMBEDDING_DIMENSIONS` | default `BAAI/bge-small-en-v1.5`, 384 |
-| `RERANK_ENABLED=true` | a cross-encoder re-orders a search's 30 best passages (off: the benchmark found no gain) |
+| `RERANK_ENABLED=true` | a cross-encoder re-orders a search's 15 best passages and scores them for dynamic k (on since 4 Dec: [retrieval_experiments.md](retrieval_experiments.md)) |
 
 ## The benchmark (`python -m app.evals.embedding_eval`, no LLM calls)
 
@@ -34,7 +34,8 @@ What it showed:
 - **Gemini is better at meaning search.** The keyword half of the hybrid search hides most of the gap: final recall
   is the same, final MRR is 0.80 vs 0.83.
 - **bge-base is no better than bge-small** and is 2.6× slower, so it isn't worth it on this CPU.
-- **The reranker didn't help.** It made Gemini's order slightly worse.
+- **The reranker didn't help** on this benchmark. It made Gemini's order slightly worse. (4 Dec: this benchmark only checks
+  for the right *paper*. Checked by the fact itself, the reranker clearly helps: [retrieval_experiments.md](retrieval_experiments.md).)
 - **Speed:** a batch is padded to its longest text, so sorting texts by length first doubled the speed
   (5.8 → 11.6/s), and batch 8 beat 32 while using half the memory.
 

@@ -25,6 +25,15 @@ class Passage:
     text: str
 
 
+def with_header(paper_title: str | None, kind: str, section_title: str | None, text: str) -> str:
+    """The text that is EMBEDDED for a passage: a short header (paper title · section) before it, so a results
+    passage that never names the topic is still found by meaning ("contextual chunk headers"). The stored and
+    quoted text stays the passage alone."""
+    section = section_title if section_title and section_title.lower() != kind else kind
+    head = " · ".join(x for x in ((paper_title or "").strip(), section) if x)
+    return f"{head}\n{text}" if head else text
+
+
 def sentences(text: str) -> list[str]:
     return [s.strip() for s in SENTENCE_END.split(" ".join(text.split())) if s.strip()]
 
@@ -46,6 +55,30 @@ def split_text(text: str) -> list[str]:
     if fresh:
         parts.append(" ".join(current))
     return parts
+
+
+def semantic_split(parts: list[str], vectors: list[list[float]], cut_share: float = 0.2,
+                   min_chars: int = 400, max_chars: int = MAX) -> list[str]:
+    """Semantic chunking (4 Dec 2026, eval only: app/evals/chunking_eval.py): cut a section where the TOPIC changes
+    instead of at ~TARGET characters. parts = the section's sentences, vectors = their embeddings (normalised).
+    A cut goes between two sentences whose similarity is among the lowest `cut_share` of this section's neighbour
+    pairs, once the passage has min_chars; max_chars always cuts. No overlap: a cut is meant to fall BETWEEN topics."""
+    if not parts:
+        return []
+    sims = [sum(a * b for a, b in zip(vectors[i], vectors[i + 1])) for i in range(len(parts) - 1)]
+    ordered = sorted(sims)
+    low = ordered[int(cut_share * (len(sims) - 1))] if sims else 0.0
+    median = ordered[len(sims) // 2] if sims else 0.0
+    out, current = [], [parts[0]]
+    for sentence, sim in zip(parts[1:], sims):
+        size = len(" ".join(current))
+        topic_change = sim <= low and sim < median          # < median: a section on ONE topic (ties) is not cut
+        if (topic_change and size >= min_chars) or size + len(sentence) + 1 > max_chars:
+            out.append(" ".join(current))
+            current = []
+        current.append(sentence)
+    out.append(" ".join(current))
+    return out
 
 
 def chunk_paper(sections: list[tuple[str, str | None, str]], abstract: str | None) -> list[Passage]:

@@ -12,7 +12,7 @@ from app.domain.errors import ProviderRejected
 from app.integrations.embeddings.gemini import GeminiEmbedder, MinuteBudget, retry_delay
 from app.integrations.llm.run_context import run_scope, user_scope
 from app.services import index_service as ix
-from app.services.chunking import MAX, TARGET, chunk_paper, sentences, split_text
+from app.services.chunking import MAX, TARGET, chunk_paper, sentences, split_text, with_header
 from app.services.index_service import IndexService, group_papers
 
 S = "Creatine increased leg press strength by 12% in older adults over 12 weeks of training. "
@@ -290,3 +290,31 @@ async def test_a_long_wait_from_google_fails_fast_instead_of_hanging():
     with pytest.raises(Exception, match="asks to wait 3601s"):
         await embedder.embed(["a"], "query")
     assert slept == []                                                # it never slept for an hour
+
+
+def test_the_embedded_text_starts_with_the_paper_title_and_section():
+    """Contextual chunk headers (4 Dec 2026): a results passage that never names the topic still carries it."""
+    assert with_header("Creatine in older men", "results", "3.2 Strength", "Strength rose 12%.") == \
+        "Creatine in older men · 3.2 Strength\nStrength rose 12%."
+    assert with_header("Creatine in older men", "abstract", "Abstract", "x") == "Creatine in older men · abstract\nx"
+    assert with_header(None, "methods", None, "x") == "methods\nx"
+
+
+# ---------- semantic chunking (4 Dec 2026, eval only) ----------
+
+def test_semantic_split_cuts_where_the_topic_changes():
+    from app.services.chunking import semantic_split
+    a, b = [1.0, 0.0], [0.0, 1.0]                                    # two topics, as unit vectors
+    parts = [f"Dose sentence {i} " + "x" * 120 + "." for i in range(4)] + [f"Strength sentence {i} " + "y" * 120 + "."
+                                                                          for i in range(4)]
+    out = semantic_split(parts, [a] * 4 + [b] * 4, cut_share=0.2, min_chars=300)
+    assert len(out) == 2 and out[0].startswith("Dose") and out[1].startswith("Strength")
+
+
+def test_semantic_split_keeps_the_size_limits():
+    from app.services.chunking import semantic_split
+    parts = [f"Sentence {i} " + "z" * 300 + "." for i in range(10)]
+    out = semantic_split(parts, [[1.0, 0.0]] * 10, min_chars=400, max_chars=1000)   # one topic: only max cuts
+    assert all(len(p) <= 1000 for p in out) and len(out) == 4
+    assert " ".join(out) == " ".join(parts)                          # nothing lost, nothing repeated
+    assert semantic_split([], []) == []

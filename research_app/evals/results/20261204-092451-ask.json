@@ -1,0 +1,46 @@
+{
+ "suite": "ask",
+ "run_id": 1796376291,
+ "started_at": "2026-12-04T09:24:51.313848Z",
+ "seconds": 203.1,
+ "cases": [
+  "creatine",
+  "triceps"
+ ],
+ "settings": {
+  "analysis_version": "r1-fa3beafcb6",
+  "judge": "groq",
+  "provider_order": "groq,gemini,openrouter",
+  "routes": "analyze->gemini,chat->gemini,connect->groq,draft->gemini,draft_light->groq,gaps->gemini,read->gemini,summarize->gemini",
+  "groq_model": "openai/gpt-oss-120b",
+  "gemini_model": "gemini-3.5-flash-lite",
+  "results_per_query": "15",
+  "prefilter_keep": "60",
+  "retrieval": "rerank=True/reorder=True refill=False dynamic_k=3-12@0.1 neighbors=1x3"
+ },
+ "metrics": {
+  "questions": 33.0,
+  "retrieval_recall": 1.0,
+  "answered_correctly": 1.0,
+  "declined_correctly": 1.0,
+  "evidence_recall": 1.0,
+  "facts_correct": 0.9310344827586207,
+  "quotes_ok": 0.975,
+  "sentences_per_answer": 1.2121212121212122,
+  "passages_per_question": 6.454545454545454,
+  "chars_per_question": 7386.272727272727
+ },
+ "details": [
+  "SETTINGS · k=8 · AskPassages(dynamic_max=12, neighbor_top=3, neighbor_window=1)",
+  "FACT MISSED · creatine · Did any study find no effect of creatine on muscle mass? → Yao et al. found that the pooled effects of creatine supplementation combined with resistance training on muscle mass were not statistically significant.",
+  "FLAG · creatine · How much did lean tissue mass increase with creatine in the meta-analy · number not in the passage: 22",
+  "FACT MISSED · creatine · What correlation between pre- and post-scores was assumed when estimat → Chilibeck et al. assumed a specific correlation between pre- and post-scores when estimating standard deviations for change scores."
+ ],
+ "cost": {
+  "chat · gemini": {
+   "calls": 33,
+   "tokens": 83943,
+   "seconds": 91.233
+  }
+ }
+}

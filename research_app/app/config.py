@@ -185,10 +185,25 @@ class Settings(BaseSettings):
     local_embedding_dimensions: int = 384
     local_model_dir: str = "data/models"          # downloaded once: python -m app.cli models fetch
     local_model_threads: int | None = None        # ONNX Runtime threads (None = all cores)
-    # Reranking: a cross-encoder re-orders the best rerank_candidates passages of a search before the answer
-    rerank_enabled: bool = False
+    # Reranking: a cross-encoder re-orders the best rerank_candidates passages of an Ask search before the answer.
+    # ON since 4 Dec 2026: the 1 Dec benchmark saw no gain because it only checked the right PAPER; checked by the
+    # fact itself (ask eval), the fact reached the LLM in 0.83 -> 0.93 of questions (docs/retrieval_experiments.md)
+    rerank_enabled: bool = True
     rerank_model: str = "Xenova/ms-marco-MiniLM-L-6-v2"
-    rerank_candidates: int = 30
+    rerank_candidates: int = 15       # 30 -> 15 (4 Dec): the facts still all reach the LLM, search ~1.7 s -> ~0.7 s on CPU
+    rerank_reorder: bool = True        # False: the reranker only scores (dynamic k), the fused order stays
+    # Passages for an answer (4 Dec 2026, measured with the ask eval's fact checks: docs/retrieval_experiments.md).
+    # Ask eval, 29 questions with facts: today's fixed 8 -> facts correct 0.79 at 2,500 tokens a question; k=12 0.76
+    # at 3,030; dynamic k + neighbours (the defaults below) 0.93 at 2,540.
+    per_paper_refill: bool = True      # fill the places the 3-per-paper cap leaves empty (one named paper: 3 -> 8)
+    dynamic_k: bool = True             # Ask sends as many passages as the reranker finds relevant (needs RERANK_ENABLED;
+                                       # without its scores: the fixed k)
+    dynamic_k_min: int = 3             # ... never fewer than this
+    dynamic_k_max: int = 12            # ... never more (Short answers; Detailed keeps its 15 if that is more)
+    dynamic_k_min_relevance: float = 0.1   # reranker relevance 0..1 a passage needs: 0.1 kept 48 of 50 passages holding
+                                           # the fact and dropped half the others; 0.5 lost facts
+    neighbor_passages: int = 1         # small-to-big: passages before/after each of the best hits joined to it (0 = off)
+    neighbor_top: int = 3              # ... for this many of the best hits
     # Embedding cache (30 Nov 2026): vectors kept in embedding_cache, so the same text (a paper for the screening
     # gate, a question for Ask) is embedded once, not once per run. Chunk indexing doesn't use it (paper_chunks
     # already keeps those vectors). memory_items: an in-process LRU in front of the database (~3 KB each).

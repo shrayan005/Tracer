@@ -1,0 +1,34 @@
+{
+ "suite": "ask-retrieval",
+ "run_id": 1796374373,
+ "started_at": "2026-12-04T08:52:53.506337Z",
+ "seconds": 54.1,
+ "cases": [
+  "creatine",
+  "triceps"
+ ],
+ "settings": {
+  "analysis_version": "r1-fa3beafcb6",
+  "judge": "groq",
+  "provider_order": "groq,gemini,openrouter",
+  "routes": "analyze->gemini,chat->gemini,connect->groq,draft->gemini,draft_light->groq,gaps->gemini,read->gemini,summarize->gemini",
+  "groq_model": "openai/gpt-oss-120b",
+  "gemini_model": "gemini-3.5-flash-lite",
+  "results_per_query": "15",
+  "prefilter_keep": "60",
+  "retrieval": "rerank=True/reorder=True refill=False dynamic_k=2-12@0.1 neighbors=0x3"
+ },
+ "metrics": {
+  "questions": 33.0,
+  "retrieval_recall": 1.0,
+  "evidence_recall": 0.9310344827586207,
+  "passages_per_question": 6.212121212121212,
+  "chars_per_question": 5234.454545454545
+ },
+ "details": [
+  "SETTINGS · k=8 · AskPassages(dynamic_max=12, neighbor_top=3, neighbor_window=0)",
+  "FACT NOT SENT · creatine · Did resistance training with creatine change malondialdehyde or other  · 12 passages, none of the expected papers' has ['re:decreas|reduc|lower']",
+  "FACT NOT SENT · triceps · Did a few days of training change triceps muscle thickness? · 5 passages, none of the expected papers' has ['re:\\\\bno (significant )?(change|effect|interaction|main effect)', 're:did not (significantly )?change', 're:not (significantly )?change', 're:\\\\bunchanged']"
+ ],
+ "cost": {}
+}

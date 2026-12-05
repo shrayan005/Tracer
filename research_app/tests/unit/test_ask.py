@@ -253,7 +253,7 @@ async def test_retrieval_falls_back_to_keywords_when_embedding_fails(monkeypatch
         async def execute(self, query, *args):
             if "iterative_scan" in str(query):
                 return None
-            return [(7, 10, "results", None, PASSAGE)]                 # the rows of the found ids
+            return [(7, 10, "results", None, PASSAGE, 0)]              # the rows of the found ids (+ position)
 
         async def scalars(self, query):
             self.scalar_calls += 1
@@ -325,7 +325,8 @@ async def test_each_part_is_focused_by_the_authors_it_names_and_adds_to_the_whol
     calls = []
 
     class Retrieval:
-        async def search(self, text, ids, k=8, notes=None, timings=None, snippets=False):
+        async def search(self, text, ids, k=8, notes=None, timings=None, snippets=False, dynamic=False,
+                         rerank=False):
             calls.append((text, sorted(ids), k))
             base = 100 if "HMB" in text and "Brose" not in text else 0
             return [Hit(chunk_id=base + i, paper_id=ids[0], kind="results", title=None, text="t", score=1.0)

@@ -9,6 +9,14 @@ retrieval and the real answer step, and measures:
     answered_correctly    answerable questions answered AND citing an expected paper
     declined_correctly    unanswerable questions declined (answered=false), not guessed
     quotes_ok             answer sentences whose quote AND numbers passed the code check
+  4 Dec 2026, for questions with `mentions` (the fact itself, e.g. "5 g"): the paper-level metrics above can't see
+  a right paper with a wrong number, or the right paper's wrong passage
+    evidence_recall       the fact is in a passage OF AN EXPECTED PAPER that was sent to the LLM
+    facts_correct         answered, citing an expected paper, AND the answer states the fact
+    passages / chars      sent to the LLM per question (what more passages or small-to-big cost, next to tokens)
+
+The passages come from the app's own Ask search (AskService._search: per-paper cap, two-part questions, and the
+dynamic k / small-to-big settings), k = --k or the Short answer's 8.
 """
 
 import re
@@ -17,27 +25,51 @@ from app.common.timing import Timings
 from app.evals.cases import EvalCase, db_ids
 from app.evals.labels import GOLD_DIR, read_yaml
 from app.evals.runner import Services, SuiteResult, suite
-from app.services.ask_service import focus
+from app.domain.schemas import Answer
+from app.services.ask_service import PASSAGES
 
 ASK = GOLD_DIR / "ask.yaml"
+EXTRA = GOLD_DIR / "ask_extra.yaml"          # more questions with facts (4 Dec 2026), asked by the same suite
+
+
+def ask_gold() -> list[dict]:
+    return [q for path in (ASK, EXTRA) for q in (read_yaml(path) or {}).get("questions", [])]
 
 
 @suite("ask")
 async def ask(cases: list[EvalCase], services: Services) -> SuiteResult:
+    return await _ask(cases, services, answer=True)
+
+
+@suite("ask-retrieval")
+async def ask_retrieval(cases: list[EvalCase], services: Services) -> SuiteResult:
+    """The ask suite's search half only, NO LLM call: evidence_recall, retrieval_recall and passages/chars per
+    question. Free, so settings (k, refill, dynamic k, neighbours) can be compared before paying for answers."""
+    metrics, details = await _ask(cases, services, answer=False)
+    keep = ("questions", "retrieval_recall", "evidence_recall", "passages_per_question", "chars_per_question")
+    return {k: v for k, v in metrics.items() if k in keep}, [d for d in details if not d.startswith(("WRONG", "FACT MISSED"))]
+
+
+async def _ask(cases: list[EvalCase], services: Services, answer: bool) -> SuiteResult:
+    answer_it = answer
     if services.asker is None:
         raise ValueError("the ask suite needs the ask service")
-    gold = (read_yaml(ASK) or {}).get("questions", [])
+    k = services.ask_k or PASSAGES
     by_name = {c.name: c for c in cases}
     found = answerable = right = unanswerable = declined = sentences = sentences_ok = 0
-    details = []
-    for q in gold:
+    with_facts = evidence = facts = passages = chars = asked = 0
+    details = [f"SETTINGS · k={k} · {services.asker.passages}"]
+    for q in ask_gold():
         case = by_name.get(q["case"])
         if case is None:
             continue
         ids = db_ids(case)                                         # frozen keys -> today's database ids
         papers = {ids[p.key]: (i, p.label) for i, p in enumerate(case.papers, start=1)}
-        hits = await services.asker.retrieval.search(q["question"], focus(q["question"], papers), k=8)
-        answer = await services.asker._answer(q["question"], hits, papers, [])
+        hits = await services.asker._search(q["question"], q["question"], papers, k, [], Timings())
+        answer = await services.asker._answer(q["question"], hits, papers, []) if answer_it else Answer(answered=False)
+        asked += 1
+        passages += len(hits)
+        chars += sum(len(h.text) for h in hits)
         expect = {ids.get(k, k) for k in q.get("expect") or []}
         cited = {p.citation.paper_id for p in answer.parts if p.citation}
         sentences += len(answer.parts)
@@ -49,6 +81,18 @@ async def ask(cases: list[EvalCase], services: Services) -> SuiteResult:
             found += hit
             ok = answer.answered and bool(expect & cited)
             right += ok
+            text = " ".join(p.text for p in answer.parts)
+            if q.get("mentions"):
+                with_facts += 1
+                seen = any(h.paper_id in expect and mentioned(h.text, q["mentions"]) for h in hits)
+                stated = ok and mentioned(text, q["mentions"])
+                evidence += seen
+                facts += stated
+                if not seen:
+                    details.append(f"FACT NOT SENT · {tag} · {len(hits)} passages, none of the expected papers' "
+                                   f"has {q['mentions']}")
+                elif not stated:
+                    details.append(f"FACT MISSED · {tag} → {text[:160]}")
             if not hit:
                 details.append(f"NOT RETRIEVED · {tag}")
             elif not ok:
@@ -63,7 +107,9 @@ async def ask(cases: list[EvalCase], services: Services) -> SuiteResult:
     share = lambda a, b: a / b if b else 0.0                       # noqa: E731
     return {"questions": float(answerable + unanswerable), "retrieval_recall": share(found, answerable),
             "answered_correctly": share(right, answerable), "declined_correctly": share(declined, unanswerable),
-            "quotes_ok": share(sentences_ok, sentences), "sentences_per_answer": share(sentences, answerable + unanswerable)}, details
+            "evidence_recall": share(evidence, with_facts), "facts_correct": share(facts, with_facts),
+            "quotes_ok": share(sentences_ok, sentences), "sentences_per_answer": share(sentences, answerable + unanswerable),
+            "passages_per_question": share(passages, asked), "chars_per_question": share(chars, asked)}, details
 
 
 @suite("ask-agent")

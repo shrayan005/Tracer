@@ -1,0 +1,123 @@
+how_to: 'More questions for the ask suite (4 Dec 2026), same fields as ask.yaml, all with mentions (the fact). Most
+  are about FULL-TEXT papers, so the right passage must be picked among many (ask.yaml is mostly abstracts). evidence
+  = the chunk ids that hold the fact and quote = the text, both as indexed on 4 Dec (bge-small, chunker 1): a
+  re-index changes chunk ids, the mentions check does not depend on them.'
+labeled_by: claude (a labelling agent; every quote and mentions pattern checked against the stored passages)
+reviewed: false
+questions:
+- case: creatine
+  question: In postmenopausal women doing a year of resistance training, how much femoral neck bone mineral density was lost with creatine compared with placebo?
+  expect: [2737]
+  mentions: ['re:\b1\.2 ?%']
+  evidence: [14833]
+  quote: "Women given 0.1 grams/kg/day of CrM lost 1.2% bone mineral density at the femoral neck compared to those on placebo who lost 3.9% [111]."
+- case: creatine
+  question: How much does the likelihood of reporting a fall go up for every unit decrease in muscle density in older adults?
+  expect: [2737]
+  mentions: ['re:\b17 ?%']
+  evidence: [14828]
+  quote: "Specifically, for every mg·cm3 decrease in muscle density, there is a 17% increase in the likelihood of reporting a fall in older adults [105]."
+- case: creatine
+  question: Which medications are known to interact with creatine, possibly raising serum levels of the drug and creatinine in older patients?
+  expect: [2737]
+  mentions: ['pemetrexed', 'entecavir', 'cimetidine', 'trimethoprim', 'probenecid']
+  evidence: [14900]
+  quote: "Interestingly, CrM has been shown to interact with several pharmaceutical agents, including pemetrexed, entecavir, cimetidine, trimethoprim, and probenecid, as indexed in DDInter, a comprehensive database dedicated to drug interactions."
+- case: creatine
+  question: How much higher was the risk of angina pectoris in older adults with low dietary creatine intake?
+  expect: [2737]
+  mentions: ['re:2\.62']
+  evidence: [14904]
+  quote: "Additionally, suboptimal dietary creatine intake ( <1 grams/day) was linked to a 2.62-fold higher risk of angina pectoris and a 2.59-fold higher risk of liver conditions"
+- case: creatine
+  question: What correlation between pre- and post-scores was assumed when estimating the standard deviations of change scores in the meta-analysis of lean tissue mass and chest and leg press strength?
+  expect: [2738]
+  mentions: ['re:\b0\.80?\b']
+  evidence: [14981]
+  quote: "In this equation, we used 0.8 as the assumed correlation between pre- and post-scores."
+- case: creatine
+  question: In which leg muscle do older adults have lower phosphocreatine stores than younger adults?
+  expect: [2738, 2737]
+  mentions: ['vastus lateralis']
+  evidence: [14997, 14824]
+  quote: "when only studies of vastus lateralis were included (ie, studies of gastrocnemius and tibialis anterior were excluded), there was lower intramuscular PCr in the muscles of older adults (p=0.003; Figure 3B). ... Furthermore, there is some evidence that older adults have lower PCr stores in the Vastus lateralis"
+- case: creatine
+  question: How long was the washout between the two intervention periods in the creatine plus HMB crossover trial?
+  expect: [2740]
+  mentions: ['re:\b(3|three)[- ]?weeks?']
+  evidence: [15865]
+  quote: "completed two 6-week intervention periods (CRE + HMB or placebo) separated by a 3-week washout."
+- case: creatine
+  question: How many older adults were pooled in the meta-analysis that searched PubMed and Healthstar for creatine plus resistance training trials?
+  expect: [2746]
+  mentions: ['357']
+  evidence: [15026]
+  quote: "The meta-analysis comprised 357 older adults"
+- case: creatine
+  question: In Brose et al., how long did the resistance exercise program last?
+  expect: [2745]
+  mentions: ['re:\b(14|fourteen)[- ]?(weeks?|wk)']
+  evidence: [15028]
+  quote: "participated in a whole-body resistance exercise program 3 days per week for 14 weeks"
+- case: creatine
+  question: Does creatine supplementation raise blood pressure in older adults?
+  expect: []
+  answerable: false
+- case: triceps
+  question: How many muscles were included in the actuator set of the OpenSim upper-limb model used to compare the triceps heads?
+  expect: [16]
+  mentions: ['re:\b29\b']
+  evidence: [15287]
+  quote: "The actuator set comprised 29 muscles crossing the glenohumeral and elbow joints."
+- case: triceps
+  question: At what elbow angle did all three triceps heads reach their maximum muscle force during elbow extension at different shoulder elevations?
+  expect: [16]
+  mentions: ['re:\b110\b']
+  evidence: [15294]
+  quote: "With regard to muscle force, all heads of the TB showed a maximum point at 110° and showed a downward trend when the elbow was extended more than 85°."
+- case: triceps
+  question: By how much did elbow extension 1-RM increase after six weeks of cable overhead extension training?
+  expect: [1852]
+  mentions: ['re:\b44\.5', 're:\b4[45] ?%']
+  evidence: [15903]
+  quote: "Elbow extension 1-RM increased significantly by 40.1 ± 21.3% (from 14.86 ± 2.2 kg to 20.83 ± 4.8 kg, p = 0.001) and 44.5 ± 20.1% (from 8.56 ± 2.7 kg to 12.08 ± 3.0 kg, p = 0.000) after S and L training, respectively"
+- case: triceps
+  question: In the short fascicle length training, at what elbow angle did each cable push-down repetition end?
+  expect: [1852]
+  mentions: ['re:\b170(?!\d)']
+  evidence: [15888]
+  quote: "The cable push-downs started with the elbow at 90_◦_ and ended at 170_◦_ (180_◦_ : full extension)."
+- case: triceps
+  question: What was the maximal isometric elbow extension torque at 90 degrees in the study comparing EMG-force relationships of the triceps heads at 60, 90 and 120 degrees?
+  expect: [19]
+  mentions: ['re:22\.1', 're:21\.4']
+  evidence: [15423, 15414]
+  quote: "MVC torque were 20.2 ± 2.7 Nm, 22.1 ± 2.8 Nm, and 18.6 ± 2.3 Nm at joint angles of 60˚, 90˚ and 120˚, respectively."
+- case: triceps
+  question: What percentage of type I fibers does the triceps brachii contain?
+  expect: [19]
+  mentions: ['re:32\.5']
+  evidence: [15432]
+  quote: "There seems to be no difference in muscle fiber composition between the TB (32.5% type I fibers) and vastus lateralis (37.8% type I fibers)."
+- case: triceps
+  question: Which guidelines were followed for placing surface EMG electrodes on the triceps heads?
+  expect: [16, 19]
+  mentions: ['SENIAM', 're:non-?invasive assessment of muscles']
+  evidence: [15288, 15416]
+  quote: "Electrodes were then positioned according to the European recommendations for Surface Electromyography for Non-Invasive Assessment of Muscles (SENIAM)20 ... The electrodes for the TB-Lat, and TB-Long were placed in accordance with the locations recommended by the Surface electromyography for the Non-Invasive Assessment of Muscles (SENIAM) [25]"
+- case: triceps
+  question: How large is the varus torque at the elbow near maximum shoulder external rotation during baseball pitching?
+  expect: [1829]
+  mentions: ['re:\b120 ?N']
+  evidence: [15920]
+  quote: "A varus torque of 120 Nm, acting to resist valgus stress, occurred near the time of maximum shoulder external rotation."
+- case: triceps
+  question: In a 10-week triceps resistance-training program, after how many weeks did fatigue rate and strength decrease stop changing?
+  expect: [67]
+  mentions: ['re:\b(4|four)[- ]?weeks?']
+  evidence: [15922]
+  quote: "The FR and DS trends showed specific functions, which reached a plateau after 4 weeks of training"
+- case: triceps
+  question: Does the close-grip bench press activate the triceps more than a standard-grip bench press?
+  expect: []
+  answerable: false

@@ -1,0 +1,56 @@
+{
+ "suite": "ask",
+ "run_id": 1796375418,
+ "started_at": "2026-12-04T09:10:18.530683Z",
+ "seconds": 139.8,
+ "cases": [
+  "creatine",
+  "triceps"
+ ],
+ "settings": {
+  "analysis_version": "r1-fa3beafcb6",
+  "judge": "groq",
+  "provider_order": "groq,gemini,openrouter",
+  "routes": "analyze->gemini,chat->gemini,connect->groq,draft->gemini,draft_light->groq,gaps->gemini,read->gemini,summarize->gemini",
+  "groq_model": "openai/gpt-oss-120b",
+  "gemini_model": "gemini-3.5-flash-lite",
+  "results_per_query": "15",
+  "prefilter_keep": "60",
+  "retrieval": "rerank=False/reorder=True refill=False dynamic_k=False neighbors=0x3"
+ },
+ "metrics": {
+  "questions": 33.0,
+  "retrieval_recall": 1.0,
+  "answered_correctly": 0.8275862068965517,
+  "declined_correctly": 1.0,
+  "evidence_recall": 0.8275862068965517,
+  "facts_correct": 0.7931034482758621,
+  "quotes_ok": 0.96875,
+  "sentences_per_answer": 0.9696969696969697,
+  "passages_per_question": 7.666666666666667,
+  "chars_per_question": 6836.545454545455
+ },
+ "details": [
+  "SETTINGS · k=8 · AskPassages(dynamic_max=None, neighbor_top=3, neighbor_window=0)",
+  "FACT NOT SENT · creatine · Did creatine combined with HMB improve strength in older adults? · 8 passages, none of the expected papers' has ['re:improv']",
+  "WRONG/NO ANSWER · creatine · Did creatine combined with HMB improve strength in older adults? → answered=False, cited []",
+  "FLAG · creatine · How much did lean tissue mass increase with creatine in the meta-analy · number not in the passage: 22",
+  "FACT NOT SENT · creatine · Did resistance training with creatine change malondialdehyde or other  · 8 passages, none of the expected papers' has ['re:decreas|reduc|lower']",
+  "FACT NOT SENT · triceps · Did a few days of training change triceps muscle thickness? · 8 passages, none of the expected papers' has ['re:\\\\bno (significant )?(change|effect|interaction|main effect)', 're:did not (significantly )?change', 're:not (significantly )?change', 're:\\\\bunchanged']",
+  "FACT MISSED · triceps · At what elbow angle did all three triceps heads reach their maximum mu → ",
+  "WRONG/NO ANSWER · triceps · At what elbow angle did all three triceps heads reach their maximum mu → answered=False, cited []",
+  "FACT NOT SENT · triceps · By how much did elbow extension 1-RM increase after six weeks of cable · 8 passages, none of the expected papers' has ['re:\\\\b44\\\\.5', 're:\\\\b4[45] ?%']",
+  "WRONG/NO ANSWER · triceps · By how much did elbow extension 1-RM increase after six weeks of cable → answered=False, cited []",
+  "FACT MISSED · triceps · In the short fascicle length training, at what elbow angle did each ca → ",
+  "WRONG/NO ANSWER · triceps · In the short fascicle length training, at what elbow angle did each ca → answered=False, cited []",
+  "FACT NOT SENT · triceps · What was the maximal isometric elbow extension torque at 90 degrees in · 8 passages, none of the expected papers' has ['re:22\\\\.1', 're:21\\\\.4']",
+  "WRONG/NO ANSWER · triceps · What was the maximal isometric elbow extension torque at 90 degrees in → answered=False, cited []"
+ ],
+ "cost": {
+  "chat · gemini": {
+   "calls": 33,
+   "tokens": 82499,
+   "seconds": 124.209
+  }
+ }
+}
