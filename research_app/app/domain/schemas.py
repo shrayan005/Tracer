@@ -25,6 +25,10 @@ from app.domain.analysis import (  # noqa: F401
     ConnectionMember, Connection,
     GapWriteUp, SharedLimitation, EvidenceGaps,
 )
+from app.domain.ideas import (  # noqa: F401
+    EvidenceKind, IdeaKind, IdeaDesign, EvidenceItem, IdeaDraft, IdeaDrafts, SimilarWork, GuideStep, SampleSize,
+    IdeaGuide, ResearchIdea, TopicIdeas,
+)
 from app.domain.reports import (  # noqa: F401
     ReportPaper, SearchAgentRound, ResearchReport, SectionInfo, DocumentInfo, PaperDetail, TopicSummary,
 )

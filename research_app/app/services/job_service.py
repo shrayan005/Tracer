@@ -58,7 +58,7 @@ log = get_logger(__name__)
 Enqueue = Callable[..., Awaitable[None]]            # put a job id on a queue: (job_id, queue=..., defer_s=...)
 MAX_PREPARE_TRIES = 6        # preparing for questions continues by itself at most this many times
 PREPARE_MARGIN_S = 60        # stop preparing this long before the job's time limit (save + queue the rest)
-KINDS = ("research", "analyze", "index", "upload", "draft")
+KINDS = ("research", "analyze", "index", "upload", "draft", "ideas")
 ACTIVE = ("queued", "running")
 UPLOAD_QUEUE_KINDS = ("upload",)         # these run on the "uploads" queue; all other kinds on "main"
 
@@ -250,9 +250,10 @@ class JobService:
 
     # ---------- what the worker does ----------
 
-    async def run(self, job_id: int, research, uploads=None, drafts=None) -> None:
+    async def run(self, job_id: int, research, uploads=None, drafts=None, ideas=None) -> None:
         """Run one queued job to the end. Never raises for a failed run: the failure is saved on the job.
-        `uploads` (an UploadProcessor) runs 'upload' jobs; `drafts` (a DraftService) runs 'draft' jobs."""
+        `uploads` (an UploadProcessor) runs 'upload' jobs; `drafts` (a DraftService) runs 'draft' jobs;
+        `ideas` (an IdeaService) runs 'ideas' jobs."""
         async with self.unit_of_work() as session:
             job = await JobRepository(session).mark_running(job_id)
             if job is None:
@@ -267,7 +268,7 @@ class JobService:
             # the job's timeline: every span opened while it runs (stages, LLM calls, waits) nests under this one
             with trace_job(f"job {kind}", job_id=job_id, user_id=user_id) as timeline:
                 try:
-                    topic_id = await self._run_kind(job_id, kind, params, user_id, research, uploads, drafts,
+                    topic_id = await self._run_kind(job_id, kind, params, user_id, research, uploads, drafts, ideas,
                                                     say, started)
                     async with self.unit_of_work() as session:
                         await JobRepository(session).finish(job_id, topic_id)
@@ -285,7 +286,7 @@ class JobService:
                 await self._save_timeline(job_id, timeline.spans)
 
     async def _run_kind(self, job_id: int, kind: str, params: dict, user_id: int, research, uploads, drafts,
-                        say: Progress, started: float) -> int:
+                        ideas, say: Progress, started: float) -> int:
         """The work of one job, by kind. Returns the topic the job belongs to."""
         # every LLM call: its job (cost) and user (budget); a long wait anywhere inside: a progress line (announce)
         with run_scope(job_id), user_scope(user_id), progress_scope(say):
@@ -314,9 +315,14 @@ class JobService:
                     extra = ({k: params.get(k) for k in ("section", "instruction", "custom")}
                              if params["stage"] == "revise" else {})
                     await drafts.run_stage(params["draft_id"], params["stage"], say, **extra)
+                case "ideas":                                # research ideas for an analysed topic (1 LLM call)
+                    if ideas is None:
+                        raise JobError("this worker can't suggest research ideas (no IdeaService)")
+                    topic_id = params["topic_id"]
+                    await ideas.generate(topic_id, user_id, say, refresh=bool(params.get("refresh")))
                 case _:                                      # never guess (it used to fall through to analyze)
                     raise ValueError(f"unknown job kind {kind!r} (known: {', '.join(KINDS)})")
-            if kind not in ("upload", "draft") and getattr(research, "indexer", None) is not None:   # now prepare
+            if kind not in ("upload", "draft", "ideas") and getattr(research, "indexer", None) is not None:   # now prepare
                 left = self.job_timeout_s - (time.monotonic() - started) - PREPARE_MARGIN_S
                 await self._prepare(research, topic_id, user_id, say, int(params.get("attempt", 0)), left)
         return topic_id

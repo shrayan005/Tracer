@@ -760,6 +760,109 @@
     }
    }
   },
+  "/api/topics/{topic_id}/ideas": {
+   "post": {
+    "tags": [
+     "topics"
+    ],
+    "summary": "Suggest Ideas",
+    "description": "Queue research ideas (new studies + how-to guides) for an ANALYSED topic: 404 if it isn't yours, 409 if it\nhas no results or no analysis yet (ideas build on its gaps and connections).",
+    "operationId": "suggest_ideas_api_topics__topic_id__ideas_post",
+    "parameters": [
+     {
+      "name": "topic_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "title": "Topic Id"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "anyOf": [
+         {
+          "$ref": "#/components/schemas/IdeasRequest"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "title": "Request"
+       }
+      }
+     }
+    },
+    "responses": {
+     "202": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/JobInfo"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/topics/{topic_id}/ideas.md": {
+   "get": {
+    "tags": [
+     "topics"
+    ],
+    "summary": "Get Ideas Markdown",
+    "description": "The research ideas with their guides, as a Markdown file (404 if none were made yet).",
+    "operationId": "get_ideas_markdown_api_topics__topic_id__ideas_md_get",
+    "parameters": [
+     {
+      "name": "topic_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "title": "Topic Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "text/plain": {
+        "schema": {
+         "type": "string"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/api/topics/{topic_id}/ask": {
    "post": {
     "tags": [
@@ -3412,6 +3515,55 @@
     "title": "EvidenceGaps",
     "description": "What this body of evidence is missing: found by code, optionally written up by the LLM."
    },
+   "EvidenceItem": {
+    "properties": {
+     "id": {
+      "type": "string",
+      "title": "Id"
+     },
+     "kind": {
+      "type": "string",
+      "enum": [
+       "gap",
+       "limitation",
+       "disagreement",
+       "single_study",
+       "future_work"
+      ],
+      "title": "Kind"
+     },
+     "text": {
+      "type": "string",
+      "title": "Text"
+     },
+     "papers": {
+      "items": {
+       "type": "integer"
+      },
+      "type": "array",
+      "title": "Papers"
+     },
+     "quote": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Quote"
+     }
+    },
+    "type": "object",
+    "required": [
+     "id",
+     "kind",
+     "text"
+    ],
+    "title": "EvidenceItem",
+    "description": "One fact from the topic, found by CODE, with an id the LLM must cite."
+   },
    "Fact": {
     "properties": {
      "value": {
@@ -3494,6 +3646,24 @@
     "title": "GapWriteUp",
     "description": "What the LLM writes from the counted facts (it may not add gaps or numbers)."
    },
+   "GuideStep": {
+    "properties": {
+     "title": {
+      "type": "string",
+      "title": "Title"
+     },
+     "detail": {
+      "type": "string",
+      "title": "Detail"
+     }
+    },
+    "type": "object",
+    "required": [
+     "title",
+     "detail"
+    ],
+    "title": "GuideStep"
+   },
    "HTTPValidationError": {
     "properties": {
      "detail": {
@@ -3531,6 +3701,87 @@
      "components"
     ],
     "title": "HealthReport"
+   },
+   "IdeaGuide": {
+    "properties": {
+     "design_label": {
+      "type": "string",
+      "title": "Design Label"
+     },
+     "reporting_guideline": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Reporting Guideline"
+     },
+     "steps": {
+      "items": {
+       "$ref": "#/components/schemas/GuideStep"
+      },
+      "type": "array",
+      "title": "Steps"
+     },
+     "from_papers": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "From Papers"
+     },
+     "outcomes_measured": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Outcomes Measured"
+     },
+     "report_checklist": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Report Checklist"
+     },
+     "sample_size": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/SampleSize"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "reading": {
+      "items": {
+       "type": "integer"
+      },
+      "type": "array",
+      "title": "Reading"
+     }
+    },
+    "type": "object",
+    "required": [
+     "design_label"
+    ],
+    "title": "IdeaGuide",
+    "description": "How to do the study: built by CODE from design templates and the linked papers' counted facts."
+   },
+   "IdeasRequest": {
+    "properties": {
+     "refresh": {
+      "type": "boolean",
+      "title": "Refresh",
+      "default": false
+     }
+    },
+    "type": "object",
+    "title": "IdeasRequest"
    },
    "JobDetails": {
     "properties": {
@@ -3575,7 +3826,8 @@
        "analyze",
        "index",
        "upload",
-       "draft"
+       "draft",
+       "ideas"
       ],
       "title": "Kind"
      },
@@ -4696,6 +4948,139 @@
     "title": "ReportPaper",
     "description": "One selected paper with everything the report shows about it."
    },
+   "ResearchIdea": {
+    "properties": {
+     "title": {
+      "type": "string",
+      "title": "Title",
+      "description": "short name for the study, under 12 words"
+     },
+     "question": {
+      "type": "string",
+      "title": "Question",
+      "description": "ONE testable research question"
+     },
+     "kind": {
+      "type": "string",
+      "enum": [
+       "replicate",
+       "resolve_disagreement",
+       "new_population",
+       "longer_study",
+       "better_method",
+       "pool_evidence",
+       "new_question"
+      ],
+      "title": "Kind",
+      "description": "what the study does for the evidence"
+     },
+     "based_on": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "minItems": 1,
+      "title": "Based On",
+      "description": "ids of the evidence items it builds on, e.g. ['G1','C2']"
+     },
+     "population": {
+      "type": "string",
+      "title": "Population",
+      "description": "who or what to study"
+     },
+     "intervention": {
+      "type": "string",
+      "title": "Intervention",
+      "description": "what is changed, given or compared (the factor)"
+     },
+     "comparison": {
+      "type": "string",
+      "title": "Comparison",
+      "description": "what it is compared with (control, other condition, other group)"
+     },
+     "outcomes": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "maxItems": 5,
+      "minItems": 1,
+      "title": "Outcomes",
+      "description": "what to measure"
+     },
+     "design": {
+      "type": "string",
+      "enum": [
+       "randomized_trial",
+       "crossover_trial",
+       "cohort",
+       "cross_sectional",
+       "lab_experiment",
+       "systematic_review",
+       "meta_analysis",
+       "benchmark",
+       "qualitative",
+       "other"
+      ],
+      "title": "Design",
+      "description": "the study design that best answers the question"
+     },
+     "why": {
+      "type": "string",
+      "title": "Why",
+      "description": "1-2 sentences: which evidence items make this study needed"
+     },
+     "search_query": {
+      "type": "string",
+      "title": "Search Query",
+      "description": "4-8 keywords to search the literature for this exact study"
+     },
+     "guide": {
+      "$ref": "#/components/schemas/IdeaGuide"
+     },
+     "similar": {
+      "items": {
+       "$ref": "#/components/schemas/SimilarWork"
+      },
+      "type": "array",
+      "title": "Similar"
+     },
+     "possibly_done": {
+      "type": "boolean",
+      "title": "Possibly Done",
+      "default": false
+     },
+     "novelty_checked": {
+      "type": "boolean",
+      "title": "Novelty Checked",
+      "default": false
+     },
+     "flags": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Flags"
+     }
+    },
+    "type": "object",
+    "required": [
+     "title",
+     "question",
+     "kind",
+     "based_on",
+     "population",
+     "intervention",
+     "comparison",
+     "outcomes",
+     "design",
+     "why",
+     "search_query",
+     "guide"
+    ],
+    "title": "ResearchIdea",
+    "description": "An idea that passed code's checks, with its guide and any similar published work."
+   },
    "ResearchPlan": {
     "properties": {
      "field": {
@@ -4835,6 +5220,16 @@
       "type": "array",
       "title": "Synthesis Flags"
      },
+     "ideas": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/TopicIdeas"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
      "search_agent": {
       "items": {
        "$ref": "#/components/schemas/SearchAgentRound"
@@ -4887,6 +5282,64 @@
     ],
     "title": "ResearchRequest",
     "description": "Length limits stop empty topics and pasted essays (prompt-injection hygiene)."
+   },
+   "SampleSize": {
+    "properties": {
+     "per_group": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Per Group"
+     },
+     "total": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Total"
+     },
+     "effect_size": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Effect Size"
+     },
+     "source": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Source"
+     },
+     "note": {
+      "type": "string",
+      "title": "Note"
+     }
+    },
+    "type": "object",
+    "required": [
+     "note"
+    ],
+    "title": "SampleSize",
+    "description": "A sample size computed by CODE from an effect size a linked paper reports (never by the LLM)."
    },
    "SearchAgentRound": {
     "properties": {
@@ -5029,6 +5482,63 @@
      "papers"
     ],
     "title": "SharedLimitation"
+   },
+   "SimilarWork": {
+    "properties": {
+     "title": {
+      "type": "string",
+      "title": "Title"
+     },
+     "year": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Year"
+     },
+     "doi": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Doi"
+     },
+     "url": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Url"
+     },
+     "similarity": {
+      "type": "number",
+      "title": "Similarity"
+     },
+     "in_topic": {
+      "type": "boolean",
+      "title": "In Topic",
+      "default": false
+     }
+    },
+    "type": "object",
+    "required": [
+     "title",
+     "similarity"
+    ],
+    "title": "SimilarWork",
+    "description": "A published paper that looks like the proposed study (found by search, scored by a local cross-encoder)."
    },
    "SummarizedPaper": {
     "properties": {
@@ -5231,6 +5741,52 @@
     ],
     "title": "TimelineSummary",
     "description": "Where a job's time went. Spans run at the same time (parallel searches, two LLM calls at once), so the\n*_ms totals are the UNION of their intervals: \"seconds with at least one X going on\", never more than\ntotal_ms."
+   },
+   "TopicIdeas": {
+    "properties": {
+     "version": {
+      "type": "string",
+      "title": "Version"
+     },
+     "created_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Created At"
+     },
+     "evidence": {
+      "items": {
+       "$ref": "#/components/schemas/EvidenceItem"
+      },
+      "type": "array",
+      "title": "Evidence"
+     },
+     "ideas": {
+      "items": {
+       "$ref": "#/components/schemas/ResearchIdea"
+      },
+      "type": "array",
+      "title": "Ideas"
+     },
+     "dropped": {
+      "type": "integer",
+      "title": "Dropped",
+      "default": 0
+     },
+     "flags": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Flags"
+     }
+    },
+    "type": "object",
+    "required": [
+     "version",
+     "created_at"
+    ],
+    "title": "TopicIdeas",
+    "description": "A topic's research ideas (stored in topic_syntheses.ideas)."
    },
    "TopicSummary": {
     "properties": {

@@ -92,6 +92,10 @@ plan (LLM) → search (OpenAlex, Europe PMC, arXiv, Semantic Scholar) → merge 
 
 ask:  question → meaning search (pgvector) + keyword search (Postgres full text) → merged (RRF), ≤3 per paper
       → LLM answers from 8 passages only → CODE checks each sentence's passage, quote and numbers → saved chat
+
+ideas (on request, docs/research_ideas.md): numbered evidence (CODE: gaps, disagreements, single-study results,
+      authors' future-work sentences) → ONE LLM call proposes studies citing evidence ids → CODE checks ids/numbers,
+      merges duplicates → OpenAlex + local cross-encoder: similar published work → CODE builds the how-to guide
 ```
 A research job takes ~1.5–2 min, ready for questions included (measured 3 Dec 2026: 95–102 s on new topics;
 `cli jobs timeline <id>` shows where the time went). Embeddings run on this machine's CPU (FastEmbed
@@ -104,6 +108,7 @@ reused by every topic and user.
 | `POST /api/auth/register · login · logout`, `GET /api/auth/me` | email + password; session in an httpOnly cookie |
 | `POST /api/research` → job · `GET /api/jobs[/{id}]` · `POST /api/jobs/{id}/retry` · `GET /api/usage` | background work, live progress, daily budget |
 | `GET /api/topics[/{id}]` · `/report.md` · `/papers/{rank}` · `POST /api/topics/{id}/analyze` | results |
+| `POST /api/topics/{id}/ideas` → job · `GET /api/topics/{id}/ideas.md` | research ideas + how-to guides (the ideas come with the report) |
 | `POST /api/topics/{id}/ask` · `GET /readiness` · `POST /prepare` · `GET/DELETE /api/chats[/{id}]` | questions + chats |
 | `GET /api/search?q=` | passages across your papers (no LLM) |
 | `POST /api/topics/{id}/ask/stream` · `GET /api/jobs/{id}/events` · `/uploads/events` | the same, live (Server-Sent Events) |
@@ -125,6 +130,7 @@ Errors are the same everywhere: 401 not logged in · 404 missing **or another us
 | `SCREEN_MODE` / `READ_ABSTRACT_BATCH` | score / 1 | Screen v2 (`criteria`: answers per inclusion criterion) and Read v2 (abstract-only papers per call); both measured and off, see config.py |
 | `FULLTEXT_SHORTLIST` | 12 | best papers whose free full text is tried; the final pick prefers the ones it could read |
 | `FULLTEXT_ENABLED` · `ANALYSIS_ENABLED` · `INDEX_ENABLED` | true | the optional pipeline stages |
+| `IDEAS_MAX` / `IDEAS_NOVELTY_ENABLED` / `IDEAS_POSSIBLY_DONE` | 5 / true / 7.0 | research ideas: studies asked for, similar-work search, cross-encoder score flagged "close published work" |
 | `UNPAYWALL_EMAIL` | – | required to use Unpaywall (finds legal free copies) |
 | `CORE_API_KEY` · `OPENALEX_FULLTEXT` | – · true | CORE repository full texts (free key from core.ac.uk); OpenAlex's open-access copies as extra links |
 | `ENABLED_SOURCES` / `EUROPEPMC_FULLTEXT` | openalex, arxiv, semantic_scholar / false | search sources; Europe PMC is off (often down) |
@@ -184,6 +190,7 @@ alembic/  evals/gold/ (labels, in git)  evals/cases/ + evals/results/ (git-ignor
 | Questions: right paper retrieved / answered correctly | 100% / 80% | 30 Nov | declines unanswerable ones 100% |
 | Multi-part questions: all parts right, quick / agent | 71% / 86% | 26 Nov | |
 | Meaning search (MRR), local bge-small vs Gemini | 0.75 / 0.83 | 1 Dec | the local model is a bit weaker, but has no quota |
+| Research ideas: dropped by checks / on [R] or [F] evidence | 0 of 10 / 70% | 4 Dec | time travel: grounded 1/9 done later vs brief-only 0/10 (too few to call; docs/research_ideas.md) |
 
 Grounding, appraisal and judge-check were last run before the merged reading call (30 Nov): re-run them.
 

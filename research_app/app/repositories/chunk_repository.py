@@ -57,6 +57,19 @@ class ChunkRepository:
             kinds.setdefault(paper_id, []).append(kind)
         return kinds
 
+    async def texts_of_kinds(self, paper_ids: list[int], kinds: tuple[str, ...]) -> dict[int, list[str]]:
+        """{paper id: the texts of its passages of these section kinds, in reading order} (research ideas)."""
+        if not paper_ids:
+            return {}
+        rows = await self.session.execute(
+            select(PaperChunk.paper_id, PaperChunk.text)
+            .where(PaperChunk.paper_id.in_(paper_ids), PaperChunk.kind.in_(kinds))
+            .order_by(PaperChunk.paper_id, PaperChunk.position))
+        texts: dict[int, list[str]] = {}
+        for paper_id, text in rows:
+            texts.setdefault(paper_id, []).append(text)
+        return texts
+
     async def section(self, paper_id: int, kind: str, limit: int = 4) -> list[PaperChunk]:
         """The first `limit` passages of one section of one paper, in reading order."""
         query = (select(PaperChunk).where(PaperChunk.paper_id == paper_id, PaperChunk.kind == kind)

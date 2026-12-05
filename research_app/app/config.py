@@ -68,7 +68,8 @@ class Settings(BaseSettings):
     # "connect" reasons across ~30 claims at once: the bigger reasoning model (groq) does it far better
     llm_routes: dict[str, list[str]] = {"summarize": ["gemini"], "analyze": ["gemini"], "read": ["gemini"],
                                         "connect": ["groq"], "gaps": ["gemini"], "chat": ["gemini"],
-                                        "draft": ["gemini"], "draft_light": ["groq"]}
+                                        "draft": ["gemini"], "draft_light": ["groq"],
+                                        "ideas": ["groq"]}   # reasons across the whole evidence list, like connect
 
     # --- LLM reliability ---
     llm_timeout_seconds: float = 60
@@ -161,6 +162,20 @@ class Settings(BaseSettings):
     fulltext_enabled: bool = True                 # research: get free full texts for the selected papers
     fulltext_miss_ttl_hours: float = 24           # don't retry papers with no full text for this long
     analysis_enabled: bool = True                 # research: claims, quality, connections, gaps (milestone 5)
+
+    # --- Research ideas (4 Dec 2026): new studies the papers point to + a how-to guide, made on request ---
+    ideas_max: int = 5                            # ideas asked for (one LLM call, purpose "ideas")
+    ideas_novelty_enabled: bool = True            # search OpenAlex per idea: was this study already done?
+    ideas_novelty_results: int = 10               # works compared per idea (local cross-encoder, no LLM)
+    # Cross-encoder score (RERANK_MODEL, idea question vs title + abstract). Measured 4 Dec 2026 on topic 9594
+    # (3 ideas x 10 works, labelled by eye): bge-small cosine gave EVERY on-topic paper 0.84-0.91, so it can't tell
+    # "same topic" from "same study"; the cross-encoder gave the studies that really did idea 1 3.9-6.7, the one
+    # idea nobody did at most 1.5, but a false hit 5.6 (strength in women vs a time trial in women). Second run
+    # (+ topic 10294, 8 ideas): close work scored 7.0-8.6 (a caffeine race study in male AND female cyclists for a
+    # "female cyclists" idea; a meta-analysis in adults >= 50), reviews that only DISCUSS the question 6.2-6.8.
+    # So: >= 2 shown as related work, >= 7 flagged "close published work" (a hint to read it first, not a verdict).
+    ideas_similar_show: float = 2.0
+    ideas_possibly_done: float = 7.0
 
     # --- Questions over your papers (step 7.6) ---
     index_enabled: bool = True                    # research/analyze also prepare passages for questions

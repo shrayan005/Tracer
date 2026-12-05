@@ -8,7 +8,7 @@ from pydantic import BaseModel, Field
 
 # ---------- Background jobs (step 7.1) ----------
 
-JobKind = Literal["research", "analyze", "index", "upload", "draft"]
+JobKind = Literal["research", "analyze", "index", "upload", "draft", "ideas"]
 JobStatus = Literal["queued", "running", "done", "failed"]
 
 

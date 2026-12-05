@@ -38,11 +38,13 @@ class OpenAlexClient:
         self.api_key = api_key
         self.timeout = timeout
 
-    async def search(self, query: str, limit: int = 15) -> list[PaperRecord]:
+    async def search(self, query: str, limit: int = 15, *, year_from: int | None = None) -> list[PaperRecord]:
+        """year_from: only works published that year or later (the research-ideas "time travel" eval)."""
         params = {
             "search": query,
             "per-page": min(limit, 50),
-            "filter": "type:article|review|preprint",   # skip book chapters, datasets, etc.
+            "filter": "type:article|review|preprint"     # skip book chapters, datasets, etc.
+                      + (f",publication_year:>{year_from - 1}" if year_from else ""),
         }
         if self.api_key:
             params["api_key"] = self.api_key

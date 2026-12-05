@@ -12,6 +12,7 @@ import type { Citation } from "../api/types";
 import type { OpenPaper } from "../components/CitationChip";
 import { CitationViewer, citationTarget, type PdfTarget } from "../components/pdf/CitationViewer";
 import { ConnectionsView, GapsView, OverviewView } from "../components/ReportViews";
+import { IdeasView } from "../components/IdeasView";
 import { UploadPanel } from "../components/UploadPanel";
 import { UploadsView } from "../components/UploadsView";
 import { WriteView } from "../components/write/WriteView";
@@ -19,7 +20,7 @@ import type { LayoutContext } from "../layout/AppLayout";
 import { PageHeader } from "../layout/PageHeader";
 import { useOpenTopics } from "../lib/openTopics";
 
-const VIEWS = ["papers", "connections", "map", "gaps", "overview", "ask", "write", "uploads"] as const;
+const VIEWS = ["papers", "connections", "map", "gaps", "overview", "ask", "ideas", "write", "uploads"] as const;
 type View = (typeof VIEWS)[number];
 
 /** One topic: tabs of open topics, its views (incl. your own uploaded PDFs), and the selected paper in the right panel.
@@ -62,6 +63,15 @@ export function TopicPage() {
     setViewing(null);
     setHighlight(null);
     if (r) navigate(`/app/topics/${id}/papers/${r}${suffix}`);
+  };
+  // an idea's "Write as a proposal": the Write tab opens its new-draft form as a research proposal on that question
+  const writeProposal = (focus: string) => {
+    const next = new URLSearchParams(search);
+    next.set("view", "write");
+    next.delete("draft");
+    next.set("new", "research_proposal");
+    next.set("focus", focus.slice(0, 300));
+    setSearch(next);
   };
   const openUpload = (paperId: number) => {
     setViewing(null);
@@ -136,6 +146,7 @@ export function TopicPage() {
             {view === "gaps" && <GapsView report={report} />}
             {view === "overview" && <OverviewView report={report} />}
             {view === "ask" && <AskView key={id} topicId={id} onOpen={openPaper} />}
+            {view === "ideas" && <IdeasView report={report} onOpen={openPaper} onWrite={writeProposal} />}
             {view === "write" && <WriteView key={id} topicId={id} onOpen={openPaper} />}
             {view === "uploads" && <UploadsView key={id} topicId={id} />}
           </div>

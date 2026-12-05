@@ -97,6 +97,15 @@ class TopicRepository:
             row.connections, row.gaps, row.flags = connections, gaps, flags
         await self.session.flush()
 
+    async def save_ideas(self, topic_id: int, ideas: dict) -> None:
+        """Store (or replace) a topic's research ideas. The topic is analysed first, so its synthesis row exists."""
+        row = await self.session.get(TopicSynthesis, topic_id)
+        if row is None:
+            self.session.add(TopicSynthesis(topic_id=topic_id, connections=[], gaps=None, flags=[], ideas=ideas))
+        else:
+            row.ideas = ideas
+        await self.session.flush()
+
     async def get_synthesis(self, topic_id: int) -> TopicSynthesis | None:
         return await self.session.get(TopicSynthesis, topic_id)
 

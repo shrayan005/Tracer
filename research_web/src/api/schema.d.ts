@@ -386,6 +386,47 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/topics/{topic_id}/ideas": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Suggest Ideas
+         * @description Queue research ideas (new studies + how-to guides) for an ANALYSED topic: 404 if it isn't yours, 409 if it
+         *     has no results or no analysis yet (ideas build on its gaps and connections).
+         */
+        post: operations["suggest_ideas_api_topics__topic_id__ideas_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/topics/{topic_id}/ideas.md": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Ideas Markdown
+         * @description The research ideas with their guides, as a Markdown file (404 if none were made yet).
+         */
+        get: operations["get_ideas_markdown_api_topics__topic_id__ideas_md_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/topics/{topic_id}/ask": {
         parameters: {
             query?: never;
@@ -1040,6 +1081,35 @@ export interface components {
             pdf: boolean;
         };
         /**
+         * CitationLink
+         * @description One selected paper of a topic citing another (the paper map's grey arrows).
+         */
+        CitationLink: {
+            /** Citing */
+            citing: number;
+            /** Cited */
+            cited: number;
+        };
+        /**
+         * CitationLinks
+         * @description Who cites whom among a topic's selected papers (OpenAlex reference lists). `checked` = papers whose
+         *     reference list could be read (no OpenAlex id: not checked); `available` is False when OpenAlex failed.
+         */
+        CitationLinks: {
+            /** Links */
+            links?: components["schemas"]["CitationLink"][];
+            /**
+             * Checked
+             * @default 0
+             */
+            checked: number;
+            /**
+             * Available
+             * @default true
+             */
+            available: boolean;
+        };
+        /**
          * Claim
          * @description One result of a study, written so it can be compared with other papers' results.
          */
@@ -1087,35 +1157,6 @@ export interface components {
              * @default
              */
             detail: string;
-        };
-        /**
-         * CitationLink
-         * @description One selected paper of a topic citing another (the paper map's grey arrows).
-         */
-        CitationLink: {
-            /** Citing */
-            citing: number;
-            /** Cited */
-            cited: number;
-        };
-        /**
-         * CitationLinks
-         * @description Who cites whom among a topic's selected papers (OpenAlex reference lists). `checked` = papers whose
-         *     reference list could be read (no OpenAlex id: not checked); `available` is False when OpenAlex failed.
-         */
-        CitationLinks: {
-            /** Links */
-            links?: components["schemas"]["CitationLink"][];
-            /**
-             * Checked
-             * @default 0
-             */
-            checked: number;
-            /**
-             * Available
-             * @default true
-             */
-            available: boolean;
         };
         /**
          * ConnectedApp
@@ -1470,6 +1511,25 @@ export interface components {
             /** Flags */
             flags?: string[];
         };
+        /**
+         * EvidenceItem
+         * @description One fact from the topic, found by CODE, with an id the LLM must cite.
+         */
+        EvidenceItem: {
+            /** Id */
+            id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "gap" | "limitation" | "disagreement" | "single_study" | "future_work";
+            /** Text */
+            text: string;
+            /** Papers */
+            papers?: number[];
+            /** Quote */
+            quote?: string | null;
+        };
         /** Fact */
         Fact: {
             /**
@@ -1515,6 +1575,13 @@ export interface components {
              */
             next_studies?: string[];
         };
+        /** GuideStep */
+        GuideStep: {
+            /** Title */
+            title: string;
+            /** Detail */
+            detail: string;
+        };
         /** HTTPValidationError */
         HTTPValidationError: {
             /** Detail */
@@ -1529,6 +1596,35 @@ export interface components {
             status: "ok" | "degraded";
             /** Components */
             components: components["schemas"]["ComponentHealth"][];
+        };
+        /**
+         * IdeaGuide
+         * @description How to do the study: built by CODE from design templates and the linked papers' counted facts.
+         */
+        IdeaGuide: {
+            /** Design Label */
+            design_label: string;
+            /** Reporting Guideline */
+            reporting_guideline?: string | null;
+            /** Steps */
+            steps?: components["schemas"]["GuideStep"][];
+            /** From Papers */
+            from_papers?: string[];
+            /** Outcomes Measured */
+            outcomes_measured?: string[];
+            /** Report Checklist */
+            report_checklist?: string[];
+            sample_size?: components["schemas"]["SampleSize"] | null;
+            /** Reading */
+            reading?: number[];
+        };
+        /** IdeasRequest */
+        IdeasRequest: {
+            /**
+             * Refresh
+             * @default false
+             */
+            refresh: boolean;
         };
         /**
          * JobDetails
@@ -1553,7 +1649,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "research" | "analyze" | "index" | "upload" | "draft";
+            kind: "research" | "analyze" | "index" | "upload" | "draft" | "ideas";
             /** Params */
             params: {
                 [key: string]: unknown;
@@ -1966,6 +2062,84 @@ export interface components {
             pdf: boolean;
         };
         /**
+         * ResearchIdea
+         * @description An idea that passed code's checks, with its guide and any similar published work.
+         */
+        ResearchIdea: {
+            /**
+             * Title
+             * @description short name for the study, under 12 words
+             */
+            title: string;
+            /**
+             * Question
+             * @description ONE testable research question
+             */
+            question: string;
+            /**
+             * Kind
+             * @description what the study does for the evidence
+             * @enum {string}
+             */
+            kind: "replicate" | "resolve_disagreement" | "new_population" | "longer_study" | "better_method" | "pool_evidence" | "new_question";
+            /**
+             * Based On
+             * @description ids of the evidence items it builds on, e.g. ['G1','C2']
+             */
+            based_on: string[];
+            /**
+             * Population
+             * @description who or what to study
+             */
+            population: string;
+            /**
+             * Intervention
+             * @description what is changed, given or compared (the factor)
+             */
+            intervention: string;
+            /**
+             * Comparison
+             * @description what it is compared with (control, other condition, other group)
+             */
+            comparison: string;
+            /**
+             * Outcomes
+             * @description what to measure
+             */
+            outcomes: string[];
+            /**
+             * Design
+             * @description the study design that best answers the question
+             * @enum {string}
+             */
+            design: "randomized_trial" | "crossover_trial" | "cohort" | "cross_sectional" | "lab_experiment" | "systematic_review" | "meta_analysis" | "benchmark" | "qualitative" | "other";
+            /**
+             * Why
+             * @description 1-2 sentences: which evidence items make this study needed
+             */
+            why: string;
+            /**
+             * Search Query
+             * @description 4-8 keywords to search the literature for this exact study
+             */
+            search_query: string;
+            guide: components["schemas"]["IdeaGuide"];
+            /** Similar */
+            similar?: components["schemas"]["SimilarWork"][];
+            /**
+             * Possibly Done
+             * @default false
+             */
+            possibly_done: boolean;
+            /**
+             * Novelty Checked
+             * @default false
+             */
+            novelty_checked: boolean;
+            /** Flags */
+            flags?: string[];
+        };
+        /**
          * ResearchPlan
          * @description The LLM's plan for searching a topic (planning step).
          */
@@ -2032,6 +2206,7 @@ export interface components {
             gaps?: components["schemas"]["EvidenceGaps"] | null;
             /** Synthesis Flags */
             synthesis_flags?: string[];
+            ideas?: components["schemas"]["TopicIdeas"] | null;
             /** Search Agent */
             search_agent?: components["schemas"]["SearchAgentRound"][];
         };
@@ -2048,6 +2223,22 @@ export interface components {
              * @enum {integer}
              */
             papers: 5 | 10 | 15 | 20;
+        };
+        /**
+         * SampleSize
+         * @description A sample size computed by CODE from an effect size a linked paper reports (never by the LLM).
+         */
+        SampleSize: {
+            /** Per Group */
+            per_group?: number | null;
+            /** Total */
+            total?: number | null;
+            /** Effect Size */
+            effect_size?: number | null;
+            /** Source */
+            source?: string | null;
+            /** Note */
+            note: string;
         };
         /**
          * SearchAgentRound
@@ -2108,6 +2299,27 @@ export interface components {
             theme: string;
             /** Papers */
             papers: string[];
+        };
+        /**
+         * SimilarWork
+         * @description A published paper that looks like the proposed study (found by search, scored by a local cross-encoder).
+         */
+        SimilarWork: {
+            /** Title */
+            title: string;
+            /** Year */
+            year?: number | null;
+            /** Doi */
+            doi?: string | null;
+            /** Url */
+            url?: string | null;
+            /** Similarity */
+            similarity: number;
+            /**
+             * In Topic
+             * @default false
+             */
+            in_topic: boolean;
         };
         /**
          * SummarizedPaper
@@ -2196,6 +2408,30 @@ export interface components {
             waits: components["schemas"]["TimeShare"][];
             /** Slowest */
             slowest: components["schemas"]["TimelineSpan"][];
+        };
+        /**
+         * TopicIdeas
+         * @description A topic's research ideas (stored in topic_syntheses.ideas).
+         */
+        TopicIdeas: {
+            /** Version */
+            version: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Evidence */
+            evidence?: components["schemas"]["EvidenceItem"][];
+            /** Ideas */
+            ideas?: components["schemas"]["ResearchIdea"][];
+            /**
+             * Dropped
+             * @default 0
+             */
+            dropped: number;
+            /** Flags */
+            flags?: string[];
         };
         /**
          * TopicSummary
@@ -2883,6 +3119,72 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["JobInfo"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    suggest_ideas_api_topics__topic_id__ideas_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                topic_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["IdeasRequest"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobInfo"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_ideas_markdown_api_topics__topic_id__ideas_md_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                topic_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
                 };
             };
             /** @description Validation Error */

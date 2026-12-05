@@ -123,6 +123,7 @@ spends your LLM budget. Disconnect apps you don't use.
 | `start_research(topic, papers)` | queues a research job, returns its id **at once** | 1-4 min, LLM tokens |
 | `job_status(job_id, wait_seconds)` | status plus latest steps; waits up to 120 s, sending progress | none |
 | `get_report(topic_id, max_chars)` | the Markdown report, cut at `max_chars` | none |
+| `get_research_ideas(topic_id, max_chars)` | research ideas made in the Ideas tab, with their evidence and how-to guides | none |
 | `ask(topic_id, question, detail)` | cited answer, each quote checked; `short` / `detailed` / `agent` | LLM tokens |
 | `search_passages(query, topic_id?)` | word + meaning search over the passages | none (1 embedding) |
 

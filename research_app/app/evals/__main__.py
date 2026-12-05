@@ -28,6 +28,9 @@ Eval command line (milestone 6).
                                                   write real drafts from the topics in evals/gold/draft_topics.yaml:
                                                   cost per stage, grounding, coverage, judge (draft_eval.py)
     python -m app.evals run support-check         local NLI model vs your judge-check labels + planted errors (no LLM)
+    python -m app.evals run ideas                 research ideas from the draft topics: grounded in real evidence?
+    python -m app.evals run ideas-retro           "time travel": ideas from the papers up to a year vs research
+                                                  published after it, against an ungrounded baseline (ideas_eval.py)
     python -m app.evals compare A.json B.json     what changed between two runs
     python -m app.evals review-cases [--refresh]  build the recall cases in evals/gold/review_cases.yaml (OpenAlex only)
     python -m app.evals run search-recall --split dev|holdout|all   dev (default) = cases you may tune on;
@@ -47,12 +50,13 @@ from app.config import get_settings
 from app.dependencies import (close_resources, get_analysis_service, get_ask_service, get_connection_service, get_current_user_id,
                               get_draft_pipeline, get_reading_service, get_summary_service, get_abstract_filler,
                               get_discovery_service, get_judge_gateway, get_research_service, get_screening_service,
-                              get_source_clients)
+                              get_source_clients, get_idea_service)
 from app.domain.errors import NotFoundError
 from app.domain.schemas import DraftBrief
 from app.evals import (appraisal, ask_eval, connections_eval, draft_eval, grounding, reading_eval, recall,  # noqa: F401
                        screening_eval, stability)
 from app.evals import support_eval  # noqa: F401  (registers the support-check suite)
+from app.evals import ideas_eval  # noqa: F401  (registers the ideas + ideas-retro suites)
 from app.evals import reading_batch_eval  # noqa: F401  (registers the reading-batch suite, Read v2)
 from app.evals.connections_eval import prefill_connections
 from app.evals.appraisal import prefill as prefill_appraisal
@@ -151,10 +155,11 @@ async def run(args: argparse.Namespace) -> None:
             if args.suite not in SUITES:
                 sys.exit(f"error: unknown suite '{args.suite}' (known: {', '.join(sorted(SUITES))})")
             names = args.cases or list_cases()
-            if not names and args.suite != "draft":
+            topic_suite = args.suite in ("draft", "ideas", "ideas-retro")    # researched topics, not case files
+            if not names and not topic_suite:
                 sys.exit("error: no frozen cases (python -m app.evals freeze <topic id> <name>)")
             try:
-                if args.suite == "draft":       # drafts need researched topics, not frozen case files (draft_eval.py)
+                if topic_suite:                 # drafts/ideas need researched topics, not frozen case files
                     cases, notes = draft_eval.draft_cases(args.cases), []
                 else:
                     cases, notes = choose_cases([load_case(n) for n in names], args.split, named=bool(args.cases),
@@ -174,6 +179,8 @@ async def run(args: argparse.Namespace) -> None:
             if args.suite == "draft":
                 services.drafter, services.user_id = get_draft_pipeline(), await get_current_user_id()
                 services.draft_brief = DraftBrief(type=args.draft_type, length=args.length, depth=args.depth)
+            if args.suite in ("ideas", "ideas-retro"):
+                services.ideas, services.user_id = get_idea_service(), await get_current_user_id()
             try:
                 card = await run_suite(args.suite, cases, services)
             except (FileNotFoundError, ValueError) as e:      # e.g. labels missing or unfinished

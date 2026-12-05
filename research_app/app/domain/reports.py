@@ -5,6 +5,7 @@ from datetime import datetime
 from pydantic import BaseModel, Field
 
 from app.domain.analysis import AnalyzedPaper, Connection, EvidenceGaps
+from app.domain.ideas import TopicIdeas
 from app.domain.papers import FieldFamily, PaperRecord, ResearchPlan, StudyType, SummarizedPaper, TrustAssessment
 
 
@@ -58,6 +59,7 @@ class ResearchReport(BaseModel):
     connections: list[Connection] = Field(default_factory=list)        # milestone 5 (old reports: empty)
     gaps: EvidenceGaps | None = None
     synthesis_flags: list[str] = Field(default_factory=list)
+    ideas: TopicIdeas | None = None                                     # research ideas (made on request)
     search_agent: list[SearchAgentRound] = Field(default_factory=list)   # old reports / agent off: empty
 
 

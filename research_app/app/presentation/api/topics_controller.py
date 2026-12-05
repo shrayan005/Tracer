@@ -7,6 +7,8 @@ from pydantic import BaseModel
 
 from app.dependencies import require_user_id, get_citation_map, get_job_service, get_research_service
 from app.domain.schemas import CitationLinks, JobInfo, PaperDetail, ResearchReport, TopicSummary
+from app.domain.errors import NotFoundError, NotReadyError
+from app.presentation.ideas_markdown import render_ideas
 from app.presentation.report_markdown import render, slugify
 from app.services.citation_map import CitationMap
 from app.services.job_service import JobService
@@ -66,3 +68,33 @@ async def analyze_topic(topic_id: int, request: AnalyzeRequest | None = None,
     await research.load(topic_id, user_id)
     refresh = request.refresh if request else False
     return await jobs.submit("analyze", {"topic_id": topic_id, "refresh": refresh}, user_id)
+
+
+class IdeasRequest(BaseModel):
+    refresh: bool = False           # ask the LLM again even if the evidence list is the same as last time
+
+
+@router.post("/{topic_id}/ideas", response_model=JobInfo, status_code=status.HTTP_202_ACCEPTED)
+async def suggest_ideas(topic_id: int, request: IdeasRequest | None = None,
+                        research: ResearchService = Depends(get_research_service),
+                        jobs: JobService = Depends(get_job_service),
+                        user_id: int = Depends(require_user_id)) -> JobInfo:
+    """Queue research ideas (new studies + how-to guides) for an ANALYSED topic: 404 if it isn't yours, 409 if it
+    has no results or no analysis yet (ideas build on its gaps and connections)."""
+    report = await research.load(topic_id, user_id)
+    if report.gaps is None and not report.connections:
+        raise NotReadyError(f"topic {topic_id} is not analysed yet: run the analysis first")
+    refresh = request.refresh if request else False
+    return await jobs.submit("ideas", {"topic_id": topic_id, "refresh": refresh}, user_id)
+
+
+@router.get("/{topic_id}/ideas.md", response_class=PlainTextResponse)
+async def get_ideas_markdown(topic_id: int, research: ResearchService = Depends(get_research_service),
+                             user_id: int = Depends(require_user_id)) -> PlainTextResponse:
+    """The research ideas with their guides, as a Markdown file (404 if none were made yet)."""
+    report = await research.load(topic_id, user_id)
+    if report.ideas is None:
+        raise NotFoundError(f"topic {topic_id} has no research ideas yet")
+    name = f"{report.topic_id}-{slugify(report.topic)}-ideas.md"
+    return PlainTextResponse(render_ideas(report), media_type="text/markdown; charset=utf-8",
+                             headers={"Content-Disposition": f'attachment; filename="{name}"'})

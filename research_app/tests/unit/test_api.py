@@ -7,7 +7,7 @@ import pytest
 
 from app.dependencies import get_job_service, get_research_service, require_user_id
 from app.domain.errors import ConflictError, NotFoundError, NotReadyError, QuotaExceededError
-from app.domain.schemas import JobInfo, TopicSummary, UsageInfo
+from app.domain.schemas import EvidenceGaps, JobInfo, TopicIdeas, TopicSummary, UsageInfo
 from app.main import app
 from tests.unit.test_report_markdown import make_report as report
 
@@ -54,6 +54,10 @@ class FakeResearch:
     async def load(self, topic_id, user_id=None):
         if topic_id == 5:
             raise NotReadyError("topic 5 has no research results yet (still running, or it failed)")
+        if topic_id == 120 and user_id == ME:                       # an ANALYSED topic (research ideas need one)
+            analysed = report()
+            analysed.gaps = EvidenceGaps(n_papers=3, gaps=["No study reports effect sizes."])
+            return analysed
         if topic_id != 119 or user_id != ME:
             raise NotFoundError(f"topic {topic_id} does not exist")
         return report()
@@ -112,6 +116,29 @@ async def test_analyze_checks_the_topic_before_queueing(client):
 
 
 # ---------- following jobs ----------
+
+async def test_ideas_need_an_analysed_topic_and_queue_a_job(client):
+    r = await client.post("/api/topics/120/ideas", json={"refresh": True})
+    assert r.status_code == 202 and client.jobs.submitted == [("ideas", {"topic_id": 120, "refresh": True}, ME)]
+    assert (await client.post("/api/topics/119/ideas")).status_code == 409         # has results, not analysed
+    assert (await client.post("/api/topics/404/ideas")).status_code == 404         # not yours / missing
+    assert (await client.post("/api/topics/5/ideas")).status_code == 409           # no results yet
+    assert len(client.jobs.submitted) == 1
+
+
+async def test_ideas_markdown_only_once_there_are_ideas(client, monkeypatch):
+    assert (await client.get("/api/topics/120/ideas.md")).status_code == 404
+    load = FakeResearch.load
+
+    async def with_ideas(self, topic_id, user_id=None):
+        r = await load(self, topic_id, user_id)
+        r.ideas = TopicIdeas(version="ideas-1", created_at=NOW)
+        return r
+    monkeypatch.setattr(FakeResearch, "load", with_ideas)
+    r = await client.get("/api/topics/120/ideas.md")
+    assert r.status_code == 200 and r.text.startswith("# Research ideas: biomechanics of triceps")
+    assert 'filename="12-' in r.headers["content-disposition"]
+
 
 async def test_job_status_and_progress(client):
     body = (await client.get("/api/jobs/7")).json()

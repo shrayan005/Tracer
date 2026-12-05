@@ -32,6 +32,10 @@ export type Connection = S["Connection"];
 /** Which of a topic's papers cite each other (GET /api/topics/{id}/citations, the paper map). */
 export type CitationLinks = S["CitationLinks"];
 export type Claim = S["Claim"];
+/** Research ideas: new studies the papers point to, each with a code-built how-to guide. */
+export type TopicIdeas = S["TopicIdeas"];
+export type ResearchIdea = S["ResearchIdea"];
+export type EvidenceItem = S["EvidenceItem"];
 
 /** A step of a streamed answer (POST /api/topics/{id}/ask/stream sends these as `stage` events). Written by hand:
  *  OpenAPI can't describe the events inside a stream. Mirrors AskService._ask_steps in the backend. */

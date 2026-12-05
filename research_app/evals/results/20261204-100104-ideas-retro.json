@@ -1,0 +1,62 @@
+{
+ "suite": "ideas-retro",
+ "run_id": 1796378464,
+ "started_at": "2026-12-04T10:01:04.145046Z",
+ "seconds": 78.7,
+ "cases": [
+  "caffeine_endurance",
+  "creatine_older"
+ ],
+ "settings": {
+  "analysis_version": "r1-fa3beafcb6",
+  "judge": "groq",
+  "provider_order": "groq,gemini,openrouter",
+  "routes": "analyze->gemini,chat->gemini,connect->groq,draft->gemini,draft_light->groq,gaps->gemini,ideas->groq,read->gemini,summarize->gemini",
+  "groq_model": "openai/gpt-oss-120b",
+  "gemini_model": "gemini-3.5-flash-lite",
+  "results_per_query": "15",
+  "prefilter_keep": "60",
+  "retrieval": "rerank=True/reorder=True refill=True dynamic_k=3-12@0.1 neighbors=1x3"
+ },
+ "metrics": {
+  "grounded_ideas": 9.0,
+  "grounded_hit_rate": 0.0,
+  "baseline_ideas": 10.0,
+  "baseline_hit_rate": 0.0
+ },
+ "details": [
+  "caffeine_endurance: cutoff 2000 (5 of 10 papers, 11 evidence items) · grounded 0/4 hit · baseline 0/5 hit",
+  "  grounded miss: Meta-analysis of caffeine effects on endurance performance",
+  "  grounded miss: Caffeine and fat oxidation in female cyclists",
+  "  grounded miss: Caffeine ingestion and plasma epinephrine in a larger cohort",
+  "  grounded miss: Caffeine effects on rowing performance time",
+  "  baseline miss: Caffeine Effects on Marathon Running Performance",
+  "  baseline miss: Caffeine and High‑Intensity Interval Training in Female Athletes",
+  "  baseline miss: Caffeine Supplementation During Ultra‑Marathon Trail Running",
+  "  baseline miss: Caffeine Influence on Rowing Ergometer Performance Across Age Groups",
+  "  baseline miss: Caffeine Versus Carbohydrate Mouth‑Rinse on Sprint Cycling Performance",
+  "creatine_older: cutoff 2007 (5 of 10 papers, 10 evidence items) · grounded 0/5 hit · baseline 0/5 hit",
+  "  grounded miss: Long-Term Creatine Supplementation and Fat-Free Mass",
+  "  grounded miss: Creatine Effects on Body Mass in Active Older Men",
+  "  grounded miss: Maximal Isometric Grip Strength with Creatine in Elderly",
+  "  grounded miss: Creatine Supplementation and Sit-Stand Performance in Elderly Women",
+  "  grounded miss: Meta-Analysis of Creatine Supplementation in Older Adults",
+  "  baseline miss: Creatine Supplementation and Gait Biomechanics in Older Adults",
+  "  baseline miss: Creatine and Postural Stability in Aging Populations",
+  "  baseline miss: Biomechanical Analysis of Sit-to-Stand Performance Following Creatine",
+  "  baseline miss: Long-term Creatine and Stair Ascent Kinetics in Older Women",
+  "  baseline miss: Creatine, Resistance Training, and Rate of Force Development"
+ ],
+ "cost": {
+  "ideas · gemini": {
+   "calls": 3,
+   "tokens": 6253,
+   "seconds": 11.506
+  },
+  "ideas · groq": {
+   "calls": 1,
+   "tokens": 1534,
+   "seconds": 2.203
+  }
+ }
+}

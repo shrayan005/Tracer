@@ -157,7 +157,7 @@ async def test_uploads_go_to_their_own_queue_and_everything_else_to_main():
     assert QUEUES == {upload.id: "uploads", research.id: "main", analyze.id: "main", index.id: "main",
                       draft.id: "main"}
     assert {k: js.queue_for(k) for k in js.KINDS} == {"research": "main", "analyze": "main", "index": "main",
-                                                      "upload": "uploads", "draft": "main"}
+                                                      "upload": "uploads", "draft": "main", "ideas": "main"}
 
 
 async def test_a_queue_failure_marks_the_job_failed_instead_of_queued_forever():

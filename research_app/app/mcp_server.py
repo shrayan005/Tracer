@@ -54,6 +54,7 @@ from app.common.logging import get_logger
 from app.domain.errors import AppError
 from app.domain.schemas import Answer, JobInfo
 from app.integrations.llm.run_context import user_scope
+from app.presentation.ideas_markdown import render_ideas
 
 log = get_logger(__name__)
 
@@ -238,6 +239,18 @@ def build_server(services: Services | Callable[[], Services] | None = None, *,
         async with as_user() as (s, user_id):
             report = await s.research.load(topic_id, user_id)
         return cut(s.render_report(report), max_chars)
+
+    @server.tool(annotations=read_only)
+    async def get_research_ideas(topic_id: int,
+                                 max_chars: Annotated[int, Field(ge=2000, le=MAX_REPORT_CHARS)] = 15_000) -> str:
+        """New studies a topic's papers point to, in Markdown: each with the numbered evidence it builds on (gaps,
+        disagreements, single-study results, the authors' future-work sentences), similar published work, and a
+        how-to guide built from the papers' facts. No LLM call: only ideas already made in the app's Ideas tab."""
+        async with as_user() as (s, user_id):
+            report = await s.research.load(topic_id, user_id)
+        if report.ideas is None:
+            raise ToolError(f"topic {topic_id} has no research ideas yet: make them in Tracer's Ideas tab")
+        return cut(render_ideas(report), max_chars)
 
     @server.tool(annotations=ToolAnnotations(read_only_hint=False, open_world_hint=False))
     async def ask(topic_id: int,

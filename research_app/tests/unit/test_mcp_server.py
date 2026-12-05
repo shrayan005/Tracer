@@ -45,7 +45,7 @@ class FakeResearch:
     async def load(self, topic_id, user_id):
         if topic_id != 9196:
             raise NotFoundError(f"topic {topic_id} does not exist")
-        return SimpleNamespace(topic_id=topic_id)
+        return SimpleNamespace(topic_id=topic_id, ideas=None)
 
 
 ANSWER = Answer(answered=True, parts=[
@@ -90,10 +90,12 @@ def fast_polling(monkeypatch):
     monkeypatch.setattr(mcp_server, "POLL_S", 0.01)
 
 
-async def test_the_agent_sees_six_tools_with_schemas_and_hints():
+async def test_the_agent_sees_seven_tools_with_schemas_and_hints():
     async with Client(build_server(services())) as client:
         tools = {t.name: t for t in (await client.list_tools()).tools}
-    assert set(tools) == {"list_topics", "start_research", "job_status", "get_report", "ask", "search_passages"}
+    assert set(tools) == {"list_topics", "start_research", "job_status", "get_report", "get_research_ideas", "ask",
+                          "search_passages"}
+    assert tools["get_research_ideas"].annotations.read_only_hint is True
     schema = tools["start_research"].input_schema if hasattr(tools["start_research"], "input_schema") \
         else tools["start_research"].inputSchema
     assert schema["properties"]["papers"]["enum"] == [5, 10, 15, 20]
@@ -111,6 +113,8 @@ async def test_list_topics_and_the_report_with_a_cut():
         assert text.startswith("# Report") and "[... cut: " in text
         error, text = await call(client, "get_report", topic_id=1)
         assert error and "topic 1 does not exist" in text          # our own message reaches the agent
+        error, text = await call(client, "get_research_ideas", topic_id=9196)
+        assert error and "no research ideas yet" in text and "Ideas tab" in text
 
 
 async def test_start_research_returns_a_job_at_once_and_refuses_a_second():

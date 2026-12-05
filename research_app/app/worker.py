@@ -1,7 +1,7 @@
 """
 The background workers (step 7.1): run jobs from two Redis queues (arq), each with its own concurrency.
 
-    main      research, analyze, index ("prepare for questions"), draft    WORKER_MAX_JOBS (2) at a time
+    main      research, analyze, index ("prepare for questions"), draft, ideas   WORKER_MAX_JOBS (2) at a time
               (draft = outline, write or revise one section)
     uploads   upload: read an uploaded PDF, OCR it if scanned (slow)       UPLOAD_WORKER_MAX_JOBS (2) at a time
 
@@ -22,7 +22,8 @@ from arq.connections import RedisSettings
 from app.common.logging import get_logger, setup_logging
 from app.common.tracing import setup_tracing
 from app.config import get_settings
-from app.dependencies import (close_resources, get_draft_service, get_job_service, get_oauth_provider,
+from app.dependencies import (close_resources, get_draft_service, get_idea_service, get_job_service,
+                              get_oauth_provider,
                               get_research_service, get_support_checker, get_upload_processor)
 from app.repositories.job_repository import JobRepository
 from app.repositories.session import session_scope
@@ -33,7 +34,7 @@ settings = get_settings()
 
 async def run_job(ctx: dict, job_id: int) -> None:
     await get_job_service().run(job_id, get_research_service(), uploads=get_upload_processor(),
-                                drafts=get_draft_service())
+                                drafts=get_draft_service(), ideas=get_idea_service())
 
 
 async def startup(ctx: dict) -> None:

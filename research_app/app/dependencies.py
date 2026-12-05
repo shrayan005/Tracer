@@ -24,6 +24,7 @@ from app.integrations.llm.gateway import LlmGateway
 from app.services.search_agent import CodeSearchAgent, SearchAgent
 from app.services.snowball import CitationChaser
 from app.services.citation_map import CitationMap
+from app.services.idea_service import IdeaService
 from app.integrations.llm.providers import build_providers
 from app.integrations.sources.arxiv import ArxivClient
 from app.integrations.sources.base import SourceClient
@@ -458,6 +459,26 @@ def get_reading_service() -> ReadingService:
 
 def get_connection_service() -> ConnectionService:
     return ConnectionService(get_llm_gateway())
+
+
+@lru_cache
+def get_idea_cross_encoder() -> LocalReranker:
+    """The cross-encoder for research ideas when Ask's reranker is off: ONE per process (loaded on first use)."""
+    s = get_settings()
+    return LocalReranker(s.rerank_model, cache_dir=s.local_model_dir, threads=s.local_model_threads)
+
+
+def get_idea_service() -> IdeaService:
+    """Research ideas: one LLM call, then code checks; duplicates via the local embedder, similar published work
+    via OpenAlex + the local cross-encoder (the Ask reranker's model, loaded even when RERANK_ENABLED=false)."""
+    s = get_settings()
+    search = get_source_clients().get("openalex") if s.ideas_novelty_enabled else None
+    if search is None and s.ideas_novelty_enabled:      # OpenAlex not among the search sources: own client
+        search = OpenAlexClient(get_http_client(), api_key=s.openalex_api_key, timeout=s.source_timeout_seconds)
+    reranker = get_reranker() or get_idea_cross_encoder()
+    return IdeaService(get_llm_gateway(), session_scope, get_research_service().load, get_local_embedder(), search,
+                       reranker=reranker, max_ideas=s.ideas_max, novelty_results=s.ideas_novelty_results,
+                       similar_show=s.ideas_similar_show, possibly_done=s.ideas_possibly_done)
 
 
 def get_gap_service() -> GapService:

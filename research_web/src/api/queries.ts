@@ -154,6 +154,15 @@ export function useAnalyze(topicId: number) {
   });
 }
 
+/** Ask for research ideas (new studies + how-to guides) for an analysed topic, as a background job. */
+export function useSuggestIdeas(topicId: number) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (refresh: boolean) => post<JobInfo>(`/api/topics/${topicId}/ideas`, { refresh }),
+    onSuccess: () => client.invalidateQueries({ queryKey: keys.jobs }),
+  });
+}
+
 /** Load a topic while the mouse is still on its link: the click then opens it instantly. */
 export function usePrefetchTopic() {
   const client = useQueryClient();

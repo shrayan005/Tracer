@@ -30,7 +30,7 @@ from app.domain.errors import NotFoundError, NotReadyError, ProviderError
 from app.domain.schemas import (AnalyzedPaper, Connection, DocumentInfo, EvidenceGaps, PaperDetail, PaperRecord,
                                 PaperScreening, ReportPaper, ResearchPlan, ResearchReport, SearchAgentRound,
                                 SectionInfo,
-                                SummarizedPaper, TopicSummary, TrustAssessment)
+                                SummarizedPaper, TopicIdeas, TopicSummary, TrustAssessment)
 from app.repositories.analysis_repository import AnalysisRepository
 from app.repositories.document_repository import DocumentRepository
 from app.repositories.models import Paper, TopicPaper
@@ -533,6 +533,7 @@ class ResearchService:
                 connections=[Connection.model_validate(c) for c in synthesis.connections] if synthesis else [],
                 gaps=EvidenceGaps.model_validate(synthesis.gaps) if synthesis and synthesis.gaps else None,
                 synthesis_flags=list(synthesis.flags) if synthesis else [],
+                ideas=TopicIdeas.model_validate(synthesis.ideas) if synthesis and synthesis.ideas else None,
             )
 
 

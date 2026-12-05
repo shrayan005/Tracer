@@ -269,6 +269,7 @@ class TopicSynthesis(TimestampMixin, Base):
     connections: Mapped[list] = mapped_column(JSONB, default=list)    # [Connection]
     gaps: Mapped[dict | None] = mapped_column(JSONB)                  # EvidenceGaps
     flags: Mapped[list] = mapped_column(JSONB, default=list)
+    ideas: Mapped[dict | None] = mapped_column(JSONB, nullable=True)  # TopicIdeas (+ llm_cache), made on request
 
 
 class Draft(TimestampMixin, Base):
