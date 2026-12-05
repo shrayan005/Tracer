@@ -121,6 +121,39 @@ class ScreeningBatch(BaseModel):
     results: list[PaperScreening]
 
 
+# ---------- Screening against explicit criteria (Screen v2, 4 Dec 2026) ----------
+
+# no "design": study design already sets a paper's trust, and as a criterion it cost real papers their relevance
+# (briefs say "a literature review of ...", and every primary study then failed "is it a review?"; 4 Dec 2026)
+CriterionKind = Literal["population", "intervention", "outcome"]
+CriterionAnswer = Literal["yes", "partly", "unclear", "no"]
+
+
+class Criterion(BaseModel):
+    """One inclusion criterion derived from the brief, as a yes/no question about a paper."""
+    kind: CriterionKind
+    question: str = Field(description="a yes/no question about ONE paper, e.g. 'Are the participants adults?'")
+
+
+class ScreeningCriteria(BaseModel):
+    """The brief turned into 2-3 inclusion criteria (at most one per kind)."""
+    criteria: list[Criterion] = Field(min_length=1, max_length=3)
+
+
+class CriteriaScreening(BaseModel):
+    """The LLM's answers for ONE paper: one per criterion asked (None = not asked). Code turns them into a score."""
+    id: int = Field(description="the paper's id exactly as given in the input")
+    population: CriterionAnswer | None = None
+    intervention: CriterionAnswer | None = None
+    outcome: CriterionAnswer | None = None
+    reason: str = Field(description="one short sentence: which criterion fails or is unclear, or why all are met")
+    study_type: StudyType = Field(description="the study design, judged from the title and abstract")
+
+
+class CriteriaScreeningBatch(BaseModel):
+    results: list[CriteriaScreening]
+
+
 
 TrustLabel = Literal["high", "moderate", "low", "very low", "retracted"]
 FieldFamily = Literal["biomedical", "sport_biomechanics", "cs", "physics_math", "general"]

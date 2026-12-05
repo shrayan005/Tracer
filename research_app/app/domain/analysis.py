@@ -94,6 +94,15 @@ class PaperReading(BaseModel):
                              appraisal=self.appraisal.model_copy(deep=True))
 
 
+class BatchedReading(PaperReading):
+    """One paper's reading inside a batch of abstract-only papers (Read v2): the same fields plus its id."""
+    id: int = Field(description="the paper's id exactly as given in its <paper id=...> tag")
+
+
+class ReadingBatch(BaseModel):
+    results: list[BatchedReading]
+
+
 # ---------- Connections between papers (step 5.3) ----------
 
 Stance = Literal["supports", "opposes", "no effect"]

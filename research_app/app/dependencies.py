@@ -233,8 +233,12 @@ def get_citation_chaser() -> CitationChaser | None:
     openalex = get_source_clients().get("openalex")
     if not s.snowball_enabled or openalex is None:
         return None
+    pubmed = PubMedClient(get_http_client(), timeout=s.pubmed_timeout_seconds, api_key=s.ncbi_api_key,
+                          limiter=get_ncbi_limit()) if s.snowball_similar > 0 else None
     return CitationChaser(openalex, seeds=s.snowball_seeds, seed_reviews=s.snowball_seed_reviews,
-                          max_references=s.snowball_max_references, citing=s.snowball_citing)
+                          max_references=s.snowball_max_references, citing=s.snowball_citing,
+                          pubmed=pubmed, similar=s.snowball_similar,
+                          similar_per_seed=s.snowball_similar_per_seed)
 
 
 def get_search_agent() -> SearchAgent | CodeSearchAgent | None:
@@ -254,10 +258,10 @@ def get_screening_service() -> ScreeningService:
     thresholds belong to the embedding model (similarities are on each model's own scale): gate_thresholds()."""
     s = get_settings()
     if not (s.screen_gate_enabled and embeddings_available(s, screening_provider(s))):
-        return ScreeningService(get_llm_gateway())
+        return ScreeningService(get_llm_gateway(), mode=s.screen_mode)
     include_at, exclude_below, borderline = gate_thresholds(s)
     return ScreeningService(get_llm_gateway(), embedder=get_embedder(screening_provider(s)), include_at=include_at,
-                            exclude_below=exclude_below, borderline_sim=borderline)
+                            exclude_below=exclude_below, borderline_sim=borderline, mode=s.screen_mode)
 
 
 def embeddings_available(s, provider: str | None = None) -> bool:
@@ -436,7 +440,8 @@ def get_analysis_service() -> AnalysisService:
 
 
 def get_reading_service() -> ReadingService:
-    return ReadingService(get_llm_gateway(), max_parallel=get_settings().summary_max_parallel)
+    s = get_settings()
+    return ReadingService(get_llm_gateway(), max_parallel=s.summary_max_parallel, abstract_batch=s.read_abstract_batch)
 
 
 def get_connection_service() -> ConnectionService:

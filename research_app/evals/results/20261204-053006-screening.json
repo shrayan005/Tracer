@@ -1,0 +1,56 @@
+{
+ "suite": "screening",
+ "run_id": 1796362206,
+ "started_at": "2026-12-04T05:30:06.903360Z",
+ "seconds": 51.9,
+ "cases": [
+  "creatine",
+  "triceps"
+ ],
+ "settings": {
+  "analysis_version": "r1-fa3beafcb6",
+  "judge": "groq",
+  "provider_order": "groq,gemini,openrouter",
+  "routes": "analyze->gemini,chat->gemini,connect->groq,draft->gemini,draft_light->groq,gaps->gemini,read->gemini,summarize->gemini",
+  "groq_model": "openai/gpt-oss-120b",
+  "gemini_model": "gemini-3.5-flash-lite",
+  "results_per_query": "15",
+  "prefilter_keep": "60"
+ },
+ "metrics": {
+  "papers": 60.0,
+  "relevant_recall": 1.0,
+  "relevant_precision": 0.8611111111111112,
+  "bucket_accuracy": 0.7666666666666667,
+  "gold_relevant": 31.0,
+  "gate_included": 15.0,
+  "gate_excluded": 2.0,
+  "sent_to_llm": 43.0,
+  "without_abstract": 3.0,
+  "abstracts_from_pubmed": 3.0,
+  "study_type_accuracy": 0.875,
+  "study_type_accuracy_llm_only": 0.875
+ },
+ "details": [
+  "creatine · abstracts: 0 without an abstract: 0 stored earlier, 0 from PubMed (0 with a PMID, 0 found by DOI, 0 known misses skipped), 0 got publication types, 0 NCBI requests",
+  "STUDY TYPE · creatine · Muscle Mass and Fat Reduction: Do Creatine and Whey Protein Supplement: AI randomized_trial, you narrative_review",
+  "FALSE RELEVANT · creatine · Comparative Effects of Guanidinoacetic Acid and Creatine on Body Composition, Mu → AI 7/10, you: partly",
+  "triceps · abstracts: 3 without an abstract: 0 stored earlier, 3 from PubMed (3 with a PMID, 0 found by DOI, 0 known misses skipped), 0 got publication types, 1 NCBI requests",
+  "FALSE RELEVANT · triceps · Biomechanics of the Elbow During Baseball Pitching → AI 7/10, you: partly",
+  "FALSE RELEVANT · triceps · COMPARISON OF MUSCLE ACTIVATION USING VARIOUS HAND POSITIONS DURING THE PUSH-UP  → AI 6/10, you: partly",
+  "FALSE RELEVANT · triceps · Nociceptive EMG suppression in triceps brachii muscle in humans → AI 7/10, you: partly",
+  "FALSE RELEVANT · triceps · Bradykinin type 2 receptor -9/-9 genotype is associated with triceps brachii mus → AI 6/10, you: not relevant"
+ ],
+ "cost": {
+  "screen · gemini": {
+   "calls": 4,
+   "tokens": 10886,
+   "seconds": 12.121
+  },
+  "screen · groq": {
+   "calls": 1,
+   "tokens": 1839,
+   "seconds": 1.382
+  }
+ }
+}

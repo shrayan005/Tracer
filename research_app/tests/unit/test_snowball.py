@@ -150,3 +150,98 @@ def test_prefilter_ranks_a_paper_three_seeds_cite_above_a_weak_keyword_hit():
     cited = Candidate(paper=rec("W2", "Effects of creatine on fitness in men 55-75 yr"),
                       found_by=[FoundBy(source=SOURCE, query=f"references of S{i}") for i in range(3)])
     assert prefilter([lone, cited], queries, keep=1) == [cited]
+
+
+# ---------- similar articles (PubMed, 3 Dec 2026) ----------
+
+class FakePubMed:
+    def __init__(self, lists=None, entries=None, fail=False):
+        self.lists, self.entries, self.fail = lists or {}, entries or {}, fail
+        self.fetched: list[str] = []
+
+    async def similar(self, pmids, top=50):
+        if self.fail:
+            raise SourceError("pubmed", "HTTP 503")
+        return {p: self.lists.get(p, [])[:top] for p in pmids}
+
+    async def fetch(self, pmids):
+        self.fetched += pmids
+        return {p: self.entries[p] for p in pmids if p in self.entries}
+
+
+def entry(pmid, title):
+    from app.integrations.sources.pubmed import PubMedEntry
+    return PubMedEntry(pmid=pmid, title=title, abstract="a", year=2018)
+
+
+async def test_similar_articles_most_seeds_list_are_added_and_known_papers_gain_links():
+    from app.services.snowball import SIMILAR_SOURCE
+    from app.services.prefilter import SEED_SOURCES
+    cands = [cand("W1", "Creatine older adults review", publication_type="review", pmid="1"),
+             cand("W2", "Creatine older adults trial", pmid="2"),
+             cand("W3", "Creatine older women", pmid="3")]
+    pubmed = FakePubMed(lists={"1": ["2", "30", "31", "3"], "2": ["31", "1", "3"]},
+                        entries={"30": entry("30", "Energy restriction in women"),
+                                 "31": entry("31", "Intermittent energy restriction trial")})
+    chaser = CitationChaser(FakeOpenAlex(), seeds=2, citing=0, pubmed=pubmed, similar=1)
+    out = await chaser.chase(cands, ["creatine older adults"], "creatine")
+    assert pubmed.fetched == ["31"]                     # listed by 2 seeds beats 30 (1 seed); capped at 1
+    similar = [r for r in out.records if r.source == SIMILAR_SOURCE]
+    merged = {c.paper.pmid: c for c in merge_records([c.paper for c in cands] + similar)}
+    links = {p: sum(1 for f in c.found_by if f.source in SEED_SOURCES) for p, c in merged.items()}
+    assert links == {"1": 0, "2": 0, "3": 2, "31": 2}   # seeds never link each other; W3 (known) gains 2
+    assert out.new_papers == 1 and out.requests == 3    # references + elink + efetch
+
+
+async def test_no_similar_step_without_pubmed_seeds_and_a_failure_is_reported_not_raised():
+    cands = [cand("W1", "Creatine older adults"), cand("W2", "Creatine older adults trial")]
+    pubmed = FakePubMed(lists={"1": ["9"]})
+    out = await CitationChaser(FakeOpenAlex(), citing=0, pubmed=pubmed, similar=10).chase(
+        cands, ["creatine"], "creatine")
+    assert out.records == [] and pubmed.fetched == []   # no seed has a PMID (e.g. computer science)
+    cands = [cand("W1", "Creatine older adults", pmid="1")]
+    out = await CitationChaser(FakeOpenAlex(), citing=0, pubmed=FakePubMed(fail=True), similar=10).chase(
+        cands, ["creatine"], "creatine")
+    assert out.records == [] and "similar" in out.errors[0]
+
+
+def test_parse_similar_skips_the_paper_itself_and_odd_shapes():
+    from app.integrations.sources.pubmed import parse_similar
+    answer = {"linksets": [
+        {"ids": [1], "linksetdbs": [{"linkname": "pubmed_pubmed", "links": [{"id": "1", "score": "9"},
+                                                                          {"id": "5"}, "6", "x"]},
+                                    {"linkname": "pubmed_pubmed_citedin", "links": ["7"]}]},
+        {"ids": []}, "garbage"]}
+    assert parse_similar(answer, top=5) == {"1": ["5", "6"]}
+    assert parse_similar(answer, top=1) == {"1": ["5"]}
+    assert parse_similar({}, top=5) == {}
+
+
+async def test_pubmed_similar_sends_every_pmid_in_one_elink_request():
+    seen = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request.url)
+        return httpx.Response(200, json={"linksets": [
+            {"ids": ["1"], "linksetdbs": [{"linkname": "pubmed_pubmed", "links": ["1", "8"]}]}]})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        client = PubMedClient(http, limiter=NcbiRateLimit(0))
+        assert await client.similar(["1", "2", "x"], top=10) == {"1": ["8"]}
+        assert await client.similar([]) == {}
+    assert len(seen) == 1 and seen[0].params.get_list("id") == ["1", "2"]
+    assert seen[0].params["cmd"] == "neighbor_score"
+
+
+def test_prefilter_counts_similar_links_like_citation_links():
+    from app.services.prefilter import word_scores
+    queries = ["creatine supplementation older adults"]
+
+    def linked(source, n):
+        return Candidate(paper=rec("W2", "Effects of creatine on fitness in men 55-75 yr"),
+                         found_by=[FoundBy(source=source, query=f"x S{i}") for i in range(n)])
+    mixed = linked(SOURCE, 2)
+    mixed.found_by.append(FoundBy(source="similar", query="similar to S9"))
+    scores = word_scores([linked(SOURCE, 3), linked("similar", 3), mixed, linked("similar", 5)], queries)
+    assert scores[0] == scores[1] == scores[2] == scores[3]     # same weight, one shared cap of 3 seeds
+    assert word_scores([linked("similar", 1)], queries)[0] < scores[0]

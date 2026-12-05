@@ -12,6 +12,8 @@ an abstract, screening judges from the title alone and the study type falls back
     search   esearch db=pubmed&term=...&sort=relevance -> PMIDs, then ONE efetch for their records (title, journal,
              year, authors, abstract, MeSH headings): PubMed as a second SEARCH source (2 requests a query). PubMed maps
              "older adults" to the MeSH term Aged, so it finds "elderly" and "older men" titles a word search misses.
+    similar  elink cmd=neighbor_score&id=1&id=2  PubMed's "similar articles" of several papers in ONE request
+             (best first): citation chasing's similar step (snowball.py)
 
 Same rules as ncbi_pmc.py: no key needed (NCBI_API_KEY raises the limit from 3 to 10 requests a second), the tool
 is named, the shared NcbiRateLimit spaces requests out, and a bad answer is a SourceError. The XML comes from
@@ -34,6 +36,7 @@ from app.integrations.sources.ncbi_pmc import TOOL, NcbiRateLimit, json_object
 
 EFETCH_URL = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi"
 ESEARCH_URL = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi"
+ELINK_URL = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/elink.fcgi"
 FETCH_BATCH = 200                 # PMIDs per efetch (NCBI suggests at most 200 ids for a GET)
 DOI_BATCH = 20                    # DOIs per esearch (an OR query; keeps the URL short)
 UNCHECKED_TYPES = {"journal article"}   # carried by nearly every paper: says nothing about the design
@@ -100,6 +103,15 @@ class PubMedClient:
             raise SourceError(self.name, "esearch answer without an id list")
         return [str(i) for i in ids if str(i).isdigit()]
 
+    async def similar(self, pmids: list[str], top: int = 50) -> dict[str, list[str]]:
+        """{pmid: its `top` most similar PubMed articles, best first} for several papers in one request."""
+        ids = list(dict.fromkeys(p for p in pmids if p and p.isdigit()))
+        if not ids:
+            return {}
+        response = await self._get(ELINK_URL, {"dbfrom": "pubmed", "db": "pubmed", "id": ids,
+                                               "cmd": "neighbor_score", "retmode": "json"})
+        return parse_similar(json_object(response, self.name), top)
+
     async def search(self, query: str, limit: int = 15) -> list[PaperRecord]:
         """PubMed as a search source: esearch, then efetch the hits (2 requests). Same order as PubMed ranks them."""
         pmids = await self.esearch(query, limit)
@@ -141,6 +153,20 @@ def parse_pubmed_xml(content: bytes, source: str = "pubmed") -> list[PubMedEntry
                                    journal=(article.findtext("MedlineCitation/Article/Journal/Title") or "").strip()
                                    or None, authors=_authors(article), mesh=_mesh(article)))
     return entries
+
+
+def parse_similar(answer: dict, top: int) -> dict[str, list[str]]:
+    """elink neighbor_score JSON -> {pmid: similar pmids, best first, itself left out}. Odd shapes give nothing."""
+    similar: dict[str, list[str]] = {}
+    for linkset in answer.get("linksets") or []:
+        if not isinstance(linkset, dict) or not linkset.get("ids"):
+            continue
+        pmid = str(linkset["ids"][0])
+        for db in linkset.get("linksetdbs") or []:
+            if isinstance(db, dict) and db.get("linkname") == "pubmed_pubmed":
+                links = [str(x.get("id") if isinstance(x, dict) else x) for x in db.get("links") or []]
+                similar[pmid] = [p for p in links if p.isdigit() and p != pmid][:top]
+    return similar
 
 
 def to_record(entry: PubMedEntry, query: str) -> PaperRecord | None:

@@ -191,8 +191,11 @@ def topic_variants(topic: str, core: str, titles: list[str]) -> list[list[str]]:
             for x, y in phrases(title, core):
                 if (x == a) != (y == b) and len({stem(x), stem(y), stem(a), stem(b)}) == 3:
                     seen[(x, y)] += 1                         # exactly one word kept, in the same place
-        other = [w for i, p in enumerate(anchors) if i != k for w in p]
-        per_anchor.append([" ".join([core, x, y, *other]) for (x, y), _ in seen.most_common()])
+        # Phrases can share a word ('flow restriction' + 'restriction training'): the swapped phrase's words
+        # leave the anchor too, else a query repeats them ('blood flow restricted restriction training',
+        # eval of 1 Dec 2026, 4 of 6 cases)
+        other = [w for i, p in enumerate(anchors) if i != k for w in p if w not in (a, b)]
+        per_anchor.append([" ".join(dict.fromkeys([core, x, y, *other])) for (x, y), _ in seen.most_common()])
     return per_anchor
 
 

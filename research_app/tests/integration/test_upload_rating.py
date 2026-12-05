@@ -50,7 +50,7 @@ class FakeScreener:
     def __init__(self, fail=False):
         self.fail, self.briefs = fail, []
 
-    async def screen(self, brief, papers):
+    async def screen(self, brief, papers, protect=None):
         self.briefs.append(brief)
         return {} if self.fail else {0: PaperScreening(id=0, relevance=8, reason="measures triceps EMG and force",
                                                        study_type="lab_experiment")}

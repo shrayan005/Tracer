@@ -125,6 +125,11 @@ class Settings(BaseSettings):
     fulltext_keep_top_share: float = 0.5         # this share of the final places (best first) is never swapped
     select_min: int = 5                          # fewer than this -> relax the gate + warn
     summary_max_parallel: int = 2                # summary LLM calls at the same time (free tier: keep low)
+    # Read v2 (4 Dec 2026): abstract-only papers read per LLM call (1 = one call each). Full texts: always one each.
+    # Measured (reading-batch eval, 12 papers): 3 per call -> 12 calls become 4, every quote still found in its own
+    # paper, facts agree 0.91 (single vs single 0.94), but ~20% FEWER claims (23 vs 28 / 33: results get merged
+    # even when told not to). Fewer claims = less evidence for connections and drafts, so off.
+    read_abstract_batch: int = 1
 
     # --- Users (milestone 4; real login in milestone 7) ---
     default_user_email: str = "local@localhost"   # the CLI's user; same email as the 4.1b migration
@@ -220,6 +225,12 @@ class Settings(BaseSettings):
     # and a design code can name); < exclude: not relevant without an LLM call. They belong to THIS embedding
     # model: re-measure (scratch sweep on the screening gold) before changing EMBEDDING_MODEL.
     screen_gate_enabled: bool = True
+    # Screen v2 (4 Dec 2026): "score" = the LLM gives each paper 0-10; "criteria" = the brief becomes 2-3 explicit
+    # criteria (one extra small call per run) and the LLM answers each per paper; code turns them into 0-10.
+    # Measured (screening eval, 60 labelled papers): criteria recall 1.0 in 4 of 4 runs (score 0.871 / 0.968), but
+    # precision 0.71-0.78 (score 0.84-0.86): it lets in "same topic, other question" papers at 10/10. End to end
+    # (search-recall) it selected 29 gold papers, nDCG 0.55: the bottom of score mode's 29-34 / 0.51-0.67. Off.
+    screen_mode: Literal["score", "criteria"] = "score"
     screen_include_at: float = 0.75
     screen_exclude_below: float = 0.62
     # The same three for EMBEDDING_PROVIDER=local (local_embedding_model's own similarity scale), set by the same rule
@@ -283,6 +294,14 @@ class Settings(BaseSettings):
     snowball_seed_reviews: int = 12               # ...reviews picked first: their reference lists are the best source
     snowball_max_references: int = 150            # new referenced works looked up (most seeds citing them first)
     snowball_citing: int = 50                     # works citing the seeds (one request; 0 = backward only)
+    # PubMed's similar articles of the seeds with a PMID (one elink + one efetch, 3 Dec 2026): the new papers most
+    # seeds list are added, at most this many (0 = off); every seed listing a paper counts as a seed link.
+    # OFF: measured on the 6 dev recall cases (same queries): gold found 87 -> 100 of 146 (fasting 6 -> 10), but
+    # kept by the prefilter 77 -> 73 (76 when only new papers get votes, 78 with every candidate embedded for the
+    # ranking): the new papers miss the query words and the ones that pass push other gold papers out of the 60.
+    # Live eval: selected 34 -> 30. It pays only with a deeper screening (top 80: 80 -> 87), i.e. more LLM calls.
+    snowball_similar: int = 0
+    snowball_similar_per_seed: int = 50           # similar articles read per seed (PubMed's best first)
 
     # --- Draft writer v2 (docs/draft_writer_v2_plan.md) ---
     # Sections written by ONE writer call, each shown with its own excerpts (checks stay per section). Measured

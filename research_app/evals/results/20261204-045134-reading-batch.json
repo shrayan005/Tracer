@@ -1,0 +1,64 @@
+{
+ "suite": "reading-batch",
+ "run_id": 1796359894,
+ "started_at": "2026-12-04T04:51:34.196777Z",
+ "seconds": 103.1,
+ "cases": [
+  "creatine",
+  "triceps"
+ ],
+ "settings": {
+  "analysis_version": "r1-fa3beafcb6",
+  "judge": "groq",
+  "provider_order": "groq,gemini,openrouter",
+  "routes": "analyze->gemini,chat->gemini,connect->groq,draft->gemini,draft_light->groq,gaps->gemini,read->gemini,summarize->gemini",
+  "groq_model": "openai/gpt-oss-120b",
+  "gemini_model": "gemini-3.5-flash-lite",
+  "results_per_query": "15",
+  "prefilter_keep": "60"
+ },
+ "metrics": {
+  "papers": 12.0,
+  "quotes_found_single": 1.0,
+  "claims_single": 29.0,
+  "failures_single": 0.0,
+  "calls_single": 12.0,
+  "quotes_found_single_again": 1.0,
+  "claims_single_again": 29.0,
+  "failures_single_again": 0.0,
+  "calls_single_again": 12.0,
+  "quotes_found_batched": 1.0,
+  "claims_batched": 22.0,
+  "failures_batched": 0.0,
+  "calls_batched": 3.0,
+  "facts_agree_single_again": 0.942,
+  "claim_overlap_single_again": 0.747,
+  "facts_agree_batched": 0.95,
+  "claim_overlap_batched": 0.556
+ },
+ "details": [
+  "single_again · Effects of resistance training combined with creatine supple: facts differ from single: sample_size 11 -> None",
+  "single_again · The Additive Effects of Creatine Supplementation and Exercis: facts differ from single: sample_size None -> 17, sex not reported -> not applicable",
+  "single_again · Muscle Mass and Fat Reduction: Do Creatine and Whey Protein : facts differ from single: sex male -> not applicable",
+  "single_again · Muscle Fatigue in the Three Heads of Triceps Brachii During : facts differ from single: duration not reported -> single session, control_group not reported -> not applicable",
+  "single_again · Early Phase Adaptations in Strength, Muscle Size, and Co-act: facts differ from single: duration single session -> under 3 months",
+  "batched · Effects of resistance training combined with creatine supple: facts differ from single: sample_size 11 -> None",
+  "batched · Creatine Supplementation Enhances Isometric Strength and Bod: facts differ from single: randomized yes -> not reported",
+  "batched · The Additive Effects of Creatine Supplementation and Exercis: facts differ from single: sex not reported -> mixed",
+  "batched · Creatine Supplementation during Resistance Training in Older: facts differ from single: duration 3 months or more -> under 3 months",
+  "batched · Muscle Fatigue in the Three Heads of Triceps Brachii During : facts differ from single: duration not reported -> single session",
+  "batched · Early Phase Adaptations in Strength, Muscle Size, and Co-act: facts differ from single: duration single session -> under 3 months"
+ ],
+ "cost": {
+  "read · gemini": {
+   "calls": 24,
+   "tokens": 97296,
+   "seconds": 105.513
+  },
+  "read · groq": {
+   "calls": 3,
+   "tokens": 12133,
+   "seconds": 9.566
+  }
+ }
+}

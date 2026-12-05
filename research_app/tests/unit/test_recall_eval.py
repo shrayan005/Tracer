@@ -109,7 +109,7 @@ class FakeScreener:
     def __init__(self, scores):           # {title: relevance}
         self.scores = scores
 
-    async def screen(self, brief, papers):
+    async def screen(self, brief, papers, protect=None):
         return {i: PaperScreening(id=i, relevance=self.scores.get(p.title, 1), reason="r", study_type="other")
                 for i, p in enumerate(papers)}
 
@@ -220,3 +220,28 @@ def test_selection_quality_flags_duplicates_and_empty_room():
     q = r.selection_quality([], papers, screenings, [scored(0, "Same trial", "cohort"), scored(1, "Same trial", "cohort")], 10)
     assert q["duplicates"] == 1
     assert q["selection_efficiency"] == 1.0 and q["ndcg"] == 1.0          # no gold reached screening: nothing to miss
+
+
+# ---------- baseline: embedding + citations (4 Dec 2026) ----------
+
+def test_percentiles_share_ties_and_span_zero_to_one():
+    assert r.percentiles([3.0, 1.0, 2.0]) == [1.0, 0.0, 0.5]
+    assert r.percentiles([0.0, 0.0, 5.0]) == [0.25, 0.25, 1.0]
+    assert r.percentiles([7.0]) == [1.0]
+
+
+def test_baseline_order_mixes_similarity_and_citations():
+    papers = [paper("close, never cited", citation_count=0), paper("far, famous", citation_count=5000),
+              paper("middle", citation_count=50)]
+    sims = [0.9, 0.5, 0.7]
+    assert r.baseline_order(papers, sims, 0.0) == [0, 2, 1]          # embedding only
+    assert r.baseline_order(papers, sims, 1.0) == [1, 2, 0]          # citations only
+    assert r.baseline_order(papers, sims, 0.4)[0] == 0               # similarity still leads at 0.4
+
+
+def test_top_k_quality_counts_gold_reviews_and_ndcg():
+    gold = [{"title": "Trial A", "doi": None, "openalex_id": "WA"}]
+    top = [paper("Something else", openalex_id="WX", year=2020), paper("Trial A", openalex_id="WA", year=2010)]
+    q = r.top_k_quality(gold, top, ["meta_analysis", "randomized_trial"], k=2, found=1)
+    assert q["gold"] == 1 and q["reviews"] == 1 and q["median_year"] == 2015
+    assert round(q["ndcg"], 3) == round(1 / __import__("math").log2(3), 3)     # gold at place 2, ideal place 1

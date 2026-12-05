@@ -21,7 +21,7 @@ class CountingScreener:
     def __init__(self, fail: set[int] = frozenset()):
         self.calls, self.fail = [], fail
 
-    async def screen(self, brief, papers):
+    async def screen(self, brief, papers, protect=None):
         self.calls.append(len(papers))
         if len(self.calls) - 1 in self.fail:
             return {}

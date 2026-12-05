@@ -35,6 +35,21 @@ def test_topic_variants_swap_one_phrase_for_a_sibling_and_keep_the_other():
     assert by_age == ["creatine older men muscle strength", "creatine older women muscle strength"]
 
 
+def test_topic_variants_never_repeat_a_word_when_the_topic_phrases_share_one():
+    # 'flow restriction' + 'restriction training' share 'restriction' (eval of 1 Dec 2026 searched
+    # 'blood flow restricted restriction training' and 'mindfulness nursing students students stress')
+    titles = ["Blood flow restricted training in older adults", "Blood flow restriction exercise and strength"]
+    by_flow, by_training = topic_variants("blood flow restriction training", "blood", titles)
+    assert by_flow == ["blood flow restricted training"]
+    assert by_training == ["blood restricted training flow", "blood restriction exercise flow"]
+    by_place, by_stress = topic_variants("mindfulness university students stress", "mindfulness",
+                                         ["Mindfulness for nursing students", "Mindfulness and students anxiety"])
+    assert by_place == ["mindfulness nursing students stress"]
+    assert by_stress == ["mindfulness students anxiety university"]
+    for query in by_flow + by_training + by_place + by_stress:
+        assert len(query.split()) == len(set(query.split()))
+
+
 def test_searched_ignores_plural_and_word_order():
     assert searched("creatine older adult muscle strength", PLAN)
     assert not searched("creatine older women muscle strength", PLAN)

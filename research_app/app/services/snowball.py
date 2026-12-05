@@ -10,6 +10,12 @@ and muscle strength in older adults", but every review of that topic cites it. S
     backward   the works the seeds cite (one OpenAlex request for all reference lists, then the most-cited
                new ones looked up, 50 per request)
     forward    the works that cite the seeds (one request, ranked by OpenAlex relevance to the core term)
+    similar    PubMed's "similar articles" of the seeds that have a PMID (one elink request, then one efetch for
+               the new ones): the papers most seeds list first. PubMed compares title, abstract and MeSH terms, so
+               it finds studies worded differently from every query ("intermittent energy restriction" for a
+               fasting topic). Free check of 3 Dec 2026 on the 56 dev-case gold papers the search missed: top 50
+               per seed held 24 of them, top 100 by votes 14 (fasting 8 of 20); OpenAlex related_works held 6.
+               OFF by default (config.py SNOWBALL_SIMILAR): more gold found, but fewer kept by the prefilter.
 
 Every (seed, paper) link becomes one record with source "citations", so after merging a paper's found_by
 holds one entry per seed pointing to it; the prefilter counts them ("pointed to by N seeds").
@@ -25,12 +31,15 @@ from dataclasses import dataclass, field
 from app.common.logging import get_logger
 from app.domain.errors import SourceError
 from app.domain.schemas import Candidate, PaperRecord
+from app.integrations.sources.pubmed import to_record as pubmed_record
 from app.services.dedupe import record_keys
 from app.services.prefilter import prefilter
 
 log = get_logger(__name__)
 
 SOURCE = "citations"
+SIMILAR_SOURCE = "similar"        # found_by source of a similar-articles link (prefilter.SEED_SOURCES counts both)
+SIMILAR = "similar to "           # found_by query of a similar link: "similar to W123"
 BACKWARD = "references of "       # found_by query of a backward link: "references of W123"
 FORWARD = "cites "                # found_by query of a forward link: "cites W123"
 
@@ -79,13 +88,17 @@ class CitationChaser:
     """Backward + forward citation chasing over OpenAlex (`openalex` = OpenAlexClient or a fake)."""
 
     def __init__(self, openalex, seeds: int = 12, seed_reviews: int = 12, max_references: int = 150,
-                 min_references: int = 1, citing: int = 50):
+                 min_references: int = 1, citing: int = 50, pubmed=None, similar: int = 0,
+                 similar_per_seed: int = 50):
         self.openalex = openalex
         self.seeds = seeds                       # seed papers at most
         self.seed_reviews = seed_reviews         # of which reviews at most (picked first)
         self.max_references = max_references     # new referenced works looked up at most (most-cited first)
         self.min_references = min_references     # ...and only those cited by at least this many seeds
         self.citing = citing                     # citing works requested (one request; 0 = no forward step)
+        self.pubmed = pubmed                     # PubMedClient for the similar step (None = no similar step)
+        self.similar = similar                   # new similar articles added at most (0 = no similar step)
+        self.similar_per_seed = similar_per_seed  # PubMed's similar list read per seed
 
     async def chase(self, candidates: list[Candidate], queries: list[str], core: str | None,
                     exclude: set[str] | None = None) -> SnowballResult:
@@ -100,12 +113,15 @@ class CitationChaser:
 
         # backward (reference lists -> the works they cite) and forward (works citing the seeds) don't depend on
         # each other: they run AT THE SAME TIME (the job timeline showed them one after another, ~10 s)
-        backward, forward = await asyncio.gather(self._backward(seed_ids, known, result),
-                                                 self._forward(seed_ids, core, result))
-        result.records = backward + forward
+        backward, forward, similar = await asyncio.gather(self._backward(seed_ids, known, result),
+                                                          self._forward(seed_ids, core, result),
+                                                          self._similar(seeds, candidates, result))
+        result.records = backward + forward + similar
         result.records = [r for r in result.records if not excluded & set(record_keys(r))] if excluded \
             else result.records
-        result.new_papers = len({r.openalex_id for r in result.records if r.openalex_id not in known})
+        known_keys = {k for c in candidates for k in record_keys(c.paper)}
+        result.new_papers = len({record_keys(r)[0] for r in result.records
+                                 if record_keys(r) and not known_keys & set(record_keys(r))})
         log.info("citation chasing: %d seeds, %d links, %d new papers, %d requests", len(seeds),
                  len(result.records), result.new_papers, result.requests)
         return result
@@ -139,6 +155,48 @@ class CitationChaser:
                 continue
             for seed in seeds_citing:
                 records.append(paper.model_copy(update={"source": SOURCE, "found_by_query": BACKWARD + seed}))
+        return records
+
+    async def _similar(self, seeds: list[Candidate], candidates: list[Candidate],
+                       result: "SnowballResult") -> list[PaperRecord]:
+        """PubMed's similar articles of the seeds: known papers get a link per seed listing them; of the new ones
+        the `similar` most listed (then best placed) are fetched (one efetch) and linked the same way."""
+        if self.pubmed is None or self.similar <= 0:
+            return []
+        seed_of = {s.paper.pmid: s.paper.openalex_id or s.paper.pmid for s in seeds if s.paper.pmid}
+        if not seed_of:
+            return []                            # no seed in PubMed (e.g. a computer-science topic)
+        try:
+            lists = await self.pubmed.similar(list(seed_of), self.similar_per_seed)
+            result.requests += 1
+        except SourceError as e:
+            result.errors.append(f"citations / similar: {e}")
+            return []
+        known = {c.paper.pmid: c.paper for c in candidates if c.paper.pmid}
+        listed_by: dict[str, list[str]] = {}
+        best_place: dict[str, int] = {}
+        for seed_pmid, similar in lists.items():
+            for place, pmid in enumerate(similar):
+                if pmid in seed_of:
+                    continue
+                listed_by.setdefault(pmid, []).append(seed_of.get(seed_pmid, seed_pmid))
+                best_place[pmid] = min(best_place.get(pmid, place), place)
+        new = sorted((p for p in listed_by if p not in known), key=lambda p: (-len(listed_by[p]), best_place[p]))
+        fetched: dict[str, PaperRecord] = {}
+        if new[:self.similar]:
+            try:
+                entries = await self.pubmed.fetch(new[:self.similar])
+                result.requests += 1
+                fetched = {p: r for p, e in entries.items() if (r := pubmed_record(e, "")) is not None}
+            except SourceError as e:
+                result.errors.append(f"citations / similar lookup: {e}")
+        records = []
+        for pmid, by in listed_by.items():
+            paper = known.get(pmid) or fetched.get(pmid)
+            if paper is None:
+                continue
+            records += [paper.model_copy(update={"source": SIMILAR_SOURCE, "found_by_query": SIMILAR + seed})
+                        for seed in dict.fromkeys(by)]
         return records
 
     async def _forward(self, seed_ids: list[str], core: str | None, result: "SnowballResult") -> list[PaperRecord]:

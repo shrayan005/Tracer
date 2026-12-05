@@ -1,0 +1,66 @@
+{
+ "suite": "screening",
+ "run_id": 1796359479,
+ "started_at": "2026-12-04T04:44:39.611657Z",
+ "seconds": 20.9,
+ "cases": [
+  "creatine",
+  "triceps"
+ ],
+ "settings": {
+  "analysis_version": "r1-fa3beafcb6",
+  "judge": "groq",
+  "provider_order": "groq,gemini,openrouter",
+  "routes": "analyze->gemini,chat->gemini,connect->groq,draft->gemini,draft_light->groq,gaps->gemini,read->gemini,summarize->gemini",
+  "groq_model": "openai/gpt-oss-120b",
+  "gemini_model": "gemini-3.5-flash-lite",
+  "results_per_query": "15",
+  "prefilter_keep": "60"
+ },
+ "metrics": {
+  "papers": 60.0,
+  "relevant_recall": 1.0,
+  "relevant_precision": 0.7560975609756098,
+  "bucket_accuracy": 0.75,
+  "gold_relevant": 31.0,
+  "gate_included": 15.0,
+  "gate_excluded": 2.0,
+  "sent_to_llm": 43.0,
+  "without_abstract": 3.0,
+  "abstracts_from_pubmed": 3.0,
+  "study_type_accuracy": 0.875,
+  "study_type_accuracy_llm_only": 0.875
+ },
+ "details": [
+  "creatine · abstracts: 0 without an abstract: 0 stored earlier, 0 from PubMed (0 with a PMID, 0 found by DOI, 0 known misses skipped), 0 got publication types, 0 NCBI requests",
+  "STUDY TYPE · creatine · Muscle Mass and Fat Reduction: Do Creatine and Whey Protein Supplement: AI other, you narrative_review",
+  "FALSE RELEVANT · creatine · Comparative Effects of Guanidinoacetic Acid and Creatine on Body Composition, Mu → AI 7/10, you: partly",
+  "triceps · abstracts: 3 without an abstract: 0 stored earlier, 3 from PubMed (3 with a PMID, 0 found by DOI, 0 known misses skipped), 0 got publication types, 1 NCBI requests",
+  "FALSE RELEVANT · triceps · Biomechanics of the Elbow During Baseball Pitching → AI 10/10, you: partly",
+  "FALSE RELEVANT · triceps · COMPARISON OF MUSCLE ACTIVATION USING VARIOUS HAND POSITIONS DURING THE PUSH-UP  → AI 10/10, you: partly",
+  "FALSE RELEVANT · triceps · Phase- and Workload-Dependent Changes in Corticospinal Excitability to the Bicep → AI 10/10, you: partly",
+  "FALSE RELEVANT · triceps · The effect of variable inertial resistance on force, velocity, power and muscle  → AI 10/10, you: partly",
+  "FALSE RELEVANT · triceps · Nociceptive EMG suppression in triceps brachii muscle in humans → AI 10/10, you: partly",
+  "FALSE RELEVANT · triceps · Shoulder Muscle Recruitment Patterns and Related Biomechanics during Upper Extre → AI 6/10, you: partly",
+  "FALSE RELEVANT · triceps · The influence of sodium bicarbonate on maximal force and rates of force developm → AI 10/10, you: not relevant",
+  "FALSE RELEVANT · triceps · Electromyographic analysis of muscle activation and co-activation across smash p → AI 6/10, you: partly",
+  "FALSE RELEVANT · triceps · Bradykinin type 2 receptor -9/-9 genotype is associated with triceps brachii mus → AI 8/10, you: not relevant"
+ ],
+ "cost": {
+  "criteria · groq": {
+   "calls": 2,
+   "tokens": 1370,
+   "seconds": 1.406
+  },
+  "screen · gemini": {
+   "calls": 2,
+   "tokens": 5689,
+   "seconds": 10.374
+  },
+  "screen · groq": {
+   "calls": 3,
+   "tokens": 8211,
+   "seconds": 6.324
+  }
+ }
+}

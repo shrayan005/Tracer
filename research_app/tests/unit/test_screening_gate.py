@@ -2,6 +2,8 @@
 
 import json
 
+import pytest
+
 from app.domain.errors import ProviderRateLimited
 from app.domain.schemas import PaperRecord
 from app.integrations.llm.gateway import LlmGateway
@@ -68,6 +70,33 @@ async def test_clear_papers_skip_the_llm_and_borderline_ones_go_to_it():
     assert dict(screener.gate_counts) == {"gate_included": 1, "gate_excluded": 1, "sent_to_llm": 2}
 
 
+async def test_on_a_brief_whose_best_papers_score_low_the_cut_follows_them_down():
+    """4 Dec 2026: "an overview of Transformer models": best papers ~0.73, BERT and Swin ~0.63-0.65 were excluded."""
+    sims = {"Survey A": 0.76, "Survey B": 0.74, "Survey C": 0.73, "Survey D": 0.72, "Survey E": 0.72,
+            "Swin": 0.65, "Off topic": 0.55}
+    screener, provider = service(FakeEmbedder(sims), [llm_reply(*range(6))])
+    screener.exclude_below = 0.673
+    results = await screener.screen(BRIEF, [paper(t) for t in sims])
+    assert results[5].relevance == 5                                      # Swin: to the LLM, not excluded
+    assert results[6].relevance == 2                                      # still far below the best: excluded
+    assert screener.exclude_cut(BRIEF, [0.0]) == pytest.approx(0.734 - 0.13)   # the reference only rises
+
+
+async def test_on_a_brief_whose_best_papers_score_high_the_fixed_cut_stays():
+    sims = {f"Close {i}": 0.88 for i in range(5)} | {"Far": 0.66}
+    screener, _ = service(FakeEmbedder(sims), [llm_reply(*range(5))])
+    screener.exclude_below = 0.673
+    results = await screener.screen(BRIEF, [paper(t) for t in sims])
+    assert results[5].relevance == 2 and "excluded without an LLM call" in results[5].reason
+
+
+async def test_protected_papers_are_never_excluded_by_the_gate():
+    screener, provider = service(FakeEmbedder({"BERT": 0.40, "Close": 0.90}), [llm_reply(0)])
+    results = await screener.screen(BRIEF, [paper("BERT"), paper("Close")], protect={0})
+    sent = provider.last_kwargs["messages"][-1]["content"]
+    assert "BERT" in sent and results[0].relevance == 5
+
+
 async def test_a_title_without_abstract_is_never_included_by_the_gate():
     screener, provider = service(FakeEmbedder({"Creatine RCT in older adults": 0.9}), [llm_reply(0)])
     results = await screener.screen(BRIEF, [paper("Creatine RCT in older adults", abstract=None,
@@ -95,6 +124,17 @@ async def test_embeddings_are_cached_between_calls():
     await screener.screen(BRIEF, p)
     await screener.screen(BRIEF, p)                                       # adaptive screening re-sends the brief
     assert len(embedder.calls) == 2                                       # brief + papers, once each
+
+
+async def test_a_full_cache_is_emptied_without_losing_the_texts_of_the_current_call(monkeypatch):
+    import app.services.screening_service as module
+    monkeypatch.setattr(module, "CACHE_SIZE", 3)
+    embedder = FakeEmbedder({"a": 0.9, "b": 0.5, "c": 0.7})
+    screener, _ = service(embedder, [])
+    first = await screener.similarities(BRIEF, [paper("a")])             # brief + a cached (2 of 3)
+    both = await screener.similarities(BRIEF, [paper("a"), paper("b"), paper("c")])   # would hold 4 > 3
+    assert round(first[0], 3) == round(both[0], 3) == 0.9                # 'a' was cached, then cleared: re-embedded
+    assert [round(x, 3) for x in both[1:]] == [0.5, 0.7]
 
 
 def test_study_type_from_tags_and_phrases():

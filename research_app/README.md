@@ -73,7 +73,8 @@ python -m app.cli usage                  # recent LLM calls + total cost
 
 python -m app.evals run <suite>          # evaluation (see app/evals/__main__.py): smoke, stability, grounding,
                                          #   judge-check, appraisal, screening, search-recall, connections, ask,
-                                         #   ask-multi, ask-agent, reading, embeddings
+                                         #   ask-multi, ask-agent, reading, reading-batch, embeddings
+                                         #   (SCREEN_MODE=criteria ... switches a setting for one run)
 
 python -m pytest                         # unit tests (no LLM tokens, no network)
 python -m pytest -m integration          # real Postgres + Redis
@@ -121,6 +122,7 @@ Errors are the same everywhere: 401 not logged in · 404 missing **or another us
 | `LLM_PROVIDER_ORDER` / `LLM_ROUTES` | groq → gemini → openrouter; summarize/analyze/gaps/chat → gemini, connect → groq | fallback order, per-task routes |
 | `LLM_SWITCH_AFTER_SECONDS` / `LLM_WAIT_FOR` | 5 / `{"connect": 60}` | switch provider instead of waiting, except tasks whose quality depends on their model |
 | `PREFILTER_KEEP` / `SCREEN_FIRST` / `SELECT_MAX` | 40 / 20 / 10 | how many papers are screened and selected |
+| `SCREEN_MODE` / `READ_ABSTRACT_BATCH` | score / 1 | Screen v2 (`criteria`: answers per inclusion criterion) and Read v2 (abstract-only papers per call); both measured and off, see config.py |
 | `FULLTEXT_SHORTLIST` | 12 | best papers whose free full text is tried; the final pick prefers the ones it could read |
 | `FULLTEXT_ENABLED` · `ANALYSIS_ENABLED` · `INDEX_ENABLED` | true | the optional pipeline stages |
 | `UNPAYWALL_EMAIL` | – | required to use Unpaywall (finds legal free copies) |
@@ -174,7 +176,8 @@ alembic/  evals/gold/ (labels, in git)  evals/cases/ + evals/results/ (git-ignor
 | What | Result | Run | Notes |
 |---|---|---|---|
 | Search: gold papers found / selected | 60% / 23% | 1 Dec, dev | most are lost before screening; screened → shortlist loses the most after that |
-| Screening: relevant kept / precision | 77% / 92% | 30 Nov | |
+| Screening: relevant kept / precision | 87–97% / 84–86% | 4 Dec | criteria mode: 100% / 71–78% (keeps every relevant paper, lets in more off-question ones) |
+| Reading 3 abstracts per call vs one each | 12 → 4 calls, ~20% fewer claims | 4 Dec | quotes all found, facts 91% equal (one each vs itself: 94%) |
 | Appraisal facts correct | 93–95% | 23 Nov | |
 | Judge agrees with labels | 77% (85% supported-or-not) | 23 Nov | |
 | Connections: gold groups found / link precision | 94% / 74% | 30 Nov | precision was 79–80% on 23 Nov: false links on creatine |

@@ -148,7 +148,8 @@ class ResearchService:
             filled = await self._fill_abstracts(papers, paper_ids, say)
 
         with stage("screening", papers=len(papers)):
-            screenings, attempted = await self._screen_adaptive(brief, papers, say, enough=size.shortlist)
+            screenings, attempted = await self._screen_adaptive(brief, papers, say, enough=size.shortlist,
+                                                                protect=set(range(ranking.foundations)))
             annotate(screened=len(screenings))
         if len(screenings) < attempted:
             warnings.append(f"{attempted - len(screenings)} of {attempted} papers could not be screened")
@@ -467,8 +468,9 @@ class ResearchService:
                       f"{filled.from_db + filled.fetched} filled in ({filled.fetched} from PubMed)")
         return filled
 
-    async def _screen_adaptive(self, brief: str, papers: list[PaperRecord], say: Progress,
-                               enough: int | None = None) -> tuple[dict[int, PaperScreening], int]:
+    async def _screen_adaptive(self, brief: str, papers: list[PaperRecord], say: Progress, *,
+                               enough: int | None = None, protect: set[int] | None = None
+                               ) -> tuple[dict[int, PaperScreening], int]:
         """
         Adaptive screening (stop early): screen the prefilter's best `screen_first` papers; if at least
         `shortlist_size` of them are relevant (>= MIN_RELEVANCE), stop. Otherwise screen the next
@@ -478,7 +480,7 @@ class ResearchService:
         """
         return await screen_adaptive(self.screener, brief, papers, first=self.screen_first, step=self.screen_step,
                                      enough=(enough or self.shortlist_size) * self.screen_enough_factor,
-                                     min_yield=self.screen_min_yield, say=say)
+                                     min_yield=self.screen_min_yield, say=say, protect=protect)
 
     async def load(self, topic_id: int, user_id: int | None = None) -> ResearchReport:
         """
@@ -552,22 +554,24 @@ class PrepareOutcome:
 
 
 async def screen_adaptive(screener: ScreeningService, brief: str, papers: list[PaperRecord], *, first: int,
-                          step: int, enough: int, min_yield: float = 0.0, say: Progress | None = None
-                          ) -> tuple[dict[int, PaperScreening], int]:
+                          step: int, enough: int, min_yield: float = 0.0, say: Progress | None = None,
+                          protect: set[int] | None = None) -> tuple[dict[int, PaperScreening], int]:
     """The adaptive screening loop (shared by the pipeline and the search-recall eval).
     Stops when `enough` papers are relevant, or when a round AFTER the first found fewer than `min_yield`
     (a share) of its papers relevant: the prefilter ranks best first, so a thin round means the rest is thinner.
     Measured (30 Nov 2026, search-recall trace, saved LLM verdicts): with enough = 1x the shortlist, the
     creatine run stopped after 20 papers with 17 relevant and only 6 of the 29 gold studies screened ("marked
     relevant" stuck at 0.207); the papers ranked 21-60 were still 55-75% relevant (gold 6-14 of 29). On
-    triceps the share fell to 2 of 10 after 40 papers and 0 of 20 after that: the yield stop ends it there."""
+    triceps the share fell to 2 of 10 after 40 papers and 0 of 20 after that: the yield stop ends it there.
+    `protect`: indexes in `papers` the embedding gate may not exclude (Ranking.foundations)."""
     say = say or quiet
+    protect = protect or set()
     results: dict[int, PaperScreening] = {}
     start = 0
     while start < len(papers):
         end = min(start + (first if start == 0 else step), len(papers))
         await say(f"screening papers {start + 1}-{end} of {len(papers)} with the LLM...")
-        found = await screener.screen(brief, papers[start:end])
+        found = await screener.screen(brief, papers[start:end], {i - start for i in protect if start <= i < end})
         for i, s in found.items():                                  # batch index -> index in papers
             results[start + i] = with_official_type(s, papers[start + i])
         later_round, start = start > 0, end

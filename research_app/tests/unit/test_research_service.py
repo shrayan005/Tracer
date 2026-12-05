@@ -47,7 +47,7 @@ class FakeDiscovery:
 
 
 class FakeScreener:
-    async def screen(self, brief, papers):
+    async def screen(self, brief, papers, protect=None):
         return {i: PaperScreening(id=i, relevance=RELEVANCE[p.title], reason="r", study_type="lab_experiment")
                 for i, p in enumerate(papers)}
 
@@ -172,7 +172,7 @@ class CountingScreener:
     def __init__(self):
         self.calls = []
 
-    async def screen(self, brief, papers):
+    async def screen(self, brief, papers, protect=None):
         self.calls.append(len(papers))
         return {i: PaperScreening(id=i, relevance=8 if p.title.startswith("good") else 2, reason="r",
                                   study_type="cohort") for i, p in enumerate(papers)}
@@ -450,7 +450,7 @@ async def test_missing_abstracts_are_filled_after_the_prefilter_and_before_scree
     seen = []
 
     class SeeingScreener(FakeScreener):
-        async def screen(self, brief, papers):
+        async def screen(self, brief, papers, protect=None):
             seen.extend(p.abstract for p in papers)
             return await super().screen(brief, papers)
 
@@ -483,7 +483,7 @@ async def test_screening_order_follows_the_semantic_ranking(saved):
             assert brief == PLAN.research_brief
             return [sims[p.title] for p in papers]
 
-        async def screen(self, brief, papers):
+        async def screen(self, brief, papers, protect=None):
             order.extend(p.title for p in papers)
             return await super().screen(brief, papers)
 

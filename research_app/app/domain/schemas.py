@@ -12,6 +12,7 @@ from app.domain.health import (  # noqa: F401
 from app.domain.papers import (  # noqa: F401
     PaperRecord, FoundBy, Candidate, ResearchPlan, SearchReview, DiscoveryResult, StudyType, PaperScreening,
     ScreeningBatch, TrustLabel, FieldFamily, TrustAssessment, Finding, PaperSummary, SummarizedPaper,
+    CriterionKind, CriterionAnswer, Criterion, ScreeningCriteria, CriteriaScreening, CriteriaScreeningBatch,
 )
 from app.domain.fulltext import (  # noqa: F401
     FullTextLink, FoundLinks, FetchResult, UploadMetadata, UploadInfo, ExtractionResult, PaperDocument, LocateRequest,
@@ -19,7 +20,8 @@ from app.domain.fulltext import (  # noqa: F401
 )
 from app.domain.analysis import (  # noqa: F401
     Direction, FactValue, Claim, Fact, Appraisal, PaperAnalysis, AnalyzedPaper, NO_RESULT, ReadClaim,
-    PaperReading, Stance, Relation, GroupMember, ClaimGroup, Connections, ConnectionMember, Connection,
+    PaperReading, BatchedReading, ReadingBatch, Stance, Relation, GroupMember, ClaimGroup, Connections,
+    ConnectionMember, Connection,
     GapWriteUp, SharedLimitation, EvidenceGaps,
 )
 from app.domain.reports import (  # noqa: F401

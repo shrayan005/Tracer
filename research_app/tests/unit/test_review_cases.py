@@ -152,7 +152,7 @@ def test_topic_cases_keep_their_own_reviews_out():
 
 
 class FakeScreener:
-    async def screen(self, brief, papers):
+    async def screen(self, brief, papers, protect=None):
         return {i: PaperScreening(id=i, relevance=8, reason="r", study_type="randomized_trial")
                 for i, p in enumerate(papers)}
 

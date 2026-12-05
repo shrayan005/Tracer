@@ -40,6 +40,7 @@ from app.evals.runner import Services, SuiteResult, suite
 from app.integrations.sources.openalex import OpenAlexClient
 from app.services.prefilter import Ranking, keywords, prefilter, rank_for_screening, semantic_rank_options
 from app.services.research_service import screen_adaptive, screened_similarities
+from app.services.screening_service import guess_study_type
 from app.services.selection import (DUPLICATE_AT, MIN_RELEVANCE, REVIEW_TYPES as REVIEW_DESIGNS, ScoredPaper, score_paper,
                                     search_signals, select_best, similarity)
 from app.services.trust import assess_trust, field_family
@@ -265,6 +266,71 @@ def quality_line(case: str, q: dict[str, float]) -> str:
             f"{q['duplicates']:.0f} near-duplicates, median year {q['median_year']:.0f}")
 
 
+def picked_lines(case: str, gold: list[dict], picked: list[ScoredPaper], k: int) -> list[str]:
+    """The final k as picked, gold or not (3 Dec 2026): what takes the places the gold papers lose at the shortlist."""
+    lines = []
+    for n, sp in enumerate(picked[:k], 1):
+        mark = "GOLD" if any(same_paper(g, sp.paper) for g in gold) else "other"
+        parts = " ".join(f"{key} {value:.2f}" for key, value in sp.parts.items())
+        lines.append(f"PICKED · {case} · {n} {mark} · {sp.screening.relevance}/10 {sp.screening.study_type} · "
+                     f"score {sp.score:.3f} ({parts}) · {sp.paper.year} {sp.paper.title[:80]}")
+    return lines
+
+
+# ---------- baseline: embedding + citations only, no prefilter / screening / selection (4 Dec 2026) ----------
+# The question: do the prefilter, LLM screening and the selection's scoring beat a plain ranking of every candidate
+# by similarity to the brief (title + abstract embedded, the screening gate's model) mixed with citation counts?
+# Both are measured on the SAME candidates of the same live search, with the same ideal (gold found by the search),
+# so the gap is what those stages add. Study type for the baseline comes from code (guess_study_type): that is all
+# it would know before reading.
+BASELINE_CITE_WEIGHTS = (0.0, 0.2, 0.4)     # share of the score from citations (0 = embedding only)
+BASELINE_KS = (5, 10, 15)                   # the user's options: 5, 10 or 15 papers
+
+
+def percentiles(values: list[float]) -> list[float]:
+    """Each value's rank as 0..1 (ties share their average rank), so similarity and citations mix on one scale."""
+    if len(values) < 2:
+        return [1.0] * len(values)
+    order = sorted(range(len(values)), key=lambda i: values[i])
+    out = [0.0] * len(values)
+    start = 0
+    while start < len(order):
+        end = start
+        while end + 1 < len(order) and values[order[end + 1]] == values[order[start]]:
+            end += 1
+        rank = (start + end) / 2 / (len(values) - 1)
+        for j in range(start, end + 1):
+            out[order[j]] = rank
+        start = end + 1
+    return out
+
+
+def baseline_order(papers: list[PaperRecord], sims: list[float], cite_weight: float) -> list[int]:
+    """Indexes of `papers`, best first: (1 - w) x similarity percentile + w x log-citations percentile."""
+    sim_p = percentiles(sims)
+    cite_p = percentiles([math.log1p(p.citation_count or 0) for p in papers])
+    score = [(1 - cite_weight) * s + cite_weight * c for s, c in zip(sim_p, cite_p)]
+    return sorted(range(len(papers)), key=lambda i: -score[i])
+
+
+def top_k_quality(gold: list[dict], top: list[PaperRecord], types: list[str | None], k: int, found: int) -> dict:
+    """Gold in the first k, nDCG@k against an ideal of min(k, gold the search found), reviews, median year."""
+    top, types = top[:k], types[:k]
+    hits = [any(same_paper(g, p) for g in gold) for p in top]
+    ideal = sum(1 / math.log2(n + 2) for n in range(min(k, found)))
+    years = [p.year for p in top if p.year]
+    return {"gold": float(sum(hits)),
+            "ndcg": sum(1 / math.log2(n + 2) for n, h in enumerate(hits) if h) / ideal if ideal else 1.0,
+            "reviews": float(sum(t in REVIEW_DESIGNS for t in types)),
+            "median_year": float(statistics.median(years)) if years else 0.0}
+
+
+def baseline_line(case: str, name: str, by_k: dict[int, dict]) -> str:
+    ten = by_k[10]
+    return (f"BASELINE · {case} · {name}: gold " + " / ".join(f"{by_k[k]['gold']:.0f}@{k}" for k in BASELINE_KS)
+            + f" · nDCG@10 {ten['ndcg']:.2f} · {ten['reviews']:.0f} reviews in 10 · median year {ten['median_year']:.0f}")
+
+
 def labelled_screening(case: EvalCase, papers: list[PaperRecord], screenings: dict[int, PaperScreening]) -> Counter:
     """Screened papers that carry YOUR screening label: true/false positives and misses of 'relevant'."""
     try:
@@ -332,6 +398,62 @@ def case_header(case: EvalCase, kind: str, gold: int, leaks: int, removed: int) 
             f"({kind}) · {leaks} leakage papers kept out, {removed} of them were found and removed")
 
 
+async def compare_baseline(case: str, gold: list[dict], outcome, papers: list[PaperRecord],
+                           screenings: dict[int, PaperScreening], shortlist: list[ScoredPaper],
+                           kept: list[Candidate], sims, field: str, s,
+                           services: Services, totals: Counter, per_case: dict) -> list[str]:
+    """The pipeline's picks vs the embedding + citations baseline on the same candidates (no LLM calls)."""
+    if getattr(services.screener, "embedder", None) is None:
+        return [f"BASELINE · {case} · skipped: the screener has no embedder"]
+    everything = [c.paper for c in outcome.candidates]
+    lines = []
+    if services.abstracts is not None:     # the pipeline filled its kept papers only: the baseline ranks them all
+        filled = await services.abstracts.fill(everything)
+        lines.append(f"BASELINE · {case} · abstracts for all {len(everything)} candidates: {filled.summary()}")
+    try:
+        all_sims = await services.screener.similarities(outcome.plan.research_brief, everything)
+    except Exception as e:          # noqa: BLE001 - a comparison, never a failure of the suite
+        return lines + [f"BASELINE · {case} · skipped: embedding failed ({e})"]
+    found = sum(any(same_paper(g, p) for p in everything) for g in gold)
+    no_abstract = sum(not (p.abstract or "").strip() for p in everything)
+    no_cites = sum(p.citation_count is None for p in everything)
+    lines.append(f"BASELINE · {case} · {len(everything)} candidates ({no_abstract} without an abstract, "
+                 f"{no_cites} without a citation count), {found} gold found by the search")
+
+    # the pipeline at 5 / 10 / 15: its real picks for 5 and 10 (the shortlist's first places, before full text);
+    # 15 = the same code-only selection asked for 15 on the same screenings (a real 15-paper run screens a bit more)
+    pick15 = select_best(papers, screenings, field, k_max=15, k_min=s.select_min,
+                         signals=search_signals(kept, list(screenings), sims), k_final=15).picked
+    variants: dict[str, dict[int, dict]] = {"pipeline": {
+        k: top_k_quality(gold, [sp.paper for sp in picks], [sp.screening.study_type for sp in picks], k, found)
+        for k, picks in ((5, shortlist), (10, shortlist), (15, pick15))}}
+    orders = {}
+    for w in BASELINE_CITE_WEIGHTS:
+        name = "embedding only" if w == 0 else f"embedding + {w:g} citations"
+        order = orders[name] = baseline_order(everything, all_sims, w)
+        top = [everything[i] for i in order[:max(BASELINE_KS)]]
+        variants[name] = {k: top_k_quality(gold, top, [guess_study_type(p) for p in top], k, found)
+                          for k in BASELINE_KS}
+    for name, by_k in variants.items():
+        lines.append(baseline_line(case, name, by_k))
+        key = re.sub(r"[^a-z0-9]+", "_", name).strip("_")
+        for k in BASELINE_KS:
+            totals[f"bl|{key}|gold@{k}"] += by_k[k]["gold"]
+            per_case[f"{case}_bl_{key}_gold_at_{k}"] = by_k[k]["gold"]
+        totals[f"bl|{key}|reviews@10"] += by_k[10]["reviews"]
+        totals[f"bl|{key}|ndcg@10"] += by_k[10]["ndcg"]
+    totals["bl_cases"] += 1
+
+    # what the plain ranking puts in the first 10 (embedding + 0.2 citations): gold or not, and why it ranked there
+    name = "embedding + 0.2 citations"
+    for n, i in enumerate(orders[name][:10], 1):
+        p = everything[i]
+        mark = "GOLD" if any(same_paper(g, p) for g in gold) else "other"
+        lines.append(f"BASELINE PICKED · {case} · {n} {mark} · sim {all_sims[i]:.3f} · {p.citation_count or 0} cites"
+                     f" · {guess_study_type(p) or '?'} · {p.year} {p.title[:80]}")
+    return lines
+
+
 @suite("search-recall")
 async def search_recall(cases: list[EvalCase], services: Services) -> SuiteResult:
     """Live search for each case with gold; recall at every stage (with the reason for every loss) + per source."""
@@ -387,7 +509,8 @@ async def search_recall(cases: list[EvalCase], services: Services) -> SuiteResul
             totals.update(no_abstract=filled.missing, abstract_pubmed=filled.fetched, pubmed_requests=filled.requests)
         screenings, screened = await screen_adaptive(
             services.screener, outcome.plan.research_brief, papers, first=s.screen_first, step=s.screen_step,
-            enough=shortlist_size * s.screen_enough_factor, min_yield=s.screen_min_yield)
+            enough=shortlist_size * s.screen_enough_factor, min_yield=s.screen_min_yield,
+            protect=set(range(min(ranking.foundations, len(kept)))))
         field = field_family(outcome.plan)
         sims = await screened_similarities(services.screener, outcome.plan.research_brief, papers, screenings)
         chosen = select_best(papers, screenings, field, k_max=shortlist_size, k_min=s.select_min,      # as research does
@@ -404,6 +527,9 @@ async def search_recall(cases: list[EvalCase], services: Services) -> SuiteResul
         # what the selection is made of: reviews vs primary studies among the final places (before full text)
         quality = selection_quality(gold, papers, screenings, shortlist, s.select_max)
         details.append(quality_line(case.name, quality))
+        details += picked_lines(case.name, gold, shortlist, s.select_max)
+        details += await compare_baseline(case.name, gold, outcome, papers, screenings, shortlist, kept, sims,
+                                          field, s, services, totals, per_case)
         per_case[f"{case.name}_selected_reviews"] = quality["reviews"]
         per_case.update({f"{case.name}_{key}": quality[key] for key in
                          ("selected_gold", "best_possible", "selection_efficiency", "ndcg", "rcts", "other_primary",
@@ -446,6 +572,10 @@ async def search_recall(cases: list[EvalCase], services: Services) -> SuiteResul
                     "selected_reviews_total": float(totals["q_reviews"]),
                     "selected_trials_total": float(totals["q_rcts"]),
                     "selected_duplicates_total": float(totals["q_dup"])})
+    for key in sorted(k for k in totals if k.startswith("bl|")):     # baseline vs pipeline (compare_baseline)
+        _, name, measure = key.split("|")
+        value = totals[key] / totals["bl_cases"] if measure == "ndcg@10" else totals[key]
+        metrics[f"bl_{name}_{measure.replace('@', '_at_')}"] = float(value)
     if services.abstracts is not None:
         metrics.update({"kept_without_abstract": float(totals["no_abstract"]),
                         "abstracts_from_pubmed": float(totals["abstract_pubmed"]),

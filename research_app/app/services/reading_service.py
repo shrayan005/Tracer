@@ -20,7 +20,8 @@ from dataclasses import dataclass, field
 from app.common.logging import get_logger
 from app.common.tracing import slot, span
 from app.domain.errors import LlmError
-from app.domain.schemas import NO_RESULT, AnalyzedPaper, PaperAnalysis, PaperReading, PaperRecord, SummarizedPaper
+from app.domain.schemas import (NO_RESULT, AnalyzedPaper, PaperAnalysis, PaperReading, PaperRecord, ReadingBatch,
+                                SummarizedPaper)
 from app.integrations.llm.gateway import LlmGateway
 from app.repositories.analysis_repository import AnalysisRepository
 from app.repositories.session import UnitOfWork
@@ -41,11 +42,38 @@ class Reading:
     analysis: AnalyzedPaper | None           # None: title only (nothing to read)
 
 
+# Read v2 (4 Dec 2026): abstract-only papers are short (~400 input tokens each), so several share one call; on the
+# free tiers the number of requests per minute runs out first, not tokens. The model is told to read each paper
+# as if it were alone, and every answer goes through the SAME checks against ITS OWN paper's text (a quote copied
+# from a neighbouring abstract is not found there and is flagged). Full texts are never batched (their context is
+# 15-20k characters each). Not part of ANALYSIS_VERSION: the reading prompt and schema are the same; the batch only
+# adds this note (the reading eval compares the two ways on the same papers).
+BATCH_NOTE = """
+
+This time SEVERAL papers follow, each inside its own <paper id="N"> tags. Read each one on its own, as if it were
+the only paper: never mix results, numbers or quotes between papers; every quote comes from THAT paper's text.
+Give each paper AS MANY claims as you would if it were the only paper: every main result its own claim, never
+merged or left out to keep the answer short.
+Return {"results": [...]}: one reading per paper, each with the paper's id."""
+BATCH_TOKENS_PER_PAPER = 2500           # an abstract's reading is short; the batch's answer budget grows with it
+
+
+@dataclass
+class ToRead:
+    """A paper prepared for reading: what the model sees (body) and what quotes are checked against (source)."""
+    paper: PaperRecord
+    text: PaperText | None
+    based_on: str
+    body: str
+    source: str
+
+
 class ReadingService:
-    def __init__(self, gateway: LlmGateway, max_parallel: int = 2, max_tokens: int = 5000):
+    def __init__(self, gateway: LlmGateway, max_parallel: int = 2, max_tokens: int = 5000, abstract_batch: int = 1):
         self.gateway = gateway
         self.max_parallel = max_parallel      # LLM calls at the same time (free tier: keep low)
         self.max_tokens = max_tokens          # summary + analysis in one answer: more than either alone (3000/4000)
+        self.abstract_batch = max(1, abstract_batch)    # abstract-only papers per call (1 = one call per paper)
 
     async def read(self, papers: dict[int, PaperRecord], texts: dict[int, PaperText] | None = None
                    ) -> tuple[dict[int, Reading], list[str]]:
@@ -53,54 +81,99 @@ class ReadingService:
         texts = texts or {}
         semaphore = asyncio.Semaphore(self.max_parallel)
         warnings: list[str] = []
+        done: dict[int, Reading] = {}
+        prepared: dict[int, ToRead] = {}
+        for key, paper in papers.items():
+            item = prepare(paper, texts.get(key))
+            if item is None:                                   # nothing to read: no LLM call
+                done[key] = Reading(SummarizedPaper(summary=None, based_on="title only",
+                                                    flags=["no abstract and no free full text"]), None)
+            else:
+                prepared[key] = item
 
-        async def run(key: int, paper: PaperRecord) -> tuple[int, Reading | None]:
+        async def one(key: int) -> None:
+            item = prepared[key]
             async with slot(semaphore, "reading slot"):       # queue span on the timeline if we waited
                 try:
-                    with span(f"read paper {key}", paper_id=key, full_text=texts.get(key) is not None):
-                        return key, await self._read_one(paper, texts.get(key))
+                    with span(f"read paper {key}", paper_id=key, full_text=item.text is not None):
+                        done[key] = await self._read_one(item)
                 except LlmError as e:
-                    log.warning("reading failed for %r: %s", paper.title[:60], e)
-                    warnings.append(f"could not read: {paper.title[:80]}")
-                    return key, None
+                    log.warning("reading failed for %r: %s", item.paper.title[:60], e)
+                    warnings.append(f"could not read: {item.paper.title[:80]}")
 
-        results = await asyncio.gather(*(run(k, p) for k, p in papers.items()))
-        return {key: r for key, r in results if r is not None}, warnings
+        async def batch(keys: list[int]) -> None:
+            async with slot(semaphore, "reading slot"):
+                try:
+                    with span(f"read {len(keys)} abstracts", papers=len(keys)):
+                        done.update(await self._read_batch({k: prepared[k] for k in keys}))
+                except LlmError as e:
+                    log.warning("batched reading failed (%d papers), reading them one by one: %s", len(keys), e)
+            await asyncio.gather(*(one(k) for k in keys if k not in done))     # left out or failed: alone
 
-    async def _read_one(self, paper: PaperRecord, text: PaperText | None) -> Reading:
-        abstract = (paper.abstract or "").strip()
-        if text is not None:
-            based_on = "full text"
-            body = f"Abstract: {abstract or 'not available'}\n\n{build_context(text.sections, ANALYSIS_BUDGET)}"
-            source = f"{abstract}\n\n{text.source}"
-        elif len(abstract) >= MIN_ABSTRACT_CHARS:
-            based_on, body, source = "abstract", f"Abstract: {abstract}", abstract
-        else:                                                  # nothing to read: no LLM call
-            return Reading(SummarizedPaper(summary=None, based_on="title only",
-                                           flags=["no abstract and no free full text"]), None)
-        messages = [{"role": "system", "content": READING_PROMPT.format(what=WHAT[based_on])},
-                    {"role": "user", "content": f"<paper>\nTitle: {paper.title}\nYear: {paper.year or 'unknown'}\n"
-                                                f"{body}\n</paper>"}]
+        abstracts = [k for k, item in prepared.items() if item.text is None] if self.abstract_batch > 1 else []
+        groups = [abstracts[i:i + self.abstract_batch] for i in range(0, len(abstracts), self.abstract_batch)]
+        await asyncio.gather(*(one(k) for k in prepared if k not in abstracts),
+                             *(batch(g) if len(g) > 1 else one(g[0]) for g in groups))
+        return {key: done[key] for key in papers if key in done}, warnings
+
+    async def _read_one(self, item: ToRead) -> Reading:
+        messages = [{"role": "system", "content": READING_PROMPT.format(what=WHAT[item.based_on])},
+                    {"role": "user", "content": f"<paper>\n{item.body}\n</paper>"}]
         reading, _ = await self.gateway.complete_structured(messages, PaperReading, purpose="read",
                                                             max_tokens=self.max_tokens)
-        # placeholder claims are dropped BEFORE the checks (analysis_service's own rule), so the summary's key
-        # findings and the analysis's claims stay the same list (and 'claim N' warnings need no renumbering)
-        holder = AnalyzedPaper.model_construct(
-            analysis=PaperAnalysis.model_construct(claims=reading.claims, appraisal=reading.appraisal),
-            based_on=based_on, flags=[])
-        dropped = drop_placeholder_claims(holder)
-        reading.claims = holder.analysis.claims
+        return checked(reading, item)
 
-        summary = reading.to_summary()
-        # the NO_RESULT finding is code's own placeholder: "no quote given" for it would be a false warning
-        flags = [f for f in check_summary(summary, source) if not f.startswith(f"no quote given for: {NO_RESULT}")]
-        summarized = SummarizedPaper(summary=summary, based_on=based_on, flags=flags)
+    async def _read_batch(self, items: dict[int, ToRead]) -> dict[int, Reading]:
+        """Several abstract-only papers in one call. Papers the answer leaves out are simply not returned."""
+        ids = list(items)                                   # the prompt's ids are 0..n-1, not database ids
+        blocks = "\n\n".join(f'<paper id="{i}">\n{items[key].body}\n</paper>' for i, key in enumerate(ids))
+        messages = [{"role": "system", "content": READING_PROMPT.format(what=WHAT["abstract"]) + BATCH_NOTE},
+                    {"role": "user", "content": blocks}]
+        answer, _ = await self.gateway.complete_structured(
+            messages, ReadingBatch, purpose="read",
+            max_tokens=max(self.max_tokens, BATCH_TOKENS_PER_PAPER * len(ids)))
+        out: dict[int, Reading] = {}
+        for r in answer.results:
+            if 0 <= r.id < len(ids) and ids[r.id] not in out:
+                key = ids[r.id]
+                out[key] = checked(PaperReading.model_validate(r.model_dump(exclude={"id"})), items[key])
+        return out
 
-        analysis = reading.to_analysis()
-        analyzed = AnalyzedPaper(analysis=analysis, based_on=based_on, flags=verify(analysis, source) + dropped)
-        if text is not None:
-            backup_facts(analyzed, text.sections)
-        return Reading(summarized, analyzed)
+
+def prepare(paper: PaperRecord, text: PaperText | None) -> ToRead | None:
+    """What one paper's reading is based on; None when there is nothing to read (title only)."""
+    abstract = (paper.abstract or "").strip()
+    head = f"Title: {paper.title}\nYear: {paper.year or 'unknown'}\n"
+    if text is not None:
+        body = f"Abstract: {abstract or 'not available'}\n\n{build_context(text.sections, ANALYSIS_BUDGET)}"
+        return ToRead(paper, text, "full text", head + body, f"{abstract}\n\n{text.source}")
+    if len(abstract) >= MIN_ABSTRACT_CHARS:
+        return ToRead(paper, None, "abstract", head + f"Abstract: {abstract}", abstract)
+    return None
+
+
+def checked(reading: PaperReading, item: ToRead) -> Reading:
+    """The model's reading of one paper, after code's checks against that paper's own text."""
+    based_on, source, text = item.based_on, item.source, item.text
+
+    # placeholder claims are dropped BEFORE the checks (analysis_service's own rule), so the summary's key
+    # findings and the analysis's claims stay the same list (and 'claim N' warnings need no renumbering)
+    holder = AnalyzedPaper.model_construct(
+        analysis=PaperAnalysis.model_construct(claims=reading.claims, appraisal=reading.appraisal),
+        based_on=based_on, flags=[])
+    dropped = drop_placeholder_claims(holder)
+    reading.claims = holder.analysis.claims
+
+    summary = reading.to_summary()
+    # the NO_RESULT finding is code's own placeholder: "no quote given" for it would be a false warning
+    flags = [f for f in check_summary(summary, source) if not f.startswith(f"no quote given for: {NO_RESULT}")]
+    summarized = SummarizedPaper(summary=summary, based_on=based_on, flags=flags)
+
+    analysis = reading.to_analysis()
+    analyzed = AnalyzedPaper(analysis=analysis, based_on=based_on, flags=verify(analysis, source) + dropped)
+    if text is not None:
+        backup_facts(analyzed, text.sections)
+    return Reading(summarized, analyzed)
 
 
 # ---------- reuse across topics (30 Nov 2026) ----------

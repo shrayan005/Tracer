@@ -53,6 +53,7 @@ from app.domain.schemas import DraftBrief
 from app.evals import (appraisal, ask_eval, connections_eval, draft_eval, grounding, reading_eval, recall,  # noqa: F401
                        screening_eval, stability)
 from app.evals import support_eval  # noqa: F401  (registers the support-check suite)
+from app.evals import reading_batch_eval  # noqa: F401  (registers the reading-batch suite, Read v2)
 from app.evals.connections_eval import prefill_connections
 from app.evals.appraisal import prefill as prefill_appraisal
 from app.evals.recall import prefill_recall

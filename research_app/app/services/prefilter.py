@@ -50,6 +50,9 @@ def keywords(texts: list[str]) -> set[str]:
 BEST_QUERY_WEIGHT = 20       # a title holding every word of one query gets +20
 OVERLAP_CAP = 12             # the "many scattered words" bonus is capped
 CITATION_SOURCE = "citations"   # snowball.py's found_by source: one entry per seed paper pointing to a candidate
+# ...and its similar-articles step (3 Dec 2026): a seed listing a paper among its PubMed similar articles counts
+# like a seed citing it (the same weight and cap, together). The shared-foundations rule below counts citations only.
+SEED_SOURCES = (CITATION_SOURCE, "similar")
 CITATION_WEIGHT = 4.0        # per seed pointing to a paper
 CITATION_CAP = 3             # seeds counted at most
 # Shared foundations (1 Dec 2026): "Attention Is All You Need" was found by citation chasing for the topic
@@ -58,8 +61,12 @@ CITATION_CAP = 3             # seeds counted at most
 # screening. A paper most of the field's best papers cite is a foundation whatever its title says: up to
 # CONSENSUS_MAX of them, each cited by >= CONSENSUS_LINKS seed papers, go first in the screening order (the
 # LLM still judges them: an off-topic classic, e.g. an optimizer paper every field cites, is screened out).
+# 4 Dec 2026 (Docker run, "Transformers"): it was missed again. 21 candidates had >= 4 links; the 5 places went to
+# the most-linked (ResNet, RoBERTa, ViT, BERT: 7; DeiT: 6) and it (5 links, 130k citations) was left out. Now the
+# foundations are ranked by links x log(citations) and 8 are promoted (it comes 6th). They are also PROTECTED from
+# the screening gate (Ranking.foundations): the gate had thrown out BERT and RoBERTa without an LLM call.
 CONSENSUS_LINKS = 4          # of ~12 seeds (snowball.py): a third of the field's best papers cite it
-CONSENSUS_MAX = 5            # promoted at most per run (they cost a screening place each)
+CONSENSUS_MAX = 8            # promoted at most per run (they cost a screening place each)
 SEMANTIC_WEIGHT = 1.0        # combined ranking: similarity weight vs the word score, both standardised (config.py
                              # SEMANTIC_RANK_*: creatine top-60 gold 21 -> 23 of 25, top-20 7 -> 9; weights 0.5-2 tie)
 
@@ -79,7 +86,7 @@ def word_scores(candidates: list[Candidate], queries: list[str]) -> list[float]:
         title_words = keywords([paper.title])
         text_words = title_words | keywords([paper.abstract or ""])
         overlap = len(terms & title_words) * 2 + len(terms & text_words)   # title matches count double
-        links = sum(1 for f in candidate.found_by if f.source == CITATION_SOURCE)
+        links = sum(1 for f in candidate.found_by if f.source in SEED_SOURCES)
         best = best_query_match(title_words, query_words)
         return (BEST_QUERY_WEIGHT * best
                 + min(overlap, OVERLAP_CAP)
@@ -104,11 +111,23 @@ def seed_links(candidate: Candidate) -> int:
     return sum(1 for f in candidate.found_by if f.source == CITATION_SOURCE)
 
 
+def foundation_weight(candidate: Candidate) -> float:
+    """How strongly a shared foundation stands out: seed links x log(citations)."""
+    return seed_links(candidate) * math.log1p(candidate.paper.citation_count or 0)
+
+
+def pick_foundations(ranked: list[Candidate], min_links: int = CONSENSUS_LINKS,
+                     most: int = CONSENSUS_MAX) -> list[Candidate]:
+    """The shared foundations: candidates pointed to by at least `min_links` seed papers, strongest first, at
+    most `most` (ties keep the ranking's order)."""
+    return sorted((c for c in ranked if seed_links(c) >= min_links), key=foundation_weight, reverse=True)[:most]
+
+
 def promote_foundations(ranked: list[Candidate], min_links: int = CONSENSUS_LINKS,
                         most: int = CONSENSUS_MAX) -> list[Candidate]:
-    """`ranked` (best first) with its shared foundations moved to the front: the candidates pointed to by at
-    least `min_links` seed papers, the most-linked first, at most `most`. Everything else keeps its order."""
-    core = sorted((c for c in ranked if seed_links(c) >= min_links), key=seed_links, reverse=True)[:most]
+    """`ranked` (best first) with its shared foundations (pick_foundations) moved to the front. Everything else
+    keeps its order."""
+    core = pick_foundations(ranked, min_links, most)
     chosen = {id(c) for c in core}
     return core + [c for c in ranked if id(c) not in chosen]
 
@@ -168,6 +187,7 @@ class Ranking:
     semantic: bool                    # False: the word prefilter (no embedder, or embedding failed)
     embedded: int = 0                 # candidates compared with the brief
     error: str | None = None          # why the semantic ranking was not used
+    foundations: int = 0              # the first this many of `kept` are shared foundations (the gate keeps them)
 
 
 async def rank_for_screening(candidates: list[Candidate], queries: list[str], keep: int,
@@ -177,7 +197,7 @@ async def rank_for_screening(candidates: list[Candidate], queries: list[str], ke
     ScreeningService.similarities): the word score's best `pool` are embedded and ranked by the combined score;
     the rest keep their word order below them. Any embedding failure or timeout falls back to the word prefilter."""
     if similar is None or not candidates:
-        return Ranking(prefilter(candidates, queries, keep), semantic=False)
+        return with_foundations(Ranking(prefilter(candidates, queries, keep), semantic=False))
     words = word_scores(candidates, queries)
     by_words = sorted(range(len(candidates)), key=lambda i: words[i], reverse=True)
     head = by_words[:pool] if pool else by_words
@@ -186,8 +206,15 @@ async def rank_for_screening(candidates: list[Candidate], queries: list[str], ke
         sims = await (asyncio.wait_for(work, timeout_s) if timeout_s else work)
     except (ProviderError, RuntimeError, TimeoutError) as e:    # the ranking is an improvement, never a failure
         log.warning("semantic ranking unavailable, using the word prefilter: %s", e or type(e).__name__)
-        return Ranking(prefilter(candidates, queries, keep), semantic=False, error=str(e) or type(e).__name__)
+        return with_foundations(Ranking(prefilter(candidates, queries, keep), semantic=False,
+                                        error=str(e) or type(e).__name__))
     pool_candidates = [candidates[i] for i in head]
     ranked = semantic_prefilter(pool_candidates, queries, sims, keep=len(pool_candidates), weight=weight)
     ranked += [candidates[i] for i in by_words[len(head):]]
-    return Ranking(promote_foundations(ranked)[:keep], semantic=True, embedded=len(head))
+    return with_foundations(Ranking(promote_foundations(ranked)[:keep], semantic=True, embedded=len(head)))
+
+
+def with_foundations(ranking: Ranking) -> Ranking:
+    """Counts the shared foundations at the front of `kept` (promote_foundations put them there)."""
+    ranking.foundations = len(pick_foundations(ranking.kept))
+    return ranking

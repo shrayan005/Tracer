@@ -48,11 +48,27 @@ def test_a_paper_most_seed_papers_cite_is_screened_first_whatever_its_title():
     assert promote_foundations([once])[0] is once              # below CONSENSUS_LINKS: order unchanged
 
 
-def test_at_most_five_foundations_are_promoted_most_linked_first():
+def test_at_most_eight_foundations_are_promoted_strongest_first():
     from app.services.prefilter import promote_foundations
-    core = [linked(f"Classic {n}", links=n) for n in range(4, 11)]          # 7 papers with 4..10 links
+    core = [linked(f"Classic {n}", links=n, citations=1000) for n in range(4, 14)]   # 10 papers with 4..13 links
     ranked = [cand("best by words")] + core
     out = promote_foundations(ranked)
-    assert [c.paper.title for c in out[:5]] == ["Classic 10", "Classic 9", "Classic 8", "Classic 7", "Classic 6"]
-    assert out[5].paper.title == "best by words"                # the rest keep their order
+    assert [c.paper.title for c in out[:8]] == [f"Classic {n}" for n in range(13, 5, -1)]
+    assert out[8].paper.title == "best by words"                # the rest keep their order
     assert len(out) == len(ranked)
+
+
+def test_a_much_cited_foundation_beats_slightly_more_linked_ones():
+    """4 Dec 2026 (Docker run): 5 links and 130k citations lost its place to papers with 6-7 links."""
+    from app.services.prefilter import pick_foundations
+    crowd = [linked(f"Vision paper {i}", links=7, citations=3000) for i in range(8)]
+    vaswani = linked("Attention Is All You Need", links=5, citations=129705)
+    assert vaswani in pick_foundations(crowd + [vaswani])
+
+
+async def test_the_ranking_counts_the_foundations_it_put_first():
+    from app.services.prefilter import rank_for_screening
+    vaswani = linked("Attention Is All You Need", links=5, citations=129705)
+    ranking = await rank_for_screening([cand(f"Transformer study {i}") for i in range(30)] + [vaswani],
+                                       ["transformer"], keep=20)
+    assert ranking.kept[0] is vaswani and ranking.foundations == 1
