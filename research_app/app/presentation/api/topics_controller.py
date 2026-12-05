@@ -5,9 +5,10 @@ from fastapi import APIRouter, Depends, Query, status
 from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel
 
-from app.dependencies import require_user_id, get_job_service, get_research_service
-from app.domain.schemas import JobInfo, PaperDetail, ResearchReport, TopicSummary
+from app.dependencies import require_user_id, get_citation_map, get_job_service, get_research_service
+from app.domain.schemas import CitationLinks, JobInfo, PaperDetail, ResearchReport, TopicSummary
 from app.presentation.report_markdown import render, slugify
+from app.services.citation_map import CitationMap
 from app.services.job_service import JobService
 from app.services.research_service import ResearchService
 
@@ -38,6 +39,15 @@ async def get_report_markdown(topic_id: int, research: ResearchService = Depends
     name = f"{report.topic_id}-{slugify(report.topic)}.md"
     return PlainTextResponse(render(report), media_type="text/markdown; charset=utf-8",
                              headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+
+@router.get("/{topic_id}/citations", response_model=CitationLinks)
+async def get_citations(topic_id: int, research: ResearchService = Depends(get_research_service),
+                        citations: CitationMap = Depends(get_citation_map),
+                        user_id: int = Depends(require_user_id)) -> CitationLinks:
+    """Which of the topic's papers cite each other (the paper map). No LLM; one OpenAlex request, then cached."""
+    report = await research.load(topic_id, user_id)
+    return await citations.links([(p.paper_id, p.paper.openalex_id) for p in report.papers])
 
 
 @router.get("/{topic_id}/papers/{rank}", response_model=PaperDetail)

@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { isActive, jobsPollMs, withJob } from "../lib/status";
 import { api, post, postStream } from "./client";
-import type { AskResult, ChatInfo, ConnectedApp, StreamEvent, JobDetails, JobInfo, JobTimeline, Readiness, ResearchReport, SearchHit, TopicSummary, UploadInfo,
+import type { AskResult, ChatInfo, CitationLinks, ConnectedApp, StreamEvent, JobDetails, JobInfo, JobTimeline, Readiness, ResearchReport, SearchHit, TopicSummary, UploadInfo,
   UsageInfo, UserInfo } from "./types";
 import type { DraftBrief, DraftInfo, DraftOutline, DraftSummary, ReviseRequest } from "./draftTypes";
 import { isBusy } from "../lib/draft";
@@ -136,6 +136,13 @@ export const fetchTopic = (id: number) => api<ResearchReport>(`/api/topics/${id}
 
 export function useTopic(id: number) {
   return useQuery({ queryKey: keys.topic(id), queryFn: () => fetchTopic(id), enabled: Number.isFinite(id) });
+}
+
+/** Which of the topic's papers cite each other (the paper map). One OpenAlex request on the server, cached there
+ *  for a week, so it is kept here for an hour too. */
+export function useCitations(topicId: number) {
+  return useQuery({ queryKey: ["citations", topicId], queryFn: () => api<CitationLinks>(`/api/topics/${topicId}/citations`),
+                    staleTime: 3_600_000 });
 }
 
 /** Start an analysis (claims, quality, connections, gaps) of a topic as a background job. */

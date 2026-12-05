@@ -29,6 +29,8 @@ export type Readiness = S["Readiness"];
 export type SearchHit = S["SearchHit"];
 export type UploadInfo = S["UploadInfo"];
 export type Connection = S["Connection"];
+/** Which of a topic's papers cite each other (GET /api/topics/{id}/citations, the paper map). */
+export type CitationLinks = S["CitationLinks"];
 export type Claim = S["Claim"];
 
 /** A step of a streamed answer (POST /api/topics/{id}/ask/stream sends these as `stage` events). Written by hand:

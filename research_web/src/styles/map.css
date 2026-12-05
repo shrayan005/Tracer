@@ -1,0 +1,219 @@
+/* The paper map (components/PaperMap.tsx + components/map/*). Colours validated with the dataviz palette checker
+   (3 Dec 2026): dots (reviews / trials / other) and lines (agree / disagree / mixed) each pass colour-blind
+   separation; the lines also differ by dash, the dots carry numbers and labels, the side panel says it in words,
+   and every line is in the List view. Citation arrows are a quiet grey on purpose: the findings come first. */
+.map-view {
+  --map-review: #257de0;
+  --map-trial: #f47230;
+  --map-other: #00b894;
+  --map-agree: #008a17;
+  --map-disagree: #ec4647;
+  --map-mixed: #6a4ce2;
+  --map-cite: #c2c2c8;
+  --map-cite-lit: #71717a;
+
+  /* fill the scrolling area under the view tabs; the layout below follows the view's own width (the paper
+     panel may take half the screen), hence a container */
+  height: 100%; container: map / inline-size;
+}
+.map-inner {
+  height: 100%; min-height: 560px; box-sizing: border-box;    /* scroll (not squash) below a usable size */
+  display: flex; flex-direction: column; gap: 12px; padding: 14px 20px 20px;
+}
+.map-inner.is-list { height: auto; min-height: 0; }
+
+/* ---------- header: title, one line of explanation, Map | List ---------- */
+
+.map-bar { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex: none; }
+.map-bar-text { min-width: 0; }
+.map-bar h2 { margin: 0; font-size: 15px; font-weight: 600; letter-spacing: -0.01em; }
+.map-bar p { margin: 2px 0 0; font-size: 13px; color: var(--text-2); }
+
+.map-switch { display: inline-flex; flex: none; padding: 2px; border-radius: 8px; background: var(--bg-hover); border: 1px solid var(--line); }
+.map-switch button {
+  display: inline-flex; align-items: center; gap: 6px; border: 0; background: none; padding: 4px 12px;
+  border-radius: 6px; font-size: 13px; color: var(--text-2);
+}
+.map-switch button:hover { color: var(--text); }
+.map-switch button[aria-pressed="true"] { background: var(--bg); color: var(--text); box-shadow: var(--shadow-sm); font-weight: 500; }
+.map-switch .map-count { margin: 0; }
+
+.map-count { margin-left: auto; font-size: 12px; font-weight: 400; color: var(--muted); font-variant-numeric: tabular-nums; }
+
+/* ---------- body: the stage and the side panel ---------- */
+
+.map-body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 296px; gap: 12px; }
+
+.map-stage {
+  position: relative; min-height: 0; overflow: hidden;
+  border: 1px solid var(--line); border-radius: 12px;
+  background-color: var(--bg);
+  background-image: radial-gradient(circle, var(--line) 1px, transparent 1.3px);
+  background-size: 22px 22px; background-position: 11px 11px;
+}
+.map-svg { position: absolute; inset: 0; display: block; user-select: none; }
+
+.dot-review { fill: var(--map-review); background: var(--map-review); }
+.dot-trial { fill: var(--map-trial); background: var(--map-trial); }
+.dot-other { fill: var(--map-other); background: var(--map-other); }
+
+.node { cursor: pointer; outline: none; transition: opacity 140ms; }
+.node-hit { fill: transparent; }
+.node-dot { stroke: var(--bg); stroke-width: 2; }                  /* a surface ring where dots meet lines */
+.node:hover .node-dot { stroke: var(--bg); filter: brightness(0.94); }
+.node:focus-visible { outline: none; }                             /* the ring below, not a box round the hit area */
+.node:focus-visible .node-dot { stroke: var(--brand); stroke-width: 3; }
+.node-ring { fill: none; stroke: var(--text); stroke-width: 1.75; }
+.node-rank { fill: #fff; font-size: 11px; font-weight: 650; text-anchor: middle; pointer-events: none; font-variant-numeric: tabular-nums; }
+.node-label {
+  fill: var(--text-2); font-size: 12px; font-weight: 500; pointer-events: none; transition: opacity 140ms;
+  paint-order: stroke; stroke: var(--bg); stroke-width: 4px; stroke-linejoin: round;
+}
+.node-label.focus { fill: var(--text); font-weight: 600; }
+
+.edge { fill: none; stroke-linecap: round; }
+.edge-agree { stroke: var(--map-agree); stroke-width: 2.25; }
+.edge-disagree { stroke: var(--map-disagree); stroke-width: 2.25; stroke-dasharray: 7 5; stroke-linecap: butt; }
+.edge-mixed { stroke: var(--map-mixed); stroke-width: 2.5; stroke-dasharray: 0.5 5; }
+.edge-strong { stroke-width: 3.25; }                                /* the pair shares more than one question */
+.edge-cite { stroke: var(--map-cite); stroke-width: 1.1; }
+.arrow-head { fill: var(--map-cite); }
+.arrow-head.lit { fill: var(--map-cite-lit); }
+.edge-group { transition: opacity 140ms; }
+.edge-group.lit .edge-cite { stroke: var(--map-cite-lit); stroke-width: 1.4; }
+.edge-hit { fill: none; stroke: transparent; stroke-width: 12; }   /* hover target wider than the line */
+
+.node.faded, .node-label.faded { opacity: 0.22; }
+.edge-group.faded { opacity: 0.07; }
+
+.map-tray line { stroke: var(--line-strong); stroke-width: 1; }
+.map-tray text { fill: var(--muted); font-size: 11px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; }
+
+.map-tip {
+  position: absolute; z-index: 2; box-sizing: border-box; padding: 8px 10px;
+  background: var(--bg); border: 1px solid var(--line-strong); border-radius: 8px; box-shadow: var(--shadow-md);
+  font-size: 12.5px; line-height: 1.4; display: flex; flex-direction: column; gap: 3px; pointer-events: none;
+}
+.map-tip strong { font-weight: 600; }
+.map-tip-meta { font-size: 11.5px; color: var(--muted); }
+.map-tip ul { list-style: none; margin: 2px 0 0; padding: 0; display: flex; flex-direction: column; gap: 4px; color: var(--text-2); }
+
+.map-empty {
+  position: absolute; top: 16px; left: 50%; transform: translateX(-50%); width: max-content;
+  max-width: min(460px, calc(100% - 32px)); padding: 12px 14px; background: var(--bg);
+  border: 1px solid var(--line-strong); border-radius: 10px; box-shadow: var(--shadow-sm);
+  display: flex; flex-direction: column; gap: 4px; font-size: 13px; line-height: 1.5;
+}
+.map-empty span { color: var(--text-2); }
+.map-empty b { font-weight: 600; color: var(--text); }
+
+/* ---------- side panel ---------- */
+
+.map-inspector {
+  min-height: 0; overflow: auto; padding: 16px; font-size: 13px;
+  border: 1px solid var(--line); border-radius: 12px; background: var(--bg);
+}
+.map-inspector section + section, .map-paper-head + section { border-top: 1px solid var(--line); margin-top: 16px; padding-top: 14px; }
+
+.map-eyebrow {
+  display: flex; align-items: baseline; gap: 6px; margin: 0 0 8px;
+  font-size: 11px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted);
+}
+.map-eyebrow .map-count { margin-left: 0; letter-spacing: 0; }
+
+.map-groups { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.map-groups li { display: flex; align-items: center; gap: 9px; padding: 3px 0; color: var(--text); }
+.map-groups li.none { color: var(--muted); }
+.map-groups li.none .key-dot { opacity: 0.4; }
+.key-dot { width: 10px; height: 10px; border-radius: 50%; flex: none; }
+.map-note { margin: 8px 0 0; font-size: 12.5px; line-height: 1.5; color: var(--text-2); }
+
+.map-filters { list-style: none; margin: 0 -8px; padding: 0; }
+.map-filters label {
+  display: grid; grid-template-columns: 14px 26px minmax(0, 1fr) auto; align-items: start; gap: 10px;
+  padding: 7px 8px; border-radius: 8px; cursor: pointer;
+}
+.map-filters label:hover { background: var(--bg-hover); }
+.map-filters label.disabled { cursor: default; }
+.map-filters label.disabled:hover { background: none; }
+.map-filters label.disabled .line-sample { opacity: 0.35; }
+.map-filters input { margin: 2px 0 0; accent-color: var(--accent); }
+.map-filters .line-sample { margin-top: 4px; }
+.map-filters .map-count { padding-top: 1px; }
+.map-filter-text { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.map-filter-name { font-weight: 500; color: var(--text); }
+.map-filter-hint { font-size: 12px; line-height: 1.4; color: var(--muted); }
+.map-filters label.disabled .map-filter-name { color: var(--muted); }
+.map-hint { margin: 16px 0 0; padding-top: 12px; border-top: 1px solid var(--line); font-size: 12px; color: var(--muted); }
+
+.line-sample { display: block; flex: none; overflow: visible; }
+
+/* one paper */
+.map-back {
+  display: inline-flex; align-items: center; gap: 6px; margin: -4px 0 12px -6px; padding: 4px 6px;
+  border: 0; border-radius: 6px; background: none; font-size: 12.5px; color: var(--text-2);
+}
+.map-back:hover { background: var(--bg-hover); color: var(--text); }
+.map-paper-cite { display: flex; align-items: center; gap: 8px; margin: 0 0 6px; font-size: 13px; font-weight: 500; color: var(--text-2); }
+.rank-dot {
+  display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; flex: none;
+  color: #fff; font-size: 11px; font-weight: 650; font-variant-numeric: tabular-nums;
+}
+.map-paper-title { margin: 0 0 12px; font-size: 15px; line-height: 1.4; font-weight: 600; letter-spacing: -0.01em; color: var(--text); }
+.map-facts { margin: 0 0 14px; display: flex; flex-direction: column; gap: 5px; }
+.map-facts div { display: grid; grid-template-columns: 56px minmax(0, 1fr); gap: 8px; align-items: baseline; }
+.map-facts dt { font-size: 12.5px; color: var(--muted); }
+.map-facts dd { margin: 0; color: var(--text); min-width: 0; overflow-wrap: anywhere; }
+.map-facts .trust { gap: 6px; }
+.map-open {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px; width: 100%;
+  padding: 8px 12px; border: 1px solid var(--accent); border-radius: 8px; background: var(--accent); color: #fff;
+  font-size: 13px; font-weight: 500;
+}
+.map-open:hover { background: #000; }
+
+.map-links { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.map-links > li { display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: 10px; align-items: start; }
+.map-links > li > .line-sample { margin-top: 5px; }
+.map-links p { margin: 0; line-height: 1.45; color: var(--text); }
+.map-questions { list-style: none; margin: 4px 0 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.map-questions li { padding-left: 9px; border-left: 2px solid var(--line-strong); font-size: 12.5px; line-height: 1.45; color: var(--text-2); }
+.map-same { color: var(--ok); font-weight: 500; }
+.map-differ { color: var(--danger); font-weight: 500; }
+.map-none { margin: 0 0 8px; font-size: 12.5px; line-height: 1.5; color: var(--muted); }
+
+.map-paper-link, .map-inline-button {
+  border: 0; background: none; padding: 0; font: inherit; font-weight: 500; color: var(--brand); cursor: pointer; text-align: left;
+}
+.map-paper-link:hover, .map-inline-button:hover { text-decoration: underline; text-underline-offset: 2px; }
+
+/* ---------- List view ---------- */
+
+.map-listview { max-width: 860px; display: flex; flex-direction: column; gap: 28px; padding-bottom: 24px; }
+.map-list-title { display: flex; align-items: baseline; gap: 8px; margin: 0 0 4px; font-size: 14px; font-weight: 600; }
+.map-list-title .map-count { margin-left: 0; }
+.map-rows { list-style: none; margin: 0; padding: 0; }
+.map-rows > li { display: grid; grid-template-columns: 112px minmax(0, 1fr); gap: 16px; padding: 12px 0; border-top: 1px solid var(--line); }
+.map-rows > li:first-child { border-top: 0; }
+.map-kind { display: inline-flex; align-items: center; gap: 8px; height: 20px; font-size: 12.5px; font-weight: 500; color: var(--text-2); }
+.map-row-main { min-width: 0; font-size: 13.5px; }
+.map-row-main p { margin: 0; line-height: 20px; }
+
+/* ---------- narrow views: a slimmer side panel, then the side panel under the map ---------- */
+
+@container map (max-width: 960px) {
+  .map-body { grid-template-columns: minmax(0, 1fr) 248px; }
+}
+@container map (max-width: 720px) {
+  .map-inner { height: auto; min-height: 0; padding: 12px 12px 20px; }
+  .map-bar { align-items: flex-start; }
+  .map-bar p { font-size: 12.5px; }
+  .map-body { grid-template-columns: minmax(0, 1fr); }
+  .map-stage { height: clamp(380px, 60vh, 560px); }
+  .map-inspector { overflow: visible; }
+  .map-rows > li { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .node, .node-label, .edge-group { transition: none; }
+}

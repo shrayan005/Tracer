@@ -23,6 +23,7 @@ from app.integrations.job_events import JobEvents
 from app.integrations.llm.gateway import LlmGateway
 from app.services.search_agent import CodeSearchAgent, SearchAgent
 from app.services.snowball import CitationChaser
+from app.services.citation_map import CitationMap
 from app.integrations.llm.providers import build_providers
 from app.integrations.sources.arxiv import ArxivClient
 from app.integrations.sources.base import SourceClient
@@ -239,6 +240,11 @@ def get_citation_chaser() -> CitationChaser | None:
                           max_references=s.snowball_max_references, citing=s.snowball_citing,
                           pubmed=pubmed, similar=s.snowball_similar,
                           similar_per_seed=s.snowball_similar_per_seed)
+
+
+def get_citation_map() -> CitationMap:
+    """Who cites whom among a topic's papers (the paper map): OpenAlex reference lists, cached in Redis."""
+    return CitationMap(get_source_clients().get("openalex"), get_redis())
 
 
 def get_search_agent() -> SearchAgent | CodeSearchAgent | None:

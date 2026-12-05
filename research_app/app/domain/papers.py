@@ -194,3 +194,17 @@ class SummarizedPaper(BaseModel):
     summary: PaperSummary | None             # None when there was nothing to summarise
     based_on: Literal["full text", "abstract", "title only"]
     flags: list[str] = Field(default_factory=list)
+
+
+class CitationLink(BaseModel):
+    """One selected paper of a topic citing another (the paper map's grey arrows)."""
+    citing: int                              # paper id
+    cited: int                               # paper id
+
+
+class CitationLinks(BaseModel):
+    """Who cites whom among a topic's selected papers (OpenAlex reference lists). `checked` = papers whose
+    reference list could be read (no OpenAlex id: not checked); `available` is False when OpenAlex failed."""
+    links: list[CitationLink] = Field(default_factory=list)
+    checked: int = 0
+    available: bool = True

@@ -10,6 +10,7 @@ from app.domain.health import (  # noqa: F401
     ComponentHealth, HealthReport,
 )
 from app.domain.papers import (  # noqa: F401
+    CitationLink, CitationLinks,
     PaperRecord, FoundBy, Candidate, ResearchPlan, SearchReview, DiscoveryResult, StudyType, PaperScreening,
     ScreeningBatch, TrustLabel, FieldFamily, TrustAssessment, Finding, PaperSummary, SummarizedPaper,
     CriterionKind, CriterionAnswer, Criterion, ScreeningCriteria, CriteriaScreening, CriteriaScreeningBatch,

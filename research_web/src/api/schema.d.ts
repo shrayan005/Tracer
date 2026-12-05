@@ -328,6 +328,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/topics/{topic_id}/citations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Citations
+         * @description Which of the topic's papers cite each other (the paper map). No LLM; one OpenAlex request, then cached.
+         */
+        get: operations["get_citations_api_topics__topic_id__citations_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/topics/{topic_id}/papers/{rank}": {
         parameters: {
             query?: never;
@@ -1067,6 +1087,35 @@ export interface components {
              * @default
              */
             detail: string;
+        };
+        /**
+         * CitationLink
+         * @description One selected paper of a topic citing another (the paper map's grey arrows).
+         */
+        CitationLink: {
+            /** Citing */
+            citing: number;
+            /** Cited */
+            cited: number;
+        };
+        /**
+         * CitationLinks
+         * @description Who cites whom among a topic's selected papers (OpenAlex reference lists). `checked` = papers whose
+         *     reference list could be read (no OpenAlex id: not checked); `available` is False when OpenAlex failed.
+         */
+        CitationLinks: {
+            /** Links */
+            links?: components["schemas"]["CitationLink"][];
+            /**
+             * Checked
+             * @default 0
+             */
+            checked: number;
+            /**
+             * Available
+             * @default true
+             */
+            available: boolean;
         };
         /**
          * ConnectedApp
@@ -2736,6 +2785,37 @@ export interface operations {
                 };
                 content: {
                     "text/plain": string;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_citations_api_topics__topic_id__citations_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                topic_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CitationLinks"];
                 };
             };
             /** @description Validation Error */

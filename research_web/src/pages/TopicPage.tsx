@@ -4,6 +4,7 @@ import { useNavigate, useOutletContext, useParams, useSearchParams } from "react
 import { ApiError } from "../api/client";
 import { isActive, useAnalyze, useJobs, useTopic, useUploads } from "../api/queries";
 import { PaperPanel } from "../components/PaperPanel";
+import { PaperMap } from "../components/PaperMap";
 import { PaperTable } from "../components/PaperTable";
 import { AskView } from "../components/ask/AskView";
 import { SkeletonRows } from "../components/Skeleton";
@@ -18,7 +19,7 @@ import type { LayoutContext } from "../layout/AppLayout";
 import { PageHeader } from "../layout/PageHeader";
 import { useOpenTopics } from "../lib/openTopics";
 
-const VIEWS = ["papers", "connections", "gaps", "overview", "ask", "write", "uploads"] as const;
+const VIEWS = ["papers", "connections", "map", "gaps", "overview", "ask", "write", "uploads"] as const;
 type View = (typeof VIEWS)[number];
 
 /** One topic: tabs of open topics, its views (incl. your own uploaded PDFs), and the selected paper in the right panel.
@@ -131,6 +132,7 @@ export function TopicPage() {
             {view === "papers" && <PaperTable papers={report.papers} selected={rank} onSelect={openPaper}
                                               uploads={readyUploads} selectedUpload={uploadId} onSelectUpload={openUpload} />}
             {view === "connections" && <ConnectionsView report={report} onOpen={openPaper} />}
+            {view === "map" && <PaperMap report={report} onOpen={openPaper} />}
             {view === "gaps" && <GapsView report={report} />}
             {view === "overview" && <OverviewView report={report} />}
             {view === "ask" && <AskView key={id} topicId={id} onOpen={openPaper} />}

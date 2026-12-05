@@ -606,6 +606,49 @@
     }
    }
   },
+  "/api/topics/{topic_id}/citations": {
+   "get": {
+    "tags": [
+     "topics"
+    ],
+    "summary": "Get Citations",
+    "description": "Which of the topic's papers cite each other (the paper map). No LLM; one OpenAlex request, then cached.",
+    "operationId": "get_citations_api_topics__topic_id__citations_get",
+    "parameters": [
+     {
+      "name": "topic_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "title": "Topic Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/CitationLinks"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/api/topics/{topic_id}/papers/{rank}": {
    "get": {
     "tags": [
@@ -2481,6 +2524,49 @@
      "chunk_id"
     ],
     "title": "Citation"
+   },
+   "CitationLink": {
+    "properties": {
+     "citing": {
+      "type": "integer",
+      "title": "Citing"
+     },
+     "cited": {
+      "type": "integer",
+      "title": "Cited"
+     }
+    },
+    "type": "object",
+    "required": [
+     "citing",
+     "cited"
+    ],
+    "title": "CitationLink",
+    "description": "One selected paper of a topic citing another (the paper map's grey arrows)."
+   },
+   "CitationLinks": {
+    "properties": {
+     "links": {
+      "items": {
+       "$ref": "#/components/schemas/CitationLink"
+      },
+      "type": "array",
+      "title": "Links"
+     },
+     "checked": {
+      "type": "integer",
+      "title": "Checked",
+      "default": 0
+     },
+     "available": {
+      "type": "boolean",
+      "title": "Available",
+      "default": true
+     }
+    },
+    "type": "object",
+    "title": "CitationLinks",
+    "description": "Who cites whom among a topic's selected papers (OpenAlex reference lists). `checked` = papers whose\nreference list could be read (no OpenAlex id: not checked); `available` is False when OpenAlex failed."
    },
    "Claim": {
     "properties": {
