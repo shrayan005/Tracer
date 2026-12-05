@@ -40,6 +40,7 @@ from app.integrations.downloader import SafeDownloader
 from app.integrations.embeddings.cached import CachedEmbedder, shared_memory
 from app.integrations.embeddings.gemini import Embedder, GeminiEmbedder
 from app.integrations.embeddings.local import LocalEmbedder, LocalReranker
+from app.integrations.llm.health import ProviderHealth
 from app.integrations.extraction.ocr import OcrMyPdf, find_ocr
 from app.integrations.locate_cache import LocateCache
 from app.integrations.miss_cache import MissCache
@@ -125,8 +126,23 @@ def get_judge_gateway() -> LlmGateway:
     providers = [p for p in build_providers(settings) if p.name == settings.judge_provider]
     if not providers:
         raise RuntimeError(f"judge provider '{settings.judge_provider}' is not configured (missing API key?)")
+    # the judge waits for its one provider (no max wait), but a daily limit or a dead key still fails it at once
     return LlmGateway(providers, usage_sink=save_llm_call, max_retries=settings.judge_max_retries,
-                      backoff_base_s=settings.llm_backoff_base_seconds, backoff_max_s=settings.llm_backoff_max_seconds)
+                      backoff_base_s=settings.llm_backoff_base_seconds, backoff_max_s=settings.llm_backoff_max_seconds,
+                      **breaker_settings(settings, max_wait=False))
+
+
+@lru_cache
+def get_provider_health() -> ProviderHealth | None:
+    """The circuit breaker's memory of blocked LLM providers, shared through Redis (None = breaker off)."""
+    return ProviderHealth(get_redis()) if get_settings().llm_circuit_breaker else None
+
+
+def breaker_settings(settings, max_wait: bool = True) -> dict:
+    return dict(health=get_provider_health(),
+                max_wait_s=settings.llm_max_wait_seconds if max_wait else None,
+                day_block_s=settings.llm_day_block_seconds, dead_block_s=settings.llm_dead_block_seconds,
+                busy_block_s=settings.llm_busy_block_seconds)
 
 
 @lru_cache
@@ -140,6 +156,7 @@ def get_llm_gateway() -> LlmGateway:
         routes=settings.llm_routes, switch_after_s=settings.llm_switch_after_seconds,
         wait_for=settings.llm_wait_for,
         trace_purposes=set(settings.llm_trace_purposes), trace_max_chars=settings.llm_trace_max_chars,
+        **breaker_settings(settings),
     )
 
 

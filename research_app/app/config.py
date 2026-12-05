@@ -61,7 +61,10 @@ class Settings(BaseSettings):
     llm_provider_order: list[str] = ["groq", "gemini", "openrouter"]
     groq_model: str = "openai/gpt-oss-120b"
     gemini_model: str = "gemini-3.5-flash-lite"
-    openrouter_model: str = "inclusionai/ling-3.2-flash:free"
+    # 5 Dec 2026: inclusionai/ling-3.2-flash:free was removed (404). Of 4 free models tried with a JSON task this
+    # one answered correctly (3.9 s); gemma-4-31b/26b were busy (429/timeout), ernie-5.5-flash gave no JSON.
+    # Free models come and go: a 404 now blocks the provider ("dead") instead of failing every call.
+    openrouter_model: str = "nvidia/nemotron-3.5-super-vl:free"
     # Per-task provider order: these are tried FIRST for that purpose, then llm_provider_order.
     # Spreads work over several free-tier limits. In .env as JSON, e.g.
     #   LLM_ROUTES={"summarize":["gemini"],"screen":["groq"]}
@@ -88,6 +91,17 @@ class Settings(BaseSettings):
     # ...except tasks whose quality depends on the routed model: wait up to this long for it first.
     # connect = one call per topic, and a smaller model finds far fewer connections (measured 6.6)
     llm_wait_for: dict[str, float] = {"connect": 60.0}
+    # Circuit breaker (5 Dec 2026, app/integrations/llm/health.py): providers that hit a limit waiting won't fix
+    # soon are BLOCKED (shared in Redis by the API and the worker) and skipped without a try. 4 Dec, before it:
+    # 209 failed Gemini attempts, 409 failed Groq attempts, 13 calls to a removed OpenRouter model.
+    llm_circuit_breaker: bool = True
+    # The longest one call waits for a busy provider. Every provider blocked for longer -> the call fails AT ONCE
+    # (AllProvidersBusy: "...free again in about 14 min"), and a job stops with that message.
+    llm_max_wait_seconds: float = 60.0
+    llm_day_block_seconds: float = 3600.0    # a daily quota whose reset the provider didn't name (Gemini): then
+                                             # ONE call tries again; still used up -> blocked again
+    llm_dead_block_seconds: float = 21600.0  # 401/403/404: bad key or removed model (a NEW key or model isn't blocked)
+    llm_busy_block_seconds: float = 60.0     # still failing (429 / 5xx) after every retry
 
     # --- Academic sources ---
     # On/off switch: only these sources are used. In .env write it as JSON, e.g.

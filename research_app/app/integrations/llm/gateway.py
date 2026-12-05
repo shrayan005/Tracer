@@ -24,6 +24,16 @@ now. The skipped provider is kept as a last resort, so a long wait never becomes
 Routes (per-task provider order): `routes={"summarize": ["gemini"]}` makes summary calls try
 gemini FIRST, then the normal order as fallback. Spreading tasks over providers spreads the load
 over several free-tier rate limits (e.g. screening on groq, summaries on gemini).
+
+Circuit breaker (5 Dec 2026, `health`: app/integrations/llm/health.py): the gateway REMEMBERS failures that
+waiting won't fix soon, across calls and processes, and skips those providers without trying:
+  - a DAILY quota used up -> no retry; blocked until the time it names (else day_block_s)
+  - a request bigger than the per-minute limit ("too_big") -> no retry; the next provider (no block)
+  - 401/403/404 (bad key, removed model) -> blocked for dead_block_s
+  - a wait longer than this call may wait -> blocked for that wait (other calls skip it too)
+  - still failing after every retry -> blocked for busy_block_s
+If every provider is blocked for longer than max_wait_s, AllProvidersBusy is raised at once, saying when the
+first one is free again: a job then stops with that message instead of retrying for minutes.
 """
 
 import asyncio
@@ -40,8 +50,10 @@ from pydantic import BaseModel, ValidationError
 from app.common.logging import get_logger
 from app.common.tracing import annotate, span
 from app.common.tracing import wait as traced_wait
-from app.domain.errors import AllProvidersFailed, ProviderError, StreamInterrupted, StructuredOutputError
+from app.domain.errors import (AllProvidersBusy, AllProvidersFailed, ProviderError, ProviderRateLimited,
+                               ProviderRejected, StreamInterrupted, StructuredOutputError)
 from app.domain.schemas import LlmCallRecord, LlmResult
+from app.integrations.llm.health import Block, ProviderHealth
 from app.integrations.llm.providers import ChatProvider, ProviderResponse
 from app.integrations.llm.run_context import current_run_id, current_user_id
 
@@ -74,8 +86,15 @@ class LlmGateway:
                  sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
                  routes: dict[str, list[str]] | None = None, switch_after_s: float | None = None,
                  wait_for: dict[str, float] | None = None, trace_purposes: set[str] | None = None,
-                 trace_max_chars: int = 20000):
+                 trace_max_chars: int = 20000, health: ProviderHealth | None = None,
+                 max_wait_s: float | None = None, day_block_s: float = 3600.0, dead_block_s: float = 6 * 3600.0,
+                 busy_block_s: float = 60.0):
         self.providers = providers
+        self.health = health              # None: no circuit breaker (every call starts from zero, as before)
+        self.max_wait_s = max_wait_s      # the longest a call waits for a busy provider (None: no limit)
+        self.day_block_s = day_block_s    # a daily quota whose reset time the provider didn't say
+        self.dead_block_s = dead_block_s  # bad key / removed model (a new key or model is not blocked by it)
+        self.busy_block_s = busy_block_s  # still failing after every retry
         self.trace_purposes = set(trace_purposes or ())   # these steps also save prompt + answer text
         self.trace_max_chars = trace_max_chars
         self.routes = routes or {}     # purpose -> provider names to try first
@@ -186,30 +205,83 @@ class LlmGateway:
                      run_id if run_id is not None else current_run_id())
 
     async def _run(self, call: "_Call", once: Attempt) -> Any:
-        """Providers in order, retries, switch-instead-of-wait, last resorts (rules 1-5 at the top)."""
+        """Providers in order, retries, switch-instead-of-wait, last resorts (rules 1-5 at the top), skipping
+        blocked providers (circuit breaker)."""
         purpose = call.purpose
         order = self.providers_for(purpose)
-        deferred: list[tuple[ChatProvider, float]] = []     # providers that asked for a long wait
+        deferred: list[tuple[ChatProvider, float]] = []     # (provider, when it is free: monotonic) for a long wait
+        most = self._most_wait()
 
         for i, provider in enumerate(order):
             is_last = i == len(order) - 1
             # Switch instead of waiting: if this provider asks for a long wait and another provider
             # is still untried, move on now and come back to this one only if all others fail.
             switch_over = None if is_last else self.wait_for.get(purpose, self.switch_after_s)
+            block = await self._blocked(provider)
+            if block is not None:
+                left = block.left()
+                if block.kind in ("minute", "busy") and left <= (most if switch_over is None else switch_over):
+                    # blocked only a moment longer: wait here, as for a short Retry-After
+                    await traced_wait(self._sleep, left, f"{provider.name} {block.kind} limit", provider=provider.name)
+                else:
+                    self._skip(provider, block)
+                    if block.kind in ("minute", "busy"):
+                        deferred.append((provider, time.monotonic() + left))
+                    continue
             result, wait = await self._try_provider(provider, call, switch_over, once)
             if result is not None:
                 return result
             if wait is not None:
-                deferred.append((provider, wait))
+                deferred.append((provider, time.monotonic() + wait))
 
-        for provider, wait in deferred:                     # last resort: wait after all
+        for provider, ready in sorted(deferred, key=lambda d: d[1]):    # last resort: wait after all
+            wait = round(max(0.0, ready - time.monotonic()), 2)    # minus the time the other providers took
+            if wait > most:
+                log.warning("%s is free again in %.0fs: longer than a call waits (%.0fs)", provider.name, wait, most)
+                continue
             log.warning("all other providers failed; waiting %.1fs for %s", wait, provider.name)
             await traced_wait(self._sleep, wait, "rate limit (all other providers failed)", provider=provider.name)
             result, _ = await self._try_provider(provider, call, None, once)
             if result is not None:
                 return result
 
-        raise AllProvidersFailed(call.errors)
+        await self._raise_failed(call, order)
+
+    def _most_wait(self) -> float:
+        return float("inf") if self.max_wait_s is None else self.max_wait_s
+
+    async def _blocked(self, provider: ChatProvider) -> Block | None:
+        if self.health is None:
+            return None
+        try:
+            return await self.health.blocked(provider)
+        except Exception:                                  # noqa: BLE001 (the breaker must never break a call)
+            log.exception("provider health check failed")
+            return None
+
+    async def _block(self, provider: ChatProvider, kind: str, seconds: float, error: ProviderError) -> None:
+        if self.health is None:
+            return
+        try:
+            await self.health.block(provider, kind, seconds, str(error))
+        except Exception:                                  # noqa: BLE001
+            log.exception("could not block provider %s", provider.name)
+
+    def _skip(self, provider: ChatProvider, block: Block) -> None:
+        log.info("skipping %s: %s", provider.name, block.describe())
+        annotate(**{f"skipped_{provider.name}": f"{block.kind} limit, {block.left():.0f}s left"})   # job timeline
+
+    async def _raise_failed(self, call: "_Call", order: list[ChatProvider]):
+        """Nothing answered. If providers are blocked: AllProvidersBusy, with when they are free again."""
+        blocks = [b for p in order if (b := await self._blocked(p)) is not None]
+        if not blocks:
+            raise AllProvidersFailed(call.errors)
+        others = [p.name for p in order if p.name not in {b.provider for b in blocks}]
+        message = ("The AI providers are at their limits right now. "
+                   + "; ".join(b.describe() for b in blocks)
+                   + (f"; {', '.join(others)}: failed" if others else "") + ".")
+        soon = [b.left() for b in blocks if b.kind != "dead"]
+        raise AllProvidersBusy(call.errors, message, free_in=min(soon) if soon else None)
 
     async def _try_provider(self, provider: ChatProvider, call: "_Call", switch_over: float | None,
                             once: Attempt) -> tuple[Any | None, float | None]:
@@ -229,11 +301,30 @@ class LlmGateway:
             except ProviderError as error:
                 await self._record(call.purpose, provider, attempt, start, call.run_id, error=error)
                 call.errors.append(error)
+                limit = getattr(error, "limit", None) if isinstance(error, ProviderRateLimited) else None
+                if limit == "day":                     # used up for today: a retry would only fail again
+                    named = error.retry_after if error.retry_after and error.retry_after >= 60 else None
+                    await self._block(provider, "day", named or self.day_block_s, error)
+                    return None, None
+                if limit == "too_big":                 # this request can never fit this provider's limit
+                    log.warning("%s: the request is bigger than its limit, trying the next provider", provider.name)
+                    return None, None
+                if isinstance(error, ProviderRejected) and error.status in (401, 403, 404):
+                    await self._block(provider, "dead", self.dead_block_s, error)
+                    return None, None
                 if error.retryable and attempt <= self.max_retries:
                     delay = self._backoff(attempt, error.retry_after)
-                    if switch_over is not None and delay > switch_over:
+                    # asked to wait longer than a backoff: retrying sooner only fails again (4 Dec: Groq said
+                    # "try again in 37s" and was retried after 1, 2 and 4 s)
+                    long = error.retry_after is not None and error.retry_after > self.backoff_max_s
+                    if long:
+                        delay = error.retry_after
+                    most = switch_over if switch_over is not None else self._most_wait()
+                    if long or delay > most:
                         log.warning("%s asks to wait %.1fs (%s): switching to the next provider",
                                     provider.name, delay, type(error).__name__)
+                        if isinstance(error, ProviderRateLimited):    # other calls skip it meanwhile
+                            await self._block(provider, "minute", delay, error)
                         return None, delay
                     log.warning("%s failed (%s), retry %d in %.1fs", provider.name,
                                 type(error).__name__, attempt, delay)
@@ -241,6 +332,8 @@ class LlmGateway:
                     # time.sleep would freeze the event loop; traced_wait = self._sleep + a 'wait' span
                     await traced_wait(self._sleep, delay, reason, provider=provider.name, purpose=call.purpose)
                     continue
+                if error.retryable:                    # every retry failed: let the next calls skip it a while
+                    await self._block(provider, "busy", self.busy_block_s, error)
                 log.warning("%s gave up (%s), trying next provider", provider.name, type(error).__name__)
                 return None, None
         return None, None

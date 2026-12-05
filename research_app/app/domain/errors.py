@@ -30,8 +30,18 @@ class ProviderError(LlmError):
 
 
 class ProviderRateLimited(ProviderError):
-    """429: too many requests or quota reached. Waiting may help."""
+    """429: too many requests or quota reached. Waiting may help.
+    limit (5 Dec 2026), read from the provider's message by providers.rate_limit_kind:
+        "minute"   a per-minute limit: free again in seconds (retry_after)
+        "day"      a daily quota is used up: retrying before it resets is wasted time
+        "too_big"  this ONE request is bigger than the limit (Groq: Requested > Limit): it can never fit
+        None       the provider didn't say"""
     retryable = True
+
+    def __init__(self, provider: str, message: str, status: int | None = None,
+                 retry_after: float | None = None, limit: str | None = None):
+        super().__init__(provider, message, status, retry_after)
+        self.limit = limit
 
 
 class ProviderUnavailable(ProviderError):
@@ -51,6 +61,19 @@ class AllProvidersFailed(LlmError):
         summary = "; ".join(str(e) for e in errors) or "no providers configured"
         super().__init__(f"All LLM providers failed: {summary}")
         self.errors = errors
+
+
+class AllProvidersBusy(AllProvidersFailed):
+    """Every provider is blocked (5 Dec 2026, circuit breaker: app/integrations/llm/health.py): at a limit, or
+    unusable, for longer than the gateway may wait. Raised at once, without trying, so a job stops instead of
+    retrying for minutes. user_message says which provider is free again when (safe to show users)."""
+
+    def __init__(self, errors: list[ProviderError], user_message: str, free_in: float | None = None):
+        super().__init__(errors)
+        # every provider skipped without a try: no provider errors to add ("no providers configured" would mislead)
+        self.args = (f"{user_message} | {self.args[0]}" if errors else user_message,)
+        self.user_message = user_message
+        self.free_in = free_in        # seconds until the first provider is free again (None: none will be soon)
 
 
 class StreamInterrupted(LlmError):

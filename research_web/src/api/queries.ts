@@ -3,8 +3,9 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { isActive, jobsPollMs, withJob } from "../lib/status";
+import { llmPollMs } from "../lib/llmStatus";
 import { api, post, postStream } from "./client";
-import type { AskResult, ChatInfo, CitationLinks, ConnectedApp, StreamEvent, JobDetails, JobInfo, JobTimeline, Readiness, ResearchReport, SearchHit, TopicSummary, UploadInfo,
+import type { AskResult, ChatInfo, CitationLinks, ConnectedApp, StreamEvent, JobDetails, JobInfo, JobTimeline, LlmProviderStatus, Readiness, ResearchReport, SearchHit, TopicSummary, UploadInfo,
   UsageInfo, UserInfo } from "./types";
 import type { DraftBrief, DraftInfo, DraftOutline, DraftSummary, ReviseRequest } from "./draftTypes";
 import { isBusy } from "../lib/draft";
@@ -103,6 +104,17 @@ export function useJob(id: number | null) {
 export function useUsage() {
   // every minute too: a provider that starts failing (free tier used up) shows while a job still runs
   return useQuery({ queryKey: ["usage"], queryFn: () => api<UsageInfo>("/api/usage"), refetchInterval: 60_000 });
+}
+
+/** Each AI provider: ok, or blocked by the backend's circuit breaker (daily / per-minute limit, rejected key or
+ *  model) and when it is free again. Reads Redis only on the server, so polling costs no LLM call. Every 30 s
+ *  (sooner when a block is about to end); react-query pauses the polling while the browser tab is hidden. */
+export function useLlmStatus() {
+  return useQuery({
+    queryKey: ["llm-status"],
+    queryFn: () => api<LlmProviderStatus[]>("/api/llm/status"),
+    refetchInterval: (q) => llmPollMs(q.state.data),
+  });
 }
 
 /** How many papers a research picks, reads in full text (where free) and prepares for chat. */

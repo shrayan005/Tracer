@@ -22,7 +22,7 @@ import asyncio
 from app.common.logging import get_logger
 from app.common.tracing import span
 from app.common.progress import Progress
-from app.domain.errors import AppError, ConflictError, LlmError, NotFoundError, NotReadyError
+from app.domain.errors import AllProvidersBusy, AppError, ConflictError, LlmError, NotFoundError, NotReadyError
 from app.domain.schemas import DraftBrief, DraftInfo, DraftOutline, DraftRevision, DraftSummary
 from app.repositories.document_repository import DocumentRepository
 from app.repositories.draft_repository import DraftRepository
@@ -207,7 +207,9 @@ class DraftService:
 
 def friendly(error: Exception, stage: str) -> str:
     """An error message meant for users (raw provider messages are not)."""
-    if isinstance(error, LlmError):
+    if isinstance(error, AllProvidersBusy):                # circuit breaker: which provider is free again when
+        message = error.user_message
+    elif isinstance(error, LlmError):
         message = "the AI service is busy or unavailable right now; please try again in a minute"
     elif isinstance(error, AppError):
         message = str(error)

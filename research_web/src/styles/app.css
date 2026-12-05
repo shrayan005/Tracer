@@ -999,6 +999,14 @@ a, button, .nav-item, .chip, .tab, .view-tab, .side-tab, .input, .source, .sugge
 .side-usage > summary { list-style: none; cursor: pointer; color: #3f3f46; }
 .side-usage > summary::-webkit-details-marker { display: none; }
 .side-usage .usage-meter { border-top: 0; margin: 2px 0 4px; padding: 6px 10px; }
+/* AI providers blocked by the circuit breaker (above Usage): amber while some are, red when all are */
+.llm-status { padding-bottom: 8px; }
+.llm-status-head { font-weight: 500; }
+.llm-status.warn .llm-status-head { color: var(--warn); }
+.llm-status.down { background: var(--danger-soft); }
+.llm-status.down .llm-status-head { color: var(--danger); }
+.llm-status-line { align-items: flex-start; }
+.llm-status-line .usage-dot { margin-top: 4px; }
 
 /* ---------- menus (⌄ and ⋯) ---------- */
 .menu { position: relative; display: inline-flex; min-width: 0; }

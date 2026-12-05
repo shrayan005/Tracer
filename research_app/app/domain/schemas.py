@@ -7,7 +7,7 @@ from app.domain.llm import (  # noqa: F401
     LlmResult, LlmCallRecord, JobStepUsage, LlmTrace, JobDetails,
 )
 from app.domain.health import (  # noqa: F401
-    ComponentHealth, HealthReport,
+    ComponentHealth, HealthReport, ProviderStatus,
 )
 from app.domain.papers import (  # noqa: F401
     CitationLink, CitationLinks,

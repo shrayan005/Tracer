@@ -37,6 +37,19 @@ export type TopicIdeas = S["TopicIdeas"];
 export type ResearchIdea = S["ResearchIdea"];
 export type EvidenceItem = S["EvidenceItem"];
 
+/** One AI provider as the backend's circuit breaker sees it (GET /api/llm/status). Written by hand: openapi.json /
+ *  schema.d.ts predate this endpoint; after `npm run gen:api` this can become S["ProviderStatus"].
+ *  Mirrors ProviderStatus in research_app/app/domain/health.py. */
+export type LlmProviderStatus = {
+  provider: string;
+  model: string;
+  state: "ok" | "blocked";
+  kind: "minute" | "day" | "dead" | "busy" | null;   // why it is blocked (null while ok)
+  seconds_left: number;
+  until: string | null;                              // ISO time (UTC) the block ends
+  message: string;                                   // user-safe, e.g. "gemini: daily limit reached, free again in about 42 min"
+};
+
 /** A step of a streamed answer (POST /api/topics/{id}/ask/stream sends these as `stage` events). Written by hand:
  *  OpenAPI can't describe the events inside a stream. Mirrors AskService._ask_steps in the backend. */
 export type AskStage =

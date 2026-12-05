@@ -10,7 +10,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from app.dependencies import get_ask_service, get_job_service, require_user_id
-from app.domain.errors import (AllProvidersFailed, AppError, AuthError, ConflictError, FileTooLargeError,
+from app.domain.errors import (AllProvidersBusy, AllProvidersFailed, AppError, AuthError, ConflictError, FileTooLargeError,
                                ForbiddenError, InvalidInputError, LlmError, NotFoundError, NotReadyError,
                                ProviderRateLimited, TooManyAttemptsError)
 from app.domain.schemas import AskResult, ChatInfo, JobInfo, Readiness, SearchHit
@@ -66,8 +66,9 @@ async def ask_stream(topic_id: int, body: AskRequest, asking: AskService = Depen
                     yield sse(event, data)
             except LlmError as e:                    # raw provider messages are not for users
                 log.exception("answer stream: the LLM failed")
-                yield sse("error", {"detail": "the AI service is busy or unavailable right now; please try again in a minute",
-                                    "status": llm_error_status(e)})
+                detail = (e.user_message if isinstance(e, AllProvidersBusy) else
+                          "the AI service is busy or unavailable right now; please try again in a minute")
+                yield sse("error", {"detail": detail, "status": llm_error_status(e)})
             except AppError as e:                    # our other errors have messages meant for the user
                 yield sse("error", stream_error(e))
             except Exception:
@@ -81,7 +82,7 @@ async def ask_stream(topic_id: int, body: AskRequest, asking: AskService = Depen
 def llm_error_status(error: LlmError) -> int:
     """429 when the AI is busy or out of quota (rate-limited, or every provider failed), 503 when it is down
     or broke off: in an SSE `error` event, so the UI shows "wait and try again" instead of a generic failure."""
-    limited = isinstance(error, ProviderRateLimited) or (
+    limited = isinstance(error, (ProviderRateLimited, AllProvidersBusy)) or (
         isinstance(error, AllProvidersFailed) and any(isinstance(e, ProviderRateLimited) for e in error.errors))
     return status.HTTP_429_TOO_MANY_REQUESTS if limited else status.HTTP_503_SERVICE_UNAVAILABLE
 

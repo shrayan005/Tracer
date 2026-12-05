@@ -5,8 +5,9 @@ import { Mark } from "../components/Logo";
 import { Menu } from "../components/Menu";
 import { SkeletonList } from "../components/Skeleton";
 import { UsageMeter } from "../components/UsageMeter";
-import { isActive, useChats, useJobs, useLogout, usePrefetchTopic, useTopics, useUsage } from "../api/queries";
+import { isActive, useChats, useJobs, useLlmStatus, useLogout, usePrefetchTopic, useTopics, useUsage } from "../api/queries";
 import { compactTokens, jobTitle } from "../lib/format";
+import { llmSummary } from "../lib/llmStatus";
 import type { UserInfo } from "../api/types";
 
 type Props = { user: UserInfo; open: boolean; onClose: () => void };
@@ -48,9 +49,31 @@ export function Sidebar({ user, open, onClose }: Props) {
         </div>
         <div className="side-list">{tab === "topics" ? <TopicList /> : tab === "chats" ? <ChatList /> : <RunList />}</div>
 
+        <LlmStatusItem />
         <UsageItem />
       </nav>
     </>
+  );
+}
+
+/** Above "Usage": shown only while an AI provider is blocked by the backend's circuit breaker (a daily or
+ *  per-minute limit, a rejected key or model), one line per blocked provider. All blocked -> a red warning,
+ *  because new work then fails at once. Nothing while every provider is ok (or the status can't be read). */
+function LlmStatusItem() {
+  const status = useLlmStatus();
+  const { severity, headline, blocked } = llmSummary(status.data);
+  if (severity === "ok") return null;
+  const tone = severity === "all" ? "down" : "warn";
+  return (
+    <div className={`usage-meter llm-status ${tone}`} role={severity === "all" ? "alert" : "status"}>
+      <div className="llm-status-head">{headline}</div>
+      {blocked.map((b) => (
+        <div key={b.provider} className="usage-provider llm-status-line">
+          <span className={`usage-dot ${tone}`} aria-hidden="true" />
+          <span>{b.message}</span>
+        </div>
+      ))}
+    </div>
   );
 }
 

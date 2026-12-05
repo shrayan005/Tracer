@@ -145,6 +145,12 @@ def main() -> None:
     osub.add_parser("cleanup", help="delete expired tokens now (the worker also does it daily)")
     for p in (ol, orv):
         p.add_argument("--email", default=None, help="another user (default: the local user)")
+    lm = sub.add_parser("llm", help="LLM providers and the circuit breaker (blocked providers)")
+    lsub = lm.add_subparsers(dest="llm_command", required=True)
+    lsub.add_parser("status", help="each provider: ok, or blocked (which limit, until when)")
+    lu = lsub.add_parser("unblock", help="forget a block now (e.g. after raising a limit; a NEW key or model "
+                                         "is never blocked by the old one anyway)")
+    lu.add_argument("provider", nargs="?", default=None, help="one provider (default: all)")
     args = parser.parse_args()
 
     asyncio.run(run(args))     # start the event loop, run the command, then stop the loop
@@ -152,7 +158,7 @@ def main() -> None:
 
 async def run(args: argparse.Namespace) -> None:
     try:
-        with user_scope(None if args.command in ("health", "users", "oauth")
+        with user_scope(None if args.command in ("health", "users", "oauth", "llm")
                         else await get_current_user_id()):
             await dispatch(args)        # LLM calls made here count toward the local user's budget (7.4)
     finally:
@@ -163,6 +169,18 @@ async def dispatch(args: argparse.Namespace) -> None:
     if args.command == "health":
         report = await get_health_service().check(deep=args.deep)
         print(json.dumps(report.model_dump(), indent=2))
+    elif args.command == "llm":
+        gateway = get_llm_gateway()
+        if args.llm_command == "unblock":
+            if gateway.health is None:
+                print("the circuit breaker is off (LLM_CIRCUIT_BREAKER=false): nothing is blocked")
+                return
+            for p in gateway.providers:
+                if args.provider in (None, p.name):
+                    await gateway.health.clear(p)
+                    print(f"{p.name}: unblocked")
+        for row in await get_health_service().providers():
+            print(f"{row.provider:<11} {row.model:<38} {row.state:<8} {row.message}")
     elif args.command == "ask":
         result = await get_llm_gateway().complete(
             [{"role": "user", "content": " ".join(args.question)}], purpose="cli_ask")

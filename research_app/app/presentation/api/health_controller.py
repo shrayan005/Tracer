@@ -2,8 +2,8 @@
 
 from fastapi import APIRouter, Depends, Response, status
 
-from app.dependencies import get_health_service
-from app.domain.schemas import HealthReport
+from app.dependencies import get_health_service, require_user_id
+from app.domain.schemas import HealthReport, ProviderStatus
 from app.services.health_service import HealthService
 
 router = APIRouter(prefix="/api", tags=["health"])
@@ -22,3 +22,12 @@ async def health(response: Response, service: HealthService = Depends(get_health
     if report.status != "ok":
         response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
     return report
+
+
+@router.get("/llm/status", response_model=list[ProviderStatus])
+async def llm_status(service: HealthService = Depends(get_health_service),
+                     _user_id: int = Depends(require_user_id)) -> list[ProviderStatus]:
+    """Each LLM provider: ok, or blocked by the circuit breaker (a daily limit, a per-minute limit, a rejected
+    key or model) and when it is free again. Login needed; no provider error text. Reads Redis only (no LLM
+    call), so polling it costs nothing."""
+    return await service.providers()

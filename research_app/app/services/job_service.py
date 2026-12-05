@@ -41,7 +41,7 @@ from sqlalchemy.exc import IntegrityError
 from app.common.logging import get_logger
 from app.common.progress import Progress, progress_scope
 from app.common.tracing import mark_error, span, to_rows, trace_job
-from app.domain.errors import (AllProvidersFailed, AppError, ConflictError, ExtractionError, ForbiddenError,
+from app.domain.errors import (AllProvidersBusy, AllProvidersFailed, AppError, ConflictError, ExtractionError, ForbiddenError,
                                InvalidInputError, NotFoundError, ProviderRateLimited, ProviderUnavailable,
                                QuotaExceededError, StructuredOutputError, TooManyAttemptsError)
 from app.domain.schemas import (JobDetails, JobInfo, JobStepUsage, JobTimeline, LlmTrace, ProviderUsage, TimelineSpan,
@@ -408,6 +408,8 @@ def user_message(error: Exception, job_id: int) -> str:
     """What a failed job tells its user (JobInfo.error, the jobs stream). Never raw exception text."""
     if isinstance(error, USER_FACING):
         return str(error)
+    if isinstance(error, AllProvidersBusy):          # circuit breaker: which provider is free again when
+        return error.user_message
     if isinstance(error, (ProviderRateLimited, ProviderUnavailable, AllProvidersFailed)):
         return LLM_BUSY
     if isinstance(error, StructuredOutputError):

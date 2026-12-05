@@ -15,7 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.common.logging import get_logger
 from app.domain.errors import LlmError
-from app.domain.schemas import ComponentHealth, HealthReport
+from app.domain.schemas import ComponentHealth, HealthReport, ProviderStatus
 from app.integrations.llm.gateway import LlmGateway
 
 log = get_logger(__name__)
@@ -61,12 +61,26 @@ class HealthService:
             log.warning("health check: redis is down: %s", _short(e))
             return ComponentHealth(name="redis", ok=False, detail=_short(e))
 
+    async def providers(self) -> list[ProviderStatus]:
+        """Each LLM provider: ok, or blocked by the circuit breaker (which limit, until when)."""
+        health = getattr(self.gateway, "health", None)
+        if health is None:
+            return [ProviderStatus(provider=p.name, model=p.model, state="ok", message=f"{p.name}: ok")
+                    for p in self.gateway.providers]
+        return [ProviderStatus(**row) for row in await health.status(self.gateway.providers)]
+
     async def _llm(self, deep: bool) -> ComponentHealth:
         names = self.gateway.provider_names
         if not names:
             return ComponentHealth(name="llm", ok=False, detail="no providers have API keys")
+        try:
+            blocked = [p.message for p in await self.providers() if p.state == "blocked"]
+        except Exception as e:                   # noqa: BLE001 (a status read must not fail the health check)
+            log.warning("health check: provider status unavailable: %s", _short(e))
+            blocked = []
         if not deep:
-            return ComponentHealth(name="llm", ok=True, detail=f"configured: {', '.join(names)}")
+            detail = f"configured: {', '.join(names)}" + (f"; blocked: {'; '.join(blocked)}" if blocked else "")
+            return ComponentHealth(name="llm", ok=len(blocked) < len(names), detail=detail)
         try:
             result = await self.gateway.complete([{"role": "user", "content": "Reply with the word: ok"}],
                                                  purpose="health", max_tokens=200)

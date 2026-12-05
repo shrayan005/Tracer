@@ -70,6 +70,9 @@ python -m app.cli oauth list · oauth revoke <client id> · oauth cleanup   # ap
 python -m app.cli models fetch && python -m app.cli reindex   # local embeddings: download once, embed papers again (docs/local_models.md)
 python -m app.cli users add you@example.com --name You · users set-password <email>
 python -m app.cli usage                  # recent LLM calls + total cost
+python -m app.cli llm status             # LLM providers: ok, or blocked (daily / per-minute limit, bad key or
+                                         # removed model) and until when; GET /api/llm/status, sidebar warning
+python -m app.cli llm unblock [groq]     # forget a block now (a new API key or model is never blocked anyway)
 
 python -m app.evals run <suite>          # evaluation (see app/evals/__main__.py): smoke, stability, grounding,
                                          #   judge-check, appraisal, screening, search-recall, connections, ask,

@@ -10,6 +10,8 @@ stream() is the same request with stream=True: the text arrives in small pieces 
 Retries and fallback are NOT done here; that is the gateway's job.
 """
 
+import json
+import re
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from typing import Protocol
@@ -100,7 +102,14 @@ def cached_tokens(usage) -> int:
 def translate(name: str, error: openai.OpenAIError) -> ProviderError:
     """An OpenAI SDK error -> ours, so the gateway knows: wait and retry, or move to the next provider."""
     if isinstance(error, openai.RateLimitError):
-        return ProviderRateLimited(name, _short(error), 429, _retry_after_seconds(error))
+        # read the WHOLE explanation before it is shortened: Groq puts "per day" and "try again in 14m3s" in its
+        # message; Gemini puts its quota and retry delay in a JSON body the SDK leaves out of the message
+        text = _detail(error)
+        kind = rate_limit_kind(text)
+        header = _retry_after_seconds(error)
+        wait = header if header is not None else wait_from_text(text)
+        message = _short(error) if text == str(error) else _short(text, 600)
+        return ProviderRateLimited(name, f"({kind or 'unknown'} limit) {message}", 429, wait, limit=kind)
     if isinstance(error, openai.APIConnectionError):         # includes timeouts
         return ProviderUnavailable(name, f"connection/timeout: {_short(error)}")
     if isinstance(error, openai.APIStatusError):
@@ -108,6 +117,57 @@ def translate(name: str, error: openai.OpenAIError) -> ProviderError:
             return ProviderUnavailable(name, _short(error), error.status_code)
         return ProviderRejected(name, _short(error), error.status_code)
     return ProviderUnavailable(name, _short(error))           # e.g. a stream that broke off mid-way
+
+
+_DAILY = re.compile(r"per ?day|\b[TR]PD\b|PerDay|daily", re.IGNORECASE)
+_MINUTE = re.compile(r"per ?minute|\b[TR]PM\b|PerMinute", re.IGNORECASE)
+_LIMIT_REQUESTED = re.compile(r"Limit (\d+), Used (\d+), Requested (\d+)")
+# Groq writes Go durations: "14m3.69s", "35.9s", "520ms" (ms before m: "520ms" is not 520 minutes)
+_WAIT = re.compile(r"(?:try again|retry) in ((?:[\d.]+(?:ms|h|m|s))+)|\"retryDelay\": \"([\d.]+)s\"", re.IGNORECASE)
+_UNITS = {"ms": 0.001, "h": 3600, "m": 60, "s": 1}
+
+
+def rate_limit_kind(text: str) -> str | None:
+    """Which limit a 429 hit, from the provider's own words (5 Dec 2026; real messages in tests/unit/test_gateway.py):
+        Groq    "... tokens per minute (TPM): Limit 8000, Used 5009, Requested 7788. Please try again in 35.9s"
+                "... tokens per day (TPD): Limit 200000, Used 199613, Requested 2340. Please try again in 14m3.6s"
+        Gemini  a JSON body whose quotaId names it: "GenerateRequestsPerDayPerProjectPerModel-FreeTier" / "...PerMinute..."
+    "too_big": the request alone is over a per-minute limit (Requested > Limit), so no wait can help."""
+    found = _LIMIT_REQUESTED.search(text)
+    if found and int(found.group(3)) > int(found.group(1)) and not _DAILY.search(text):
+        return "too_big"
+    if _DAILY.search(text):
+        return "day"
+    if _MINUTE.search(text):
+        return "minute"
+    return None
+
+
+def wait_from_text(text: str) -> float | None:
+    """'try again in 14m3.69s' / 'Please retry in 41.6s' / '"retryDelay": "41s"' -> seconds (None if not said)."""
+    found = _WAIT.search(text)
+    if not found:
+        return None
+    if found.group(2):
+        return float(found.group(2))
+    total, parts = 0.0, re.findall(r"([\d.]+)(ms|h|m|s)", found.group(1) or "")
+    for value, unit in parts:
+        total += float(value) * _UNITS[unit]
+    return total if parts else None
+
+
+def _detail(error: openai.OpenAIError) -> str:
+    """The provider's whole explanation: the SDK's message plus the body when the message doesn't already hold
+    it (Gemini's OpenAI endpoint sends a JSON LIST, so the SDK's message is only "Error code: 429")."""
+    text = str(error)
+    body = getattr(error, "body", None)
+    if body is None or isinstance(body, str):
+        return text if body is None or body in text else f"{text} {body}"
+    try:
+        body_text = json.dumps(body, ensure_ascii=False)
+    except (TypeError, ValueError):
+        body_text = str(body)
+    return text if body_text in text else f"{text} {body_text}"
 
 
 def _retry_after_seconds(error: openai.APIStatusError) -> float | None:
