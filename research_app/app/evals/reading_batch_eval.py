@@ -8,12 +8,20 @@ model's own run-to-run noise) and batched (B). Batching passes if B differs from
     facts_agree_*      appraisal facts equal to A's (A2 = the noise floor)
     claim_overlap_*    claims matching A's (stability.claim_overlap)
     calls_*            LLM calls each way
+
+batched_short (8 Dec 2026, READ_ABSTRACT_BATCH_MAX_CHARS): batched like B, but only abstracts at or under a length
+limit share a call (the setting's value, or the median abstract length of these papers when it is 0), so about half
+are read alone. Its claims are compared with A on the same papers, like B.
 """
+
+import statistics
+
 
 from app.evals.cases import EvalCase
 from app.evals.reading_eval import distinct_quotes, found
 from app.evals.runner import Services, SuiteResult, suite
 from app.evals.stability import FACTS, claim_overlap, fact_values
+from app.config import get_settings
 from app.services.analysis_service import MIN_ABSTRACT_CHARS
 from app.services.reading_service import ReadingService
 
@@ -41,11 +49,16 @@ async def reading_batch(cases: list[EvalCase], services: Services) -> SuiteResul
     if not picked:
         raise ValueError("no case papers with an abstract")
     papers = {i: p.paper for i, p in enumerate(picked)}
-    ways = {"single": 1, "single_again": 1, "batched": BATCH}
+    lengths = [len((p.abstract or "").strip()) for p in papers.values()]
+    limit = get_settings().read_abstract_batch_max_chars or int(statistics.median(lengths))
+    ways = {"single": (1, 0), "single_again": (1, 0), "batched": (BATCH, 0), "batched_short": (BATCH, limit)}
     readings, calls, details = {}, {}, []
-    for way, size in ways.items():
+    details.append(f"batched_short: abstracts of at most {limit} characters share a call "
+                   f"({sum(n <= limit for n in lengths)} of {len(lengths)} papers)")
+    for way, (size, max_chars) in ways.items():
         gateway = CountingGateway(services.reader.gateway)
-        reader = ReadingService(gateway, max_parallel=services.reader.max_parallel, abstract_batch=size)
+        reader = ReadingService(gateway, max_parallel=services.reader.max_parallel, abstract_batch=size,
+                                batch_max_chars=max_chars)
         readings[way], warnings = await reader.read(papers)
         calls[way] = gateway.calls
         details += [f"{way}: {w}" for w in warnings]
@@ -66,7 +79,8 @@ async def reading_batch(cases: list[EvalCase], services: Services) -> SuiteResul
                                              if r.analysis is not None))
         metrics[f"failures_{way}"] = float(len(papers) - len(readings[way]))
         metrics[f"calls_{way}"] = float(calls[way])
-    for way in ("single_again", "batched"):
+    metrics["short_limit_chars"] = float(limit)
+    for way in ("single_again", "batched", "batched_short"):
         same = total = 0
         overlaps = []
         for i in papers:

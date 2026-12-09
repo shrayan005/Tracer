@@ -4,6 +4,7 @@ import type { components } from "./schema";
 
 type S = components["schemas"];
 export type UserInfo = S["UserInfo"];
+export type AuthProviders = S["AuthProviders"];
 /** An MCP client (Claude Code, claude.ai, ...) that logged in through OAuth and can still act as you. */
 export type ConnectedApp = S["ConnectedApp"];
 export type TopicSummary = S["TopicSummary"];

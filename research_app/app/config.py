@@ -33,10 +33,18 @@ class Settings(BaseSettings):
     login_lock_max_minutes: int = 15             # this; the lock always expires by itself
     login_max_failures_per_ip: int = 20          # per IP in the window below (the REAL IP: README, proxies)
     login_failure_window_minutes: int = 15
+    # Log in with Google (9 Dec 2026): both set = the button shows. Google Cloud console -> APIs & Services ->
+    # Credentials -> OAuth client ID (Web application), authorized redirect URI: <WEB_BASE_URL>/api/auth/google/callback
+    google_client_id: str | None = None
+    google_client_secret: str | None = None
+    web_base_url: str = "http://localhost:5173"  # where the browser opens the web app (Vite dev; Docker: :8080)
 
     # --- MCP over HTTP (3 Dec 2026): POST /mcp on the web server; clients get a token through the OAuth login ---
     mcp_http_enabled: bool = True                # False: no /mcp or OAuth routes (stdio `python -m app.mcp_server` still works)
     public_base_url: str = "http://localhost:8010"   # how clients reach this server: the OAuth issuer, /mcp under it
+    # Host names served the WHOLE app like localhost (the web API still needs a login), e.g. a deployed domain
+    # (deploy/README.md): ["trace.devfagoon.online"]. Empty: other hosts only reach MCP + OAuth (public_gate.py).
+    public_hosts: list[str] = []
     oauth_access_token_minutes: int = 60         # short: a leaked access token stops working soon
     oauth_refresh_token_days: int = 30           # the client renews access tokens with it, without a new login
 
@@ -71,6 +79,7 @@ class Settings(BaseSettings):
     # "connect" reasons across ~30 claims at once: the bigger reasoning model (groq) does it far better
     llm_routes: dict[str, list[str]] = {"summarize": ["gemini"], "analyze": ["gemini"], "read": ["gemini"],
                                         "connect": ["groq"], "gaps": ["gemini"], "chat": ["gemini"],
+                                        "synthesis": ["groq"],    # connect + gaps in one call: connect's model
                                         "draft": ["gemini"], "draft_light": ["groq"],
                                         "ideas": ["groq"]}   # reasons across the whole evidence list, like connect
 
@@ -78,7 +87,7 @@ class Settings(BaseSettings):
     llm_timeout_seconds: float = 60
     # Prompt + answer text is saved in llm_calls only for these steps (to read what an agent saw and said).
     # Kept short on purpose: text takes space, and chat questions are the user's own words (not traced).
-    llm_trace_purposes: list[str] = ["plan", "search_review"]
+    llm_trace_purposes: list[str] = ["plan"]
     llm_trace_max_chars: int = 20000               # longer prompts/answers are cut (start and end kept)
     # job timelines (app/common/tracing.py): every job's stages, LLM calls and waits saved in job_spans
     tracing_enabled: bool = True
@@ -90,7 +99,7 @@ class Settings(BaseSettings):
     llm_switch_after_seconds: float = 5.0
     # ...except tasks whose quality depends on the routed model: wait up to this long for it first.
     # connect = one call per topic, and a smaller model finds far fewer connections (measured 6.6)
-    llm_wait_for: dict[str, float] = {"connect": 60.0}
+    llm_wait_for: dict[str, float] = {"connect": 60.0, "synthesis": 60.0}
     # Circuit breaker (5 Dec 2026, app/integrations/llm/health.py): providers that hit a limit waiting won't fix
     # soon are BLOCKED (shared in Redis by the API and the worker) and skipped without a try. 4 Dec, before it:
     # 209 failed Gemini attempts, 409 failed Groq attempts, 13 calls to a removed OpenRouter model.
@@ -115,10 +124,10 @@ class Settings(BaseSettings):
     source_timeout_seconds: float = 30
     results_per_query: int = 15                  # papers requested per query, per source
     search_timeout_seconds: float = 20          # time budget for ONE search; slower ones are skipped
-    search_total_budget_seconds: float = 30      # deadline for ALL searches of one round together
-    search_agent_rounds: int = 2                # extra search rounds the search agent may add (0 = off)
-                                                # 2 (30 Nov 2026): creatine gold found 7 -> 14 of 29, triceps 12 -> 12
-                                                # of 15; code agent = no LLM call, ~6 more OpenAlex queries
+    search_total_budget_seconds: float = 30      # deadline for ALL searches together
+    # (A search agent that added up to 2 rounds of reworded queries was removed on 8 Dec 2026: on the 6 dev recall
+    # cases gold found was 0.61 with and without it, it added ~220 candidates and ~11 s a run. Citation chasing,
+    # added after it, finds what the reworded queries used to catch.)
 
     # --- Selection (milestone 3) ---
     prefilter_keep: int = 60                     # most candidates that MAY be screened by the LLM (40 -> 60, 30 Nov
@@ -145,6 +154,44 @@ class Settings(BaseSettings):
     # paper, facts agree 0.91 (single vs single 0.94), but ~20% FEWER claims (23 vs 28 / 33: results get merged
     # even when told not to). Fewer claims = less evidence for connections and drafts, so off.
     read_abstract_batch: int = 1
+    # Batch only SHORT abstracts (8 Dec 2026): with READ_ABSTRACT_BATCH > 1, only abstracts of at most this many
+    # characters share a call; longer ones (several results to merge) are read alone. 0 = batch every abstract.
+    # Measured 8 Dec 2026 (reading-batch, 12 papers, 2 runs, limit 1896 = median: 6 of 12 batched, 3 per call):
+    # calls 12 -> 8, quotes found 1.0, claim overlap with one-per-paper 0.82 / 0.79 (one-per-paper again: 0.83 /
+    # 0.75; batching all: 0.57 / 0.44), facts agree 0.91 / 0.91. Claims 30 / 23 vs 31 / 31 (again: 30 / 26; all:
+    # 25 / 20). Much better than batching all, but run 2 still lost claims: not settled, so off.
+    read_abstract_batch_max_chars: int = 0
+    # Abstract fallback (9 Dec 2026, reading_service.py): a FULL-TEXT reading that returns no claims is read once more
+    # from the abstract alone; its claims replace the empty list (appraisal and summary stay the full text's) and the
+    # analysis gets the flag "claims from the abstract: the full-text reading found none". Quotes are checked as usual.
+    # Why: Docker topic 8 (remittances and household consumption in Nepal): the top paper, full text, got NO claim
+    # although its abstract states the finding. The reading context (results 5,000 chars, trimmed from the start)
+    # held only the first-stage logit of a 28k-char Results section; its methods sat under "Introduction".
+    # Cost: one extra LLM call, only for full-text readings with no claims and an abstract of >= MIN_ABSTRACT_CHARS.
+    # Not in ANALYSIS_VERSION: stored zero-claim readings are not redone when switched on (refresh does). Not measured.
+    read_abstract_fallback: bool = False
+    # Findings of non-experimental papers (9 Dec 2026): the reading prompt also asks surveys, policy analyses,
+    # qualitative and descriptive papers for their findings as claims (direction "other" when none is stated).
+    # Why: topic "india nepal trade relationship" (Docker, topic 7): 7 of 10 papers got NO claim ("no result of its
+    # own reported"), so no connections, no shared limitations, and ideas built on 3 generic gaps. Changes
+    # ANALYSIS_VERSION when on (every paper is read again once). Measure: python -m app.evals.findings_eval
+    # Measured 9 Dec 2026 (findings_eval, abstracts only, local DB, 2 runs): non-experimental papers with claims
+    # 3 -> 5 and 3 -> 4 of 8, quotes found 1.00 both ways; 4 surveys/reviews still got none (their abstracts state
+    # few results). Experiments: claims 8 -> 7 / 7 -> 8, overlap with OFF 0.88-1.00 vs OFF-again 1.00. Small gain on
+    # 8 papers, NOT yet measured on full texts or on topic 7's trade papers: off until it is.
+    reading_descriptive_findings: bool = False
+    # Flow pipeline (8 Dec 2026, services/flow_pipeline.py): full text + reading PER PAPER as each is ready, instead
+    # of "all full texts, then all readings". Only papers certain to be in the final pick are read early, so the
+    # saved results are the same. Uses DOWNLOAD_MAX_PARALLEL and SUMMARY_MAX_PARALLEL as its limits.
+    # Offline fake timing (python -m app.evals.flow_timing): full text + reading 89 -> 50 s. Real runs 2026-12-08, one
+    # fresh topic each (not a fair pair): staged 5/10 full texts, full text+summaries 64+96 s; flow 2/10 full texts,
+    # 27+102 s. Inconclusive: most picks are abstract-only, so they still wait for the pick, and readings under Groq
+    # 429s dominate. 8 Dec 2026, 4 fresh cs topics (8-10/10 full texts), order staged-flow-flow-staged, Groq at its
+    # day limit in all 4 (reads on Gemini): full text + summaries staged 161+33 / 127+46 s, flow 142+0 / 56+1 s
+    # (all 10 read early, the reading hides under the downloads); wall staged 363 / 298 s, flow 308 / 252 s (-15%).
+    # Helps when most picks have full text; different topics, so download time is noise. Turned on 8 Dec 2026 by the
+    # user's choice (FLOW_PIPELINE=false for the old staged path).
+    flow_pipeline: bool = True
 
     # --- Users (milestone 4; real login in milestone 7) ---
     default_user_email: str = "local@localhost"   # the CLI's user; same email as the 4.1b migration
@@ -176,6 +223,12 @@ class Settings(BaseSettings):
     fulltext_enabled: bool = True                 # research: get free full texts for the selected papers
     fulltext_miss_ttl_hours: float = 24           # don't retry papers with no full text for this long
     analysis_enabled: bool = True                 # research: claims, quality, connections, gaps (milestone 5)
+    # Connections + the gap write-up in ONE call (8 Dec 2026, services/synthesis_call.py): 2 calls per topic -> 1,
+    # same prompts and checks. Measured 8 Dec 2026 (synthesis-one-call, creatine + triceps gold, 3 runs x 2):
+    # gap write-up equal (kept 1.0 both ways), but connections worse: pair recall 0.95 -> 0.49 (connections task
+    # first) / 0.78 (gaps task first, kept), gold groups found 0.86-1.0 -> 0.61 / 0.83. Connections matter more than
+    # one request per topic, so off.
+    synthesis_one_call: bool = False
 
     # --- Research ideas (4 Dec 2026): new studies the papers point to + a how-to guide, made on request ---
     ideas_max: int = 5                            # ideas asked for (one LLM call, purpose "ideas")
@@ -259,10 +312,6 @@ class Settings(BaseSettings):
     pdf_parse_memory_mb: int = 2048
 
     # --- Fewer LLM calls in search + screening (30 Nov 2026) ---
-    # "code": the search agent's new queries + stop decision are made by rules (no LLM call); "llm": the old
-    # LLM review. Only used when SEARCH_AGENT_ROUNDS > 0.
-    search_agent_mode: str = "code"
-    search_agent_min_new: int = 3                 # code agent: stop after a round with fewer new on-topic papers
     # Screening embedding gate: cosine similarity (gemini-embedding-001, 768 dims) of a paper's title + abstract
     # to the brief. Set from the screening eval's 60 labelled papers (30 Nov 2026): no relevant paper scored
     # below 0.644, no "not relevant" one above 0.715. >= include: relevant without an LLM call (needs an abstract
@@ -325,6 +374,15 @@ class Settings(BaseSettings):
     pubmed_timeout_seconds: float = 20
     pubmed_miss_ttl_days: float = 30              # "PubMed has no abstract for this PMID / no PMID for this DOI"
     ncbi_api_key: str | None = None               # optional: 10 NCBI requests a second instead of 3
+    # Second source for missing abstracts (9 Dec 2026): papers still without one after PubMed, with a DOI, are looked
+    # up in Semantic Scholar's batch endpoint (ONE request for all of them; SEMANTIC_SCHOLAR_API_KEY used if set, else
+    # keyless: the shared pool sometimes answers 429, which only skips this step). Misses are remembered like PubMed's
+    # (pubmed_miss_ttl_days). Why: Docker topic 8 (remittances in Nepal) said "10 of 60 papers had no abstract: 0
+    # filled in (0 from PubMed)": economics is not in PubMed and OpenAlex drops Elsevier abstracts; one such paper
+    # (World Development 2018) was selected at rank 8 and could not be read. S2 had its abstract (checked by hand).
+    # Not an eval-measured technique: it fills an EMPTY field the same way PubMed does, so on (screening and reading
+    # get an abstract instead of a title). Only runs when the PubMed filler is on (pubmed_abstracts_enabled).
+    semantic_scholar_abstracts: bool = True
 
     # --- Citation chasing (snowball.py, 30 Nov 2026) ---
     # After the keyword rounds: the best papers found (reviews first) become seeds; the works they cite and the works

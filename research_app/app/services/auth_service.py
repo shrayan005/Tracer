@@ -16,6 +16,7 @@ Login (step 7.3): email + password, sessions in Redis, a cookie in the browser.
     sign-up     at most register_max_per_ip attempts per IP per hour (the LLM keys are shared).
     leaks       "wrong email or password" for every failure, and an unknown email still costs one hash
                 check, so neither the message nor the timing says which emails have accounts.
+    Google      (9 Dec 2026) login_with_google: same sessions; the OAuth steps are in google_login_service.py.
 """
 
 import asyncio
@@ -30,7 +31,7 @@ from argon2.exceptions import InvalidHashError, VerificationError
 
 from app.domain.errors import (AuthError, ConflictError, ForbiddenError, InvalidInputError,
                                TooManyAttemptsError)
-from app.domain.schemas import UserInfo
+from app.domain.schemas import GoogleIdentity, UserInfo
 from app.repositories.session import UnitOfWork
 from app.repositories.user_repository import UserRepository
 
@@ -153,10 +154,47 @@ class AuthService:
             raise AuthError(WRONG)
         await self.redis.delete(f"login-fail:email:{email}")
         await self.redis.delete(f"login-lock:email:{email}")
+        return await self._new_session(info.id), info
+
+    async def login_with_google(self, google: GoogleIdentity, client_ip: str) -> tuple[str, UserInfo]:
+        """(session token, user) for an identity Google vouched for (services/google_login_service.py).
+
+        The user is found by Google's account id first (emails can change), then by the email. Linking an
+        existing email account: that account's email was never proven (sign-up sends no email), so someone
+        could have signed up with YOUR address first and set a password they know. Google proves the address
+        is yours, so the link removes that password and ends the account's sessions. The owner logs in with
+        Google from then on (or the admin sets a new password: `cli users set-password`).
+        No account yet: created like a sign-up (registration must be open, the per-IP limit counts)."""
+        if not google.email_verified:
+            raise AuthError("Google has not verified this email address")
+        email = check_email(google.email)
+        linked = False
+        async with self.unit_of_work() as session:
+            users = UserRepository(session)
+            user = await users.get_by_google_sub(google.sub)
+            if user is None:
+                user = await users.get_by_email(email)
+                if user is not None:
+                    if user.google_sub is not None:          # the email's account is another Google account's
+                        raise ConflictError("this email's account is linked to a different Google account")
+                    user.google_sub, user.password_hash, linked = google.sub, None, True
+                else:
+                    if not self.settings.registration_open:
+                        raise ForbiddenError("registration is closed: ask the admin for an account")
+                    await self._count_registration(client_ip)
+                    user = await users.create(email, None, (google.name or "")[:200] or None, google_sub=google.sub)
+            if not user.is_active:
+                raise AuthError("this account is disabled")
+            info = UserInfo(id=user.id, email=user.email, display_name=user.display_name)
+        if linked:
+            await self.end_all_sessions(info.id)
+        return await self._new_session(info.id), info
+
+    async def _new_session(self, user_id: int) -> str:
         token = secrets.token_urlsafe(32)
         now = self.clock()
-        await self.redis.set(token_key(token), f"{info.id}:{now!r}", ex=self._ttl(now))
-        return token, info
+        await self.redis.set(token_key(token), f"{user_id}:{now!r}", ex=self._ttl(now))
+        return token
 
     async def user_id_for(self, token: str | None) -> int | None:
         """The logged-in user's id, or None. Each use slides the session's expiry forward, up to its

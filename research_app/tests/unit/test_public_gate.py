@@ -49,6 +49,17 @@ async def test_through_the_tunnel_the_web_api_is_not_there():
         web_app.dependency_overrides.clear()
 
 
+async def test_a_deployed_domain_in_public_hosts_gets_the_whole_app():
+    """deploy/ (9 Dec 2026): behind nginx on a VM the Host is the domain; without PUBLIC_HOSTS every page 404s."""
+    async def ok(scope, receive, send):
+        await PlainTextResponse("ok")(scope, receive, send)
+    gate = PublicGate(ok, full_hosts=frozenset({"trace.example.org"}))
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=gate), base_url="https://trace.example.org") as h:
+        assert [(await h.get(p)).status_code for p in ("/docs", "/api/topics", "/mcp")] == [200, 200, 200]
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=gate), base_url=PUBLIC) as h:
+        assert (await h.get("/docs")).status_code == 404                # any other name: still only MCP + OAuth
+
+
 class FakeRedis:
     def __init__(self):
         self.counts: dict[str, int] = {}

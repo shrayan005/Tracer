@@ -1,7 +1,7 @@
 """Research ideas: new studies the topic's papers point to, each with a guide on how to do it.
 
     EvidenceItem   one numbered fact the ideas must point at (G1 gap, L1 shared limitation, C1 disagreement,
-                   R1 result only one paper reports, F1 the authors' own "future research should ..." sentence)
+                   A1 agreement, R1 result only one paper reports, F1 the authors' own "future research should ...")
     IdeaDraft      what the LLM proposes for ONE idea (it may only point at evidence ids, never invent them)
     ResearchIdea   the idea after code's checks, plus the guide CODE built and the similar published work found
     TopicIdeas     everything for one topic (stored in topic_syntheses.ideas)
@@ -12,11 +12,16 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-EvidenceKind = Literal["gap", "limitation", "disagreement", "single_study", "future_work"]
+# agreement (9 Dec 2026): a question several papers answer the same way, the only kind besides a disagreement that
+# can be pooled (Docker topic 8: three remittance -> consumption estimates agreed, yet pooling had nothing to cite)
+EvidenceKind = Literal["gap", "limitation", "disagreement", "agreement", "single_study", "future_work"]
 IdeaKind = Literal["replicate", "resolve_disagreement", "new_population", "longer_study", "better_method",
                    "pool_evidence", "new_question"]
+# time_series + policy_analysis (9 Dec 2026): economics and policy questions (trade, treaties, prices) got a
+# "prospective cohort" with "record who drops out" for a 2015 border blockade (topic 7, Docker)
 IdeaDesign = Literal["randomized_trial", "crossover_trial", "cohort", "cross_sectional", "lab_experiment",
-                     "systematic_review", "meta_analysis", "benchmark", "qualitative", "other"]
+                     "systematic_review", "meta_analysis", "benchmark", "qualitative", "time_series",
+                     "policy_analysis", "other"]
 
 
 class EvidenceItem(BaseModel):

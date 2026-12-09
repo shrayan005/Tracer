@@ -74,15 +74,6 @@ class ResearchPlan(BaseModel):
                                            "different angles; use technical terms and synonyms")
 
 
-class SearchReview(BaseModel):
-    """The search agent's decision after looking at one round of search results."""
-    gaps: str = Field(description="one sentence: which kinds of relevant studies seem to be missing")
-    done: bool = Field(description="true if more searching would most likely find nothing new")
-    # no max_length here: an LLM that suggests 4 queries should not trigger a retry; code keeps 3
-    new_queries: list[str] = Field(default_factory=list,
-                                   description="0 to 3 NEW short search queries (2-5 words) aimed at the gaps")
-
-
 class DiscoveryResult(BaseModel):
     """What the discovery step returns to the caller (CLI / API)."""
     topic_id: int
@@ -94,8 +85,6 @@ class DiscoveryResult(BaseModel):
     errors: list[str]                             # sources/queries that failed (not fatal)
     candidates: list[Candidate]
     paper_ids: list[int] = Field(default_factory=list)   # database id of each candidate (same order)
-    agent_queries: list[str] = Field(default_factory=list)   # extra queries the search agent ran
-    agent_rounds: list[dict] = Field(default_factory=list)   # the agent's decision per extra round
 
 # ---------- Selection ----------
 
@@ -156,7 +145,7 @@ class CriteriaScreeningBatch(BaseModel):
 
 
 TrustLabel = Literal["high", "moderate", "low", "very low", "retracted"]
-FieldFamily = Literal["biomedical", "sport_biomechanics", "cs", "physics_math", "general"]
+FieldFamily = Literal["biomedical", "sport_biomechanics", "cs", "physics_math", "social_science", "general"]
 
 
 class TrustAssessment(BaseModel):

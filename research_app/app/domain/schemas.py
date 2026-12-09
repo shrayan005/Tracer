@@ -11,7 +11,7 @@ from app.domain.health import (  # noqa: F401
 )
 from app.domain.papers import (  # noqa: F401
     CitationLink, CitationLinks,
-    PaperRecord, FoundBy, Candidate, ResearchPlan, SearchReview, DiscoveryResult, StudyType, PaperScreening,
+    PaperRecord, FoundBy, Candidate, ResearchPlan, DiscoveryResult, StudyType, PaperScreening,
     ScreeningBatch, TrustLabel, FieldFamily, TrustAssessment, Finding, PaperSummary, SummarizedPaper,
     CriterionKind, CriterionAnswer, Criterion, ScreeningCriteria, CriteriaScreening, CriteriaScreeningBatch,
 )
@@ -23,21 +23,21 @@ from app.domain.analysis import (  # noqa: F401
     Direction, FactValue, Claim, Fact, Appraisal, PaperAnalysis, AnalyzedPaper, NO_RESULT, ReadClaim,
     PaperReading, BatchedReading, ReadingBatch, Stance, Relation, GroupMember, ClaimGroup, Connections,
     ConnectionMember, Connection,
-    GapWriteUp, SharedLimitation, EvidenceGaps,
+    GapWriteUp, SynthesisAnswer, SharedLimitation, EvidenceGaps,
 )
 from app.domain.ideas import (  # noqa: F401
     EvidenceKind, IdeaKind, IdeaDesign, EvidenceItem, IdeaDraft, IdeaDrafts, SimilarWork, GuideStep, SampleSize,
     IdeaGuide, ResearchIdea, TopicIdeas,
 )
 from app.domain.reports import (  # noqa: F401
-    ReportPaper, SearchAgentRound, ResearchReport, SectionInfo, DocumentInfo, PaperDetail, TopicSummary,
+    ReportPaper, ResearchReport, SectionInfo, DocumentInfo, PaperDetail, TopicSummary,
 )
 from app.domain.chat import (  # noqa: F401
     AnswerSentence, AgentDecision, AgentStepInfo, AnswerDraft, Citation, AnswerPart, Answer, ChatMessageInfo,
     ChatInfo, AskResult, Readiness, SearchHit,
 )
 from app.domain.users import (  # noqa: F401
-    UserInfo, ProviderUsage, UsageInfo, ConnectedApp,
+    UserInfo, AuthProviders, GoogleIdentity, ProviderUsage, UsageInfo, ConnectedApp,
 )
 from app.domain.jobs import (  # noqa: F401
     JobKind, JobStatus, JobProgress, JobInfo, TimelineSpan, TimeShare, TimelineSummary, JobTimeline,

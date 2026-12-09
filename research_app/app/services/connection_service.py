@@ -21,6 +21,7 @@ claims; and connect_reusing() skips the call when the exact same prompt was answ
 """
 
 import re
+from dataclasses import dataclass
 
 from app.common.logging import get_logger
 from app.domain.errors import LlmError
@@ -297,14 +298,10 @@ class ConnectionService:
         made from exactly the same prompt and model: same brief, same papers in the same order, same claims, same
         prompt version. Only the model's raw grouping is reused; every code check below runs again.
         Returns (connections, flags, the cache entry to store, or None when this result shouldn't be reused)."""
-        if len(papers) < 2:
+        plan = prepare_connect(brief, papers)
+        if plan is None:
             return [], [], None
-        data, claims = format_data(papers)
-        if len({c["paper"] for c in claims.values()}) < 2:     # claims from fewer than 2 papers: nothing to link
-            return [], [], None
-        prompt = CONNECT_PROMPT.format(brief=brief, data=data, groups="\n".join(candidate_groups(claims)),
-                                       candidates="\n".join(candidate_pairs(claims)))
-        messages = [{"role": "user", "content": prompt}]
+        messages = [{"role": "user", "content": plan.prompt}]
         routed = self.gateway.providers_for("connect")[0]
         key = cache_key(CONNECT_VERSION, routed.name, routed.model, messages, Connections)
         if reuse and reuse.get("key") == key:
@@ -321,18 +318,45 @@ class ConnectionService:
         # a fallback model's grouping is not stored: the next run should try the routed model again
         entry = ({"key": key, "provider": provider, "output": proposed.model_dump(mode="json")}
                  if provider == routed.name else None)
-        connections, flags = validate(proposed, claims)
-        flags += neutral_wording(connections, brief)
-        flags += match_findings(connections)
-        routed = routed.name
-        if provider != routed:                     # measured 6.6: a fallback model finds far fewer connections
-            flags.append(f"connections were made by {provider} because {routed} was unavailable: "
-                         f"some connections may be missing")
-        labels = {f"P{n}": label for n, (_, label, _, _) in enumerate(papers, start=1)}
-        for c in connections:                       # readers don't know our prompt ids: use citations
-            c.question, c.finding = name_papers(c.question, labels), name_papers(c.finding, labels)
-            c.why_differ = name_papers(c.why_differ, labels) if c.why_differ else None
+        connections, flags = finish_connect(plan, proposed, provider, routed.name)
         return connections, flags, entry
+
+
+@dataclass
+class ConnectPlan:
+    """The connect prompt for one topic, and what code needs to check the model's answer to it."""
+    brief: str
+    prompt: str
+    claims: dict[str, dict]
+    labels: dict[str, str]                   # prompt id "P3" -> in-text citation
+
+
+def prepare_connect(brief: str, papers: list[PaperInput]) -> ConnectPlan | None:
+    """The prompt, or None when there is nothing to connect (claims from fewer than 2 papers: no LLM call)."""
+    if len(papers) < 2:
+        return None
+    data, claims = format_data(papers)
+    if len({c["paper"] for c in claims.values()}) < 2:
+        return None
+    prompt = CONNECT_PROMPT.format(brief=brief, data=data, groups="\n".join(candidate_groups(claims)),
+                                   candidates="\n".join(candidate_pairs(claims)))
+    labels = {f"P{n}": label for n, (_, label, _, _) in enumerate(papers, start=1)}
+    return ConnectPlan(brief, prompt, claims, labels)
+
+
+def finish_connect(plan: ConnectPlan, proposed: Connections, provider: str, routed: str
+                   ) -> tuple[list[Connection], list[str]]:
+    """Every code check on the model's grouping (the same whichever call produced it) -> (connections, flags)."""
+    connections, flags = validate(proposed, plan.claims)
+    flags += neutral_wording(connections, plan.brief)
+    flags += match_findings(connections)
+    if provider != routed:                     # measured 6.6: a fallback model finds far fewer connections
+        flags.append(f"connections were made by {provider} because {routed} was unavailable: "
+                     f"some connections may be missing")
+    for c in connections:                       # readers don't know our prompt ids: use citations
+        c.question, c.finding = name_papers(c.question, plan.labels), name_papers(c.finding, plan.labels)
+        c.why_differ = name_papers(c.why_differ, plan.labels) if c.why_differ else None
+    return connections, flags
 
 
 # ---------- code check: a group is worded in its claims' words, not the topic's ----------

@@ -17,8 +17,8 @@ const KIND: Record<ResearchIdea["kind"], string> = {
 };
 
 const EVIDENCE: Record<EvidenceItem["kind"], string> = {
-  gap: "Gap", limitation: "Limitation", disagreement: "Disagreement", single_study: "One study only",
-  future_work: "Authors suggest",
+  gap: "Gap", limitation: "Limitation", disagreement: "Disagreement", agreement: "Papers agree",
+  single_study: "One study only", future_work: "Authors suggest",
 };
 
 /** Research ideas: new studies the topic's papers point to. Each idea cites numbered evidence code found (gaps,
@@ -144,6 +144,9 @@ function IdeaCard({ n, idea, evidence, ranks, labels, onOpen, onWrite }: CardPro
         </ul>
       </div>
 
+      {(idea.flags ?? []).filter((f) => !f.startsWith("similar-work")).map((f, i) => (
+        <div key={i} className="notice notice-warn"><AlertTriangle size={15} /><span>{f}</span></div>
+      ))}
       {idea.possibly_done && (
         <div className="notice notice-warn"><AlertTriangle size={15} />
           <span>Close published work found: read it first. Your study may still add something (another population, a longer follow-up).</span>

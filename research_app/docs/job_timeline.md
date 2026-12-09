@@ -34,6 +34,10 @@ This also works inside `asyncio.gather` tasks, because each task copies the cont
 Six searches running at once for 3 s each take 3 s of the job, not 18 s. Every number in the summary is the
 **union** of intervals (`union_ms` in `timeline.py`), so no row is ever longer than the job.
 
+With the flow pipeline (on since 8 Dec 2026) the timeline shows overlapping per-paper spans, `paper N: full text`
+and `paper N: read`, inside the "full text" stage: early readings happen there, so "summaries" only measures the
+readings left after the final pick (often 0–1 s when most picks have full text).
+
 ## What the first real timeline found (job 2582, 1 Dec 2026)
 
 ```

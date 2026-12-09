@@ -19,10 +19,29 @@ def plan(field: str, bio: bool = False, cs: bool = False) -> ResearchPlan:
     ("medicine", True, False, "biomedical"),
     ("computer science", False, True, "cs"),
     ("mathematics", False, True, "physics_math"),
-    ("economics", False, False, "general"),
+    ("economics", False, False, "social_science"),
+    ("Political Science", False, False, "social_science"),
+    ("law", False, False, "social_science"),
+    ("development studies", False, False, "social_science"),
+    ("psychology", False, False, "general"),               # experiments on people: blinding and effect sizes matter
+    ("education", False, False, "general"),
+    ("education policy", False, False, "general"),
+    ("biogeography", False, False, "general"),             # word starts only
+    ("health economics", True, False, "biomedical"),       # the planner's biomedical flag is checked first
 ])
 def test_field_family(field, bio, cs, expected):
     assert field_family(plan(field, bio, cs)) == expected
+
+
+def test_econometric_other_paper_is_not_very_low_in_social_science():
+    # Docker topic 8 (9 Dec 2026): a time-series econometrics paper screened as "other" got trust 1 under "general"
+    paper = PaperRecord(source="x", title="t", year=2020, citation_count=5, abstract="a")
+    assert assess_trust(paper, "other", "general", TODAY).level == 1
+    assert assess_trust(paper, "other", "social_science", TODAY).level == 2
+    working_paper = PaperRecord(source="x", title="t", year=2020, citation_count=5, abstract="a",
+                                publication_type="preprint")                       # NBER / SSRN: no penalty
+    t = assess_trust(working_paper, "cross_sectional", "social_science", TODAY)
+    assert t.level == 3 and "preprint (normal in this field)" in t.reasons
 
 
 def test_every_table_covers_every_study_type_and_has_a_preprint_rule():

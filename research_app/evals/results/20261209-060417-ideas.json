@@ -1,0 +1,52 @@
+{
+ "suite": "ideas",
+ "run_id": 1796796257,
+ "started_at": "2026-12-09T06:04:17.871140Z",
+ "seconds": 28.1,
+ "cases": [
+  "caffeine_endurance",
+  "creatine_older"
+ ],
+ "settings": {
+  "analysis_version": "r1-fa3beafcb6",
+  "judge": "groq",
+  "provider_order": "groq,gemini,openrouter",
+  "routes": "analyze->gemini,chat->gemini,connect->groq,draft->gemini,draft_light->groq,gaps->gemini,ideas->groq,read->gemini,summarize->gemini,synthesis->groq",
+  "groq_model": "openai/gpt-oss-120b",
+  "gemini_model": "gemini-3.5-flash-lite",
+  "results_per_query": "15",
+  "prefilter_keep": "60",
+  "retrieval": "rerank=True/reorder=True refill=True dynamic_k=3-12@0.1 neighbors=1x3"
+ },
+ "metrics": {
+  "ideas": 10.0,
+  "dropped": 0.0,
+  "drop_rate": 0.0,
+  "kinds_per_idea": 2.1,
+  "multi_kind": 1.0,
+  "uses_single_or_future": 0.8,
+  "close_work": 0.1,
+  "sample_size": 0.0
+ },
+ "details": [
+  "caffeine_endurance: 14 evidence items (disagreement, future_work, gap, single_study), 5 ideas, 0 dropped",
+  "  - Meta-Analysis of Caffeine Effects on Cycling Time‑Trial Performance [meta_analysis] <- C1, G5, R1, R2, R4, R5",
+  "  - Dose-Response Effects of Caffeine on Cycling Endurance [randomized_trial] <- C1, G1, G4, G5",
+  "  - Caffeine Effects in Female Endurance Athletes [randomized_trial] <- G2, G3, R4, R5",
+  "  - Controlling Coffee Chlorogenic Acids in Caffeine Ergogenic Studies [lab_experiment] <- G6, F1, F2",
+  "  - Long-Term Daily Caffeine Supplementation on Endurance Performance [randomized_trial] <- G4, R1, R2",
+  "creatine_older: 12 evidence items (disagreement, future_work, gap, single_study), 5 ideas, 0 dropped",
+  "  - Open Data Initiative for Creatine Strength Outcomes [lab_experiment] <- G2, R2",
+  "  - Creatine Supplementation in Sarcopenic Older Adults [randomized_trial] <- F4, C1",
+  "  - Long‑Term Creatine Effects on Muscle Cellular Biology [randomized_trial] <- F1, F2, G1",
+  "  - Meta‑Analysis of Creatine Effects on Total Body Mass in Older Adults [meta_analysis] <- C1, R1, R3",
+  "  - Creatine + Resistance Training Effects on Lean Mass in Older Adults [randomized_trial] <- C1, G1 · CLOSE WORK: Effect of creatine supplementation during resistance training on lean "
+ ],
+ "cost": {
+  "ideas · groq": {
+   "calls": 2,
+   "tokens": 6318,
+   "seconds": 6.84
+  }
+ }
+}

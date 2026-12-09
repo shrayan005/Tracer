@@ -5,7 +5,7 @@ Research ideas: what new studies the topic's papers point to, and how to do each
                         the authors' own future-work sentences (idea_evidence.py)
     2 propose    LLM    ONE call: up to N ideas, each must cite evidence ids (purpose "ideas")
     3 check      CODE   unknown ids removed (no valid id left: dropped); numbers in "why" must be in the evidence;
-                        near-duplicates merged (local embeddings)
+                        the kind must fit the evidence (kind_check); near-duplicates merged (local embeddings)
     4 similar    CODE   OpenAlex search per idea; a local cross-encoder scores each found paper against the idea
                         (bi-encoder cosine could not tell "same topic" from "same study": config.ideas_possibly_done)
     5 guide      CODE   how to do it: design steps, counted facts, checklist, sample size (idea_guide.py)
@@ -17,6 +17,7 @@ user asks (a button), so research runs cost nothing extra.
 """
 
 import asyncio
+import re
 from datetime import datetime, timezone
 
 from app.common.logging import get_logger
@@ -24,16 +25,17 @@ from app.common.progress import Progress, quiet
 from app.common.tracing import span
 from app.domain.errors import NotReadyError, SourceError
 from app.domain.ideas import EvidenceItem, IdeaDraft, IdeaDrafts, ResearchIdea, SimilarWork, TopicIdeas
-from app.domain.reports import ResearchReport
+from app.domain.reports import ReportPaper, ResearchReport
 from app.integrations.llm.gateway import LlmGateway, cache_key
 from app.repositories.chunk_repository import ChunkRepository
 from app.repositories.topic_repository import TopicRepository
+from app.services.gap_service import _mostly_people, paper_facts, profile
 from app.services.grounding import numbers_missing
 from app.services.idea_evidence import FUTURE_SECTIONS, build_evidence, future_sentences, render_evidence
 from app.services.idea_guide import build_guide
 
 log = get_logger(__name__)
-IDEAS_VERSION = "ideas-1"
+IDEAS_VERSION = "ideas-2"     # 9 Dec 2026: kind/design checks, time series + policy analysis designs
 LLM_CACHE = "llm_cache"
 DUPLICATE = 0.92          # two ideas this similar (local embeddings, title + question) are the same idea
 
@@ -52,8 +54,13 @@ Propose up to {max_ideas} new studies. Rules:
   answer the same question.
 - "why" explains which items make the study needed. Use only numbers that appear in the items.
 - Do NOT write method steps, sample sizes or durations: code adds a guide with those from the papers' facts.
-- Pick the design that best answers the question for this field (a benchmark for computer science, a
-  systematic review or meta-analysis only when there are enough studies to pool).
+- Pick the design that best answers the question for this field (a benchmark for computer science, a time
+  series or policy analysis for economics, trade and policy questions, a systematic review or meta-analysis
+  only when there are enough studies to pool).
+- Results only one paper reports [R] are about DIFFERENT questions: never pool them with each other. Pooling
+  (kind pool_evidence, a meta-analysis) needs a question several papers answer: an agreement [A] or a
+  disagreement [C].
+- Use kind resolve_disagreement only for a disagreement [C].
 - Spread the studies over the evidence: where there are results only one paper reports [R] or the authors'
   own future-work suggestions [F], at least one study should build on them.
 - search_query: 4-8 keywords someone would type to find a paper that already did this exact study.
@@ -68,7 +75,8 @@ def check_ideas(drafts: list[IdeaDraft], evidence: list[EvidenceItem], evidence_
                 max_ideas: int) -> tuple[list[IdeaDraft], list[str]]:
     """Code's checks on the LLM's ideas: real evidence ids, no invented numbers in the reasons.
     Returns (kept ideas, flags)."""
-    known = {e.id for e in evidence}
+    kinds = {e.id: e.kind for e in evidence}
+    known = set(kinds)
     kept, flags = [], []
     for idea in drafts:
         ids = []
@@ -86,8 +94,69 @@ def check_ideas(drafts: list[IdeaDraft], evidence: list[EvidenceItem], evidence_
             continue
         if unknown:
             flags.append(f"unknown evidence ids removed from \"{idea.title[:60]}\": {', '.join(unknown)}")
-        kept.append(idea.model_copy(update={"based_on": ids}))
+        update, kind_flags = kind_check(idea, ids, kinds)
+        flags += kind_flags
+        kept.append(idea.model_copy(update={"based_on": ids} | update))
     return kept[:max_ideas], flags
+
+
+def kind_check(idea: IdeaDraft, ids: list[str], kinds: dict[str, str]) -> tuple[dict, list[str]]:
+    """Does the idea's kind fit the evidence it cites? (9 Dec 2026, topic 7: a "resolve the disagreement" idea
+    cited two results that both said GDP raises exports, and a review "pooled" three single-study results about
+    GDP, exports and medicine prices.) Pooling may cite an agreement [A] or a disagreement [C] (topic 8: three
+    agreeing estimates are a sound meta-analysis); settling a disagreement needs a [C].
+    Returns (fields to change, flags): the idea is kept, the change is shown."""
+    cited = [kinds[i] for i in ids]
+    update, flags = {}, []
+    title = idea.title[:60]
+    if idea.kind == "resolve_disagreement" and "disagreement" not in cited:
+        update["kind"] = "new_question"
+        flags.append(f"\"{title}\": kind changed to new question (it cites no disagreement [C] to resolve)")
+    if "disagreement" in cited or "agreement" in cited:          # a question several papers answer: poolable
+        return update, flags
+    singles = [i for i, k in zip(ids, cited) if k == "single_study"]
+    if (idea.kind == "pool_evidence" or idea.design == "meta_analysis") and len(singles) >= 2:
+        flags.append(f"\"{title}\": {', '.join(singles)} are results only one paper each reports (different "
+                     "questions), so they can't be pooled with each other")
+    if idea.design == "meta_analysis":
+        update["design"] = "systematic_review"
+        # the title too (9 Dec 2026 sweep, remittances: "Meta-Analysis of Remittances..." under a systematic review)
+        update["title"] = META_WORD.sub("Systematic Review", idea.title)
+        flags.append(f"\"{title}\": design changed to systematic review (a meta-analysis needs a question several "
+                     "papers here answer: an agreement [A] or a disagreement [C])")
+    return update, flags
+
+
+META_WORD = re.compile(r"meta[- ]analys[ie]s", re.IGNORECASE)
+PEOPLE_DESIGNS = {"randomized_trial": "a randomised trial", "crossover_trial": "a crossover trial",
+                  "cohort": "a cohort study"}
+POOLING_DESIGNS = ("systematic_review", "meta_analysis")
+
+
+def topic_check(idea: IdeaDraft, papers: list[ReportPaper]) -> tuple[dict, list[str]]:
+    """Does the idea fit what the topic's papers are? Measured 9 Dec 2026 (8-topic sweep):
+    - designs that recruit PEOPLE for topics with no participants: green roofs got "a long-term climatological
+      assessment" as a randomised trial and cool roofs a crossover trial; the Indus Valley decline a cohort study.
+    - pooling ideas where the papers already include reviews: vitamin D (a systematic review and a meta-analysis
+      among its 10 papers) and HIIT (two meta-analyses) each got "a meta-analysis of ..." with no warning.
+    Returns (fields to change, notes shown on the idea)."""
+    facts = [paper_facts(p.in_text, p.study_type, p.analysis, []) for p in papers if p.analysis is not None]
+    update, notes = {}, []
+    if idea.design in PEOPLE_DESIGNS and facts and not _mostly_people(profile(facts)):
+        new = "time_series" if idea.kind == "longer_study" else "other"
+        update["design"] = new
+        notes.append(f"Design changed from {PEOPLE_DESIGNS[idea.design]} to "
+                     f"{'a time-series study' if new == 'time_series' else 'a study'}: most of the "
+                     f"{len(facts)} papers here have no participants, so recruiting people doesn't fit.")
+    if idea.kind == "pool_evidence" or idea.design in POOLING_DESIGNS:
+        reviews = [p.in_text for p in papers if p.study_type in POOLING_DESIGNS]
+        if reviews:
+            what = "a systematic review or meta-analysis" if len(reviews) == 1 else \
+                f"{len(reviews)} systematic reviews or meta-analyses"
+            notes.append(f"The papers here already include {what} ({'; '.join(reviews)}): check whether "
+                         f"{'it already pools' if len(reviews) == 1 else 'they already pool'} this question before "
+                         "starting.")
+    return update, notes
 
 
 class IdeaService:
@@ -139,9 +208,7 @@ class IdeaService:
         if not evidence:
             return TopicIdeas(version=IDEAS_VERSION, created_at=now,
                               flags=["no evidence to build on: no gaps, disagreements or stated future work"]), None
-        evidence_text = render_evidence(evidence)
-        prompt = PROMPT.format(brief=report.plan.research_brief, field=report.field_family.replace("_", " "),
-                               n=len(report.papers), evidence=evidence_text, max_ideas=self.max_ideas)
+        prompt = self.build_prompt(report.plan.research_brief, report.field_family, len(report.papers), evidence)
         messages = [{"role": "user", "content": prompt}]
         routed = self.gateway.providers_for("ideas")[0]
         key = cache_key(IDEAS_VERSION, routed.name, routed.model, messages, IdeaDrafts)
@@ -156,21 +223,18 @@ class IdeaService:
                                                                    max_tokens=self.max_tokens)
         entry = {"key": key, "output": drafts.model_dump(mode="json")}
 
-        kept, check_flags = check_ideas(drafts.ideas, evidence, prompt, self.max_ideas)
+        kept, dropped, check_flags = await self.checked(drafts, evidence, prompt)
         flags += check_flags
-        dropped = len(drafts.ideas) - len(kept)
-        kept, merged = await self.merge_duplicates(kept)
-        dropped += merged
-        if merged:
-            flags.append(f"{merged} near-duplicate idea(s) merged")
 
         await say(f"checking whether {len(kept)} studies were already done...")
         with span("ideas novelty", ideas=len(kept)):
             similar = await self.similar_work(kept, report, year_from=year_from)
         ideas = []
         for idea, found in zip(kept, similar):
+            update, notes = topic_check(idea, report.papers)
+            idea = idea.model_copy(update=update)
             guide = build_guide(idea, evidence, report.papers)
-            idea_flags = [] if found is not None else ["similar-work search not run or failed"]
+            idea_flags = notes + ([] if found is not None else ["similar-work search not run or failed"])
             matches = found or []
             ideas.append(ResearchIdea(**idea.model_dump(), guide=guide, similar=matches,
                                       possibly_done=any(m.similarity >= self.possibly_done and not m.in_topic
@@ -183,6 +247,22 @@ class IdeaService:
                           dropped=dropped, flags=flags), entry
 
     # ---------- pieces ----------
+
+    def build_prompt(self, brief: str, field_family: str, n_papers: int, evidence: list[EvidenceItem], *,
+                     max_ideas: int | None = None) -> str:
+        """Step 2's prompt (the backtest eval builds it from time-frozen evidence, idea_backtest.py)."""
+        return PROMPT.format(brief=brief, field=field_family.replace("_", " "), n=n_papers,
+                             evidence=render_evidence(evidence), max_ideas=max_ideas or self.max_ideas)
+
+    async def checked(self, drafts: IdeaDrafts, evidence: list[EvidenceItem], prompt: str, *,
+                      max_ideas: int | None = None) -> tuple[list[IdeaDraft], int, list[str]]:
+        """Step 3: code's checks + the near-duplicate merge. Returns (kept ideas, how many dropped, flags)."""
+        kept, flags = check_ideas(drafts.ideas, evidence, prompt, max_ideas or self.max_ideas)
+        dropped = len(drafts.ideas) - len(kept)
+        kept, merged = await self.merge_duplicates(kept)
+        if merged:
+            flags.append(f"{merged} near-duplicate idea(s) merged")
+        return kept, dropped + merged, flags
 
     async def future_work(self, paper_ids: list[int]) -> dict[int, list[str]]:
         """The authors' "future research should ..." sentences, from the discussion / conclusion passages."""

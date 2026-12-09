@@ -1,6 +1,5 @@
 """
 Discovery: topic -> plan -> search every chosen source with every query (in parallel)
--> [search agent: look at the results, search new queries, at most N extra rounds]
 -> [citation chasing: follow the references and citations of the best papers found (snowball.py)]
 -> merge duplicates -> save papers -> link them to the topic.
 
@@ -11,8 +10,9 @@ Business rules that live here:
   - the whole search phase has a deadline; whatever finished by then is used
   - a failing source is reported, never fatal (other sources still count)
   - candidates are sorted so the most-found, most-cited papers come first
-  - the search agent may add rounds, but CODE owns the loop: at most `agent_rounds` extra rounds,
-    stop when it says done or suggests nothing usable, and an agent failure only ends the loop
+  - no extra keyword rounds: a search agent (reworded queries, up to 2 rounds) was removed on 8 Dec 2026,
+    when the 6 dev recall cases found the same gold with and without it (0.61 / 0.61): citation chasing
+    already finds what the reworded queries used to catch
 
 Measured before these rules (topic "thyroid", Europe PMC having a slow day): 82 s in total.
 One shared semaphore let slow Europe PMC calls (up to 56 s) and Semantic Scholar calls waiting
@@ -26,7 +26,7 @@ from dataclasses import dataclass, field
 from app.common.logging import get_logger
 from app.common.progress import Progress, quiet
 from app.common.tracing import annotate, slot, span
-from app.domain.errors import LlmError, QuotaExceededError, SourceError
+from app.domain.errors import SourceError
 from app.domain.schemas import Candidate, DiscoveryResult, PaperRecord, ResearchPlan
 from app.integrations.sources.base import SourceClient
 from app.repositories.paper_repository import PaperRepository
@@ -34,8 +34,7 @@ from app.repositories.session import UnitOfWork
 from app.repositories.topic_repository import TopicRepository
 from app.services.dedupe import merge_records
 from app.services.planning_service import PlanningService
-from app.services.search_agent import CodeSearchAgent, SearchAgent, core_term, new_finds, round_summary
-from app.services.snowball import CitationChaser, exclusion_keys
+from app.services.snowball import CitationChaser, core_term, exclusion_keys
 
 log = get_logger(__name__)
 
@@ -54,30 +53,25 @@ class SearchOutcome:
     records: list[PaperRecord]          # raw results (one per source x query hit)
     candidates: list[Candidate]         # merged and sorted
     errors: list[str]
-    agent_queries: list[str] = field(default_factory=list)   # queries the search agent added
-    agent_rounds: list[dict] = field(default_factory=list)   # what the agent decided each round
     snowball: dict = field(default_factory=dict)             # citation chasing: seeds, new papers, requests
 
     @property
     def queries(self) -> list[str]:
-        """Every query that was run: the plan's, then the agent's (the prefilter ranks by all of them)."""
-        return self.plan.queries + self.agent_queries
+        """Every query that was run (the prefilter ranks by all of them)."""
+        return self.plan.queries
 
 
 class DiscoveryService:
     def __init__(self, sources: dict[str, SourceClient], planner: PlanningService,
                  unit_of_work: UnitOfWork, results_per_query: int = 15,
                  search_timeout_s: float = 20.0, total_budget_s: float = 30.0,
-                 agent: SearchAgent | CodeSearchAgent | None = None, agent_rounds: int = 2,
                  chaser: CitationChaser | None = None):
         self.sources = sources            # {"openalex": OpenAlexClient(...), ...}
         self.planner = planner
         self.unit_of_work = unit_of_work  # opens ONE database transaction
         self.results_per_query = results_per_query
         self.search_timeout_s = search_timeout_s   # time budget for ONE search (one source, one query)
-        self.total_budget_s = total_budget_s       # time budget for the WHOLE search phase (per round)
-        self.agent = agent                         # None = one round only; CodeSearchAgent = no LLM calls
-        self.agent_rounds = agent_rounds           # extra rounds the agent may add at most
+        self.total_budget_s = total_budget_s       # time budget for the WHOLE search phase
         self.chaser = chaser                       # None = no citation chasing
 
     async def search_only(self, topic: str, plan: ResearchPlan | None = None, say: Progress | None = None,
@@ -88,20 +82,16 @@ class DiscoveryService:
         plan = plan or await self.planner.plan(topic)
         source_names = self.choose_sources(plan)
         log.info("plan: field=%s sources=%s queries=%s", plan.field, source_names, plan.queries)
-        with span("search round 1", sources=len(source_names), queries=len(plan.queries)):
+        with span("search", sources=len(source_names), queries=len(plan.queries)):
             records, errors = await self._search_all(source_names, plan.queries)
         outcome = SearchOutcome(plan, source_names, records, sort_candidates(merge_records(records)), errors)
-        if self.agent is not None:
-            say = say or quiet
-            await say(f"round 1: {len(outcome.candidates)} papers from {len(plan.queries)} queries")
-            await self._agent_rounds(outcome, say)
         if self.chaser is not None and "openalex" in self.sources:
             with span("citation chasing"):
                 await self._chase(outcome, exclusion_keys(exclude_seeds or []), say or quiet)
         return outcome
 
     async def _chase(self, outcome: SearchOutcome, exclude: set[str], say: Progress) -> None:
-        """Citation chasing after the keyword rounds; a failure only skips it (updates `outcome`)."""
+        """Citation chasing after the keyword search; a failure only skips it (updates `outcome`)."""
         core = core_term(outcome.queries)
         try:
             found = await asyncio.wait_for(self.chaser.chase(outcome.candidates, outcome.queries, core, exclude),
@@ -118,43 +108,6 @@ class DiscoveryService:
         await say(f"citations: {len(found.seeds)} best papers' references and citing papers, "
                   f"+{len(outcome.candidates) - before} new papers")
 
-    async def _agent_rounds(self, outcome: SearchOutcome, say: Progress) -> None:
-        """The agent loop: review the results -> search its new queries -> repeat (updates `outcome`).
-        Every decision is shown as progress, with its reason (gaps): an agent's work should be visible."""
-        last_round = list(outcome.plan.queries)                   # round 1 was the plan's own search
-        for round_no in range(2, self.agent_rounds + 2):
-            summary = round_summary(outcome.candidates, outcome.queries)
-            titles = [c.paper.title for c in outcome.candidates]
-            try:
-                review = await self.agent.review(outcome.plan.research_brief, summary, titles,
-                                                 limit=self.results_per_query,
-                                                 finds=new_finds(outcome.candidates, last_round),
-                                                 candidates=outcome.candidates)
-            except (LlmError, QuotaExceededError) as e:          # the agent is an extra: never fatal
-                log.warning("search agent failed, keeping the results so far: %s", e)
-                outcome.errors.append(f"search agent: {e}")
-                await say("search agent unavailable: continuing with the papers found so far")
-                return
-            outcome.agent_rounds.append({"round": round_no, "gaps": review.gaps, "done": review.done,
-                                         "new_queries": review.new_queries})
-            log.info("search agent round %d: done=%s new=%s gaps=%s", round_no, review.done,
-                     review.new_queries, review.gaps)
-            if review.done:
-                await say(f"search agent: done, the results cover the topic ({review.gaps})")
-                return
-            await say(f"search agent: {review.gaps}")
-            await say(f"round {round_no}: searching " + ", ".join(f'"{q}"' for q in review.new_queries))
-            before = len(outcome.candidates)
-            with span(f"search round {round_no}", queries=len(review.new_queries)):
-                records, errors = await self._search_all(outcome.sources, review.new_queries)
-            outcome.records += records
-            outcome.errors += errors
-            outcome.agent_queries += review.new_queries
-            last_round = list(review.new_queries)
-            outcome.candidates = sort_candidates(merge_records(outcome.records))
-            outcome.agent_rounds[-1]["new_papers"] = len(outcome.candidates) - before
-            await say(f"round {round_no}: +{len(outcome.candidates) - before} new papers")
-
     async def discover(self, topic: str, user_id: int, say: Progress | None = None) -> DiscoveryResult:
         """Plan, search and save a new topic owned by `user_id`."""
         found = await self.search_only(topic, say=say)
@@ -168,7 +121,6 @@ class DiscoveryService:
             topic_id=topic_id, plan=plan, sources_used=source_names, raw_results=len(records),
             unique_papers=len(candidates), per_source=dict(Counter(r.source for r in records)),
             errors=errors, candidates=candidates, paper_ids=paper_ids,
-            agent_queries=found.agent_queries, agent_rounds=found.agent_rounds,
         )
 
     async def _save(self, topic: str, user_id: int, plan: ResearchPlan, candidates: list) -> tuple[int, list[int]]:

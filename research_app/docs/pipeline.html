@@ -317,7 +317,7 @@ html { scroll-behavior: smooth; }
         <span><i class="sw"></i>Code only (no LLM)</span>
         <span><b class="tick">✓</b> LLM output checked by code: quotes must be in the paper, numbers must match</span>
       </div>
-      <figcaption>Models by task: Plan, Screen and the search agent's optional LLM mode use the default order (Groq → Gemini → OpenRouter); Read and Gaps go to Gemini first, Connect to Groq (waiting up to 60 s for it). Connect and Gaps are skipped when their prompt is the same as last time (<code>llm_cache</code>).</figcaption>
+      <figcaption>Models by task: Plan and Screen use the default order (Groq → Gemini → OpenRouter); Read and Gaps go to Gemini first, Connect to Groq (waiting up to 60 s for it). Connect and Gaps are skipped when their prompt is the same as last time (<code>llm_cache</code>).</figcaption>
     </figure>
 
     <div class="two">
@@ -353,12 +353,13 @@ html { scroll-behavior: smooth; }
       <div class="note">
         <h3>What decides which papers you get</h3>
         <ul>
-          <li><b>Discover</b>: every query goes to every source at once (20 s per search, 30 s per round). Results are merged by DOI, PubMed, arXiv or source id, or a matching title. The search agent then adds up to 2 rounds with queries built from words in the best titles, no LLM.</li>
+          <li><b>Discover</b>: every query goes to every source at once (20 s per search, 30 s for all of them). Results are merged by DOI, PubMed, arXiv or source id, or a matching title. Citation chasing then adds the references and citing works of the best papers. (A search agent that added up to 2 rounds of reworded queries was removed on 8 Dec 2026: the recall eval found the same gold papers without it.)</li>
           <li><b>Screen</b>: each title + abstract is embedded and compared with the brief. Similarity ≥ 0.75 is relevant and &lt; 0.62 is not, with no LLM call. Only the papers in between go to the LLM (batches of 10), which scores relevance 0–10. Screening stops once 3× the shortlist is relevant, or when a round finds few relevant papers.</li>
           <li><b>Trust</b>: code, from the study design (a trial beats a review), retractions and citations.</li>
           <li><b>Score</b>: relevance, trust, citations per year, recency and whether a free PDF exists, weighted and summed.</li>
           <li><b>Diversity</b>: near-duplicate papers push each other down, so the picks cover different angles.</li>
           <li><b>Full text first</b>: the shortlist (your number + 2) is fetched from NCBI PMC, arXiv and Unpaywall, and the final picks prefer papers whose full text could be read. A paper with no free copy is remembered for 24 h (Redis) so it isn't tried again on every run.</li>
+          <li><b>Flow, not stages</b> (on since 8 Dec 2026, <code>FLOW_PIPELINE</code>): each paper goes download → extract → read on its own. A paper certain to be picked is read as soon as its full text is in, while the others still download, so a slow publisher no longer holds up every reading. Abstract-only papers wait for the final pick. On four topics with mostly full texts, the reading step after the downloads fell from 33–46 s to 0–1 s.</li>
         </ul>
       </div>
     </div>
@@ -659,7 +660,7 @@ html { scroll-behavior: smooth; }
         <thead><tr><th>File</th><th>What's in it</th></tr></thead>
         <tbody>
           <tr><td><span class="mono">services/research_service.py</span></td><td><code>research()</code>: the whole run in one function; <code>add_paper()</code>: rating one uploaded PDF.</td></tr>
-          <tr><td><span class="mono">services/discovery_service.py</span></td><td>Planning, searching every source and the search agent's extra rounds.</td></tr>
+          <tr><td><span class="mono">services/discovery_service.py</span></td><td>Planning, searching every source, then citation chasing.</td></tr>
           <tr><td><span class="mono">services/screening_service.py</span></td><td>The embedding gate and LLM screening.</td></tr>
           <tr><td><span class="mono">services/ask_service.py</span></td><td>Asking, streaming and the sentence checks (<code>Checker</code>).</td></tr>
           <tr><td><span class="mono">services/research_agent.py</span></td><td>Ask's Agent mode: the tool loop.</td></tr>

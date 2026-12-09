@@ -35,15 +35,6 @@ class ReportPaper(BaseModel):
     pdf: bool = False                                # ... and it is a PDF ("View PDF"); False: none, or XML
 
 
-class SearchAgentRound(BaseModel):
-    """One extra search round the search agent decided on (saved in the topic's run_stats)."""
-    round: int
-    gaps: str
-    done: bool
-    new_queries: list[str] = Field(default_factory=list)
-    new_papers: int = 0
-
-
 class ResearchReport(BaseModel):
     """The result of the research pipeline, rebuilt from the database (so it is always reproducible)."""
     topic_id: int
@@ -60,7 +51,6 @@ class ResearchReport(BaseModel):
     gaps: EvidenceGaps | None = None
     synthesis_flags: list[str] = Field(default_factory=list)
     ideas: TopicIdeas | None = None                                     # research ideas (made on request)
-    search_agent: list[SearchAgentRound] = Field(default_factory=list)   # old reports / agent off: empty
 
 
 # ---------- Single-paper detail view (step 5.7) ----------

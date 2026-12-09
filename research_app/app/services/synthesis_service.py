@@ -24,6 +24,7 @@ from app.services.connection_service import CONNECT_FAILED, ConnectionService
 from app.services.fulltext_context import PaperText
 from app.services.gap_service import WRITE_UP_FAILED, GapService, paper_facts
 from app.services.quality import apply_quality
+from app.services.synthesis_call import CombinedSynthesis
 from app.services.study_type import checked_design
 from app.services.trust import assess_trust
 
@@ -107,11 +108,12 @@ def needs_analysis(stored: Stored | None, paper: SynthesisInput) -> bool:
 
 class SynthesisService:
     def __init__(self, analyzer: AnalysisService, connector: ConnectionService, gap_finder: GapService,
-                 unit_of_work: UnitOfWork):
+                 unit_of_work: UnitOfWork, combined: CombinedSynthesis | None = None):
         self.analyzer = analyzer
         self.connector = connector
         self.gap_finder = gap_finder
         self.unit_of_work = unit_of_work
+        self.combined = combined          # SYNTHESIS_ONE_CALL: connections + gap write-up in one call (else None)
 
     async def run(self, topic_id: int, brief: str, field_name: FieldFamily, papers: list[SynthesisInput], *,
                   refresh: bool = False, progress: Progress | None = None, keep_stored: bool = False) -> list[str]:
@@ -127,20 +129,31 @@ class SynthesisService:
         async with self.unit_of_work() as session:
             previous = await TopicRepository(session).get_synthesis(topic_id)
         cached = {} if refresh else stored_llm_cache(previous)
-        await say("connecting the papers...")
-        with span("connections"):
-            connections, connection_flags, connect_entry = await self.connector.connect_reusing(
-                brief, [(p.paper_id, p.label, design_of(p, analyses[p.paper_id]), analyses[p.paper_id])
-                        for p in analysed], cached.get("connect"))
-        await say("finding gaps in the evidence...")
-        with span("gaps"):
-            gaps, gaps_entry = await self.gap_finder.find_reusing(
-                brief, [paper_facts(p.label, design_of(p, analyses[p.paper_id]), analyses[p.paper_id],
-                                    p.limitations) for p in analysed],
-                field_name, cached.get("gaps"))
-        reused = [label for purpose, label, entry in (("connect", "connections", connect_entry),
-                                                      ("gaps", "gap write-up", gaps_entry))
-                  if entry is not None and entry["key"] == (cached.get(purpose) or {}).get("key")]
+        inputs = [(p.paper_id, p.label, design_of(p, analyses[p.paper_id]), analyses[p.paper_id]) for p in analysed]
+        facts = [paper_facts(p.label, design_of(p, analyses[p.paper_id]), analyses[p.paper_id], p.limitations)
+                 for p in analysed]
+        combined = None
+        if self.combined is not None:                 # SYNTHESIS_ONE_CALL: both tasks in one call (synthesis_call.py)
+            await say("connecting the papers and finding gaps in the evidence...")
+            with span("connections + gaps"):
+                combined = await self.combined.run(brief, inputs, facts, field_name, cached.get("synthesis"))
+        entries: dict[str, dict | None] = {}
+        if combined is not None:
+            connections, connection_flags, gaps = combined.connections, combined.connection_flags, combined.gaps
+            entries["synthesis"] = combined.entry
+            reused = ["connections and gap write-up"] if combined.reused else []
+        else:                                         # the separate calls (also when only one task needs a call)
+            await say("connecting the papers...")
+            with span("connections"):
+                connections, connection_flags, entries["connect"] = await self.connector.connect_reusing(
+                    brief, inputs, cached.get("connect"))
+            await say("finding gaps in the evidence...")
+            with span("gaps"):
+                gaps, entries["gaps"] = await self.gap_finder.find_reusing(brief, facts, field_name,
+                                                                           cached.get("gaps"))
+            reused = [label for purpose, label in (("connect", "connections"), ("gaps", "gap write-up"))
+                      if entries[purpose] is not None
+                      and entries[purpose]["key"] == (cached.get(purpose) or {}).get("key")]
         if reused:
             await say(f"{' and '.join(reused)}: same papers and claims as the last run, reused (no LLM call)")
 
@@ -148,8 +161,7 @@ class SynthesisService:
 
         flags = warnings + connection_flags
         # entries are keyed by their exact prompt, so an older entry kept next to a newer result is never misused
-        llm_cache = stored_llm_cache(previous) | {k: v for k, v in (("connect", connect_entry),
-                                                                    ("gaps", gaps_entry)) if v is not None}
+        llm_cache = stored_llm_cache(previous) | {k: v for k, v in entries.items() if v is not None}
         async with self.unit_of_work() as session:
             await TopicRepository(session).save_synthesis(
                 topic_id, connections=[c.model_dump(mode="json") for c in connections],

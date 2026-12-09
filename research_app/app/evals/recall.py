@@ -466,9 +466,7 @@ async def search_recall(cases: list[EvalCase], services: Services) -> SuiteResul
     ndcgs: list[float] = []
     by_split: dict[str, Counter] = {}          # dev vs HOLDOUT recall, reported apart when a run has both
     gate_before = dict(getattr(services.screener, "gate_counts", {}))
-    agent = type(getattr(services.discovery, "agent", None)).__name__ if getattr(services.discovery, "agent", None) else "off"
-    details.append(f"search agent: {agent} ({getattr(services.discovery, 'agent_rounds', 0)} extra rounds at most) · "
-                   f"prefilter keeps {s.prefilter_keep} · screening {s.screen_first} then {s.screen_step} at a time, "
+    details.append(f"prefilter keeps {s.prefilter_keep} · screening {s.screen_first} then {s.screen_step} at a time, "
                    f"stops at {s.screen_enough_factor}x the shortlist relevant or a round under {s.screen_min_yield:.0%} · "
                    + (f"ranking words + {s.semantic_rank_weight} x brief similarity (best {s.semantic_rank_pool} by words "
                       "embedded)" if semantic_rank_options(s) else "ranking by words only"))
@@ -492,9 +490,6 @@ async def search_recall(cases: list[EvalCase], services: Services) -> SuiteResul
             details.append(f"{case.name} · plan pinned to the case file: {outcome.plan.queries}")
         if services.replan:
             details.append(f"{case.name} · queries: {outcome.plan.queries}")
-        for r in outcome.agent_rounds:
-            details.append(f"{case.name} · agent round {r['round']}: done={r['done']} "
-                           f"new={r['new_queries']} (+{r.get('new_papers', 0)} papers) · gaps: {r['gaps']}")
         ranking = await rank_screening_order(services.screener, outcome, s)     # as research does
         kept = ranking.kept[:s.prefilter_keep]
         details.append(f"{case.name} · ranking: {'words + brief similarity' if ranking.semantic else 'words'}"
@@ -539,7 +534,7 @@ async def search_recall(cases: list[EvalCase], services: Services) -> SuiteResul
                       q_rcts=quality["rcts"])
         ndcgs.append(quality["ndcg"])
         totals.update(gold=len(gold), candidates=len(outcome.candidates), source_errors=len(outcome.errors),
-                      agent_queries=len(outcome.agent_queries), screened_papers=screened, relevant_papers=relevant)
+                      screened_papers=screened, relevant_papers=relevant)
         totals.update(counts)
         by_split.setdefault("holdout" if case.holdout else "dev", Counter()).update(gold=len(gold), **counts)
         totals.update(labelled_screening(case, papers, screenings))
@@ -563,7 +558,7 @@ async def search_recall(cases: list[EvalCase], services: Services) -> SuiteResul
                     "screen_labelled": float(totals["labelled"]),
                     "screen_precision_labelled": share(totals["tp"], totals["tp"] + totals["fp"]),
                     "screen_recall_labelled": share(totals["tp"], totals["tp"] + totals["fn"]),
-                    "source_errors": float(totals["source_errors"]), "agent_queries": float(totals["agent_queries"]),
+                    "source_errors": float(totals["source_errors"]),
                     "embedded_for_ranking": float(totals["embedded"]),
                     # quality of the final 10 (1 Dec 2026): see selection_quality
                     "selected_gold": float(totals["q_gold"]), "selected_best_possible": float(totals["q_best"]),

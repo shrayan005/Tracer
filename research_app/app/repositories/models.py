@@ -34,6 +34,7 @@ class User(TimestampMixin, Base):
     email: Mapped[str] = mapped_column(String(320), unique=True)     # 320 = the longest valid email
     display_name: Mapped[str | None] = mapped_column(String(200))
     password_hash: Mapped[str | None] = mapped_column(String(255))   # argon2; None = can't log in (yet)
+    google_sub: Mapped[str | None] = mapped_column(String(255), unique=True)   # Google login: the account's id
     is_active: Mapped[bool] = mapped_column(default=True, server_default="true")   # False = locked out
 
 

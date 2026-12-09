@@ -29,6 +29,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/llm/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Llm Status
+         * @description Each LLM provider: ok, or blocked by the circuit breaker (a daily limit, a per-minute limit, a rejected
+         *     key or model) and when it is free again. Login needed; no provider error text. Reads Redis only (no LLM
+         *     call), so polling it costs nothing.
+         */
+        get: operations["llm_status_api_llm_status_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/auth/register": {
         parameters: {
             query?: never;
@@ -102,6 +124,67 @@ export interface paths {
          * @description Who is logged in (401 if nobody). The React app calls this on start.
          */
         get: operations["me_api_auth_me_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/auth/providers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Providers
+         * @description What the login page may offer (no login needed): the Google button, and sign-up.
+         */
+        get: operations["providers_api_auth_providers_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/auth/google/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Google Start
+         * @description Send the browser to Google's account picker. `next`: the web app page to open after the login.
+         */
+        get: operations["google_start_api_auth_google_start_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/auth/google/callback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Google Callback
+         * @description Google sends the browser here. Logged in -> the session cookie + the page from `next`; else the login page
+         *     with ?error=<code>.
+         */
+        get: operations["google_callback_api_auth_google_callback_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1007,6 +1090,16 @@ export interface components {
             question: components["schemas"]["ChatMessageInfo"];
             answer: components["schemas"]["ChatMessageInfo"];
         };
+        /**
+         * AuthProviders
+         * @description What the login page may offer: the Google button only when Google login is set up (9 Dec 2026).
+         */
+        AuthProviders: {
+            /** Google */
+            google: boolean;
+            /** Registration Open */
+            registration_open: boolean;
+        };
         /** ChatInfo */
         ChatInfo: {
             /** Id */
@@ -1522,7 +1615,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "gap" | "limitation" | "disagreement" | "single_study" | "future_work";
+            kind: "gap" | "limitation" | "disagreement" | "agreement" | "single_study" | "future_work";
             /** Text */
             text: string;
             /** Papers */
@@ -1806,7 +1899,7 @@ export interface components {
              * Field Family
              * @enum {string}
              */
-            field_family: "biomedical" | "sport_biomechanics" | "cs" | "physics_math" | "general";
+            field_family: "biomedical" | "sport_biomechanics" | "cs" | "physics_math" | "social_science" | "general";
             /** N Papers */
             n_papers: number;
             paper: components["schemas"]["ReportPaper"];
@@ -1971,6 +2064,32 @@ export interface components {
             chunk_ids?: number[];
         };
         /**
+         * ProviderStatus
+         * @description One LLM provider as the circuit breaker sees it (GET /api/llm/status). No provider error text.
+         */
+        ProviderStatus: {
+            /** Provider */
+            provider: string;
+            /** Model */
+            model: string;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "ok" | "blocked";
+            /** Kind */
+            kind?: ("minute" | "day" | "dead" | "busy") | null;
+            /**
+             * Seconds Left
+             * @default 0
+             */
+            seconds_left: number;
+            /** Until */
+            until?: string | null;
+            /** Message */
+            message: string;
+        };
+        /**
          * ProviderUsage
          * @description One LLM provider's share of a user's calls today: which provider did the work, and which one fails.
          */
@@ -2112,7 +2231,7 @@ export interface components {
              * @description the study design that best answers the question
              * @enum {string}
              */
-            design: "randomized_trial" | "crossover_trial" | "cohort" | "cross_sectional" | "lab_experiment" | "systematic_review" | "meta_analysis" | "benchmark" | "qualitative" | "other";
+            design: "randomized_trial" | "crossover_trial" | "cohort" | "cross_sectional" | "lab_experiment" | "systematic_review" | "meta_analysis" | "benchmark" | "qualitative" | "time_series" | "policy_analysis" | "other";
             /**
              * Why
              * @description 1-2 sentences: which evidence items make this study needed
@@ -2186,7 +2305,7 @@ export interface components {
              * Field Family
              * @enum {string}
              */
-            field_family: "biomedical" | "sport_biomechanics" | "cs" | "physics_math" | "general";
+            field_family: "biomedical" | "sport_biomechanics" | "cs" | "physics_math" | "social_science" | "general";
             /** Sources Used */
             sources_used: string[];
             /** Counts */
@@ -2207,8 +2326,6 @@ export interface components {
             /** Synthesis Flags */
             synthesis_flags?: string[];
             ideas?: components["schemas"]["TopicIdeas"] | null;
-            /** Search Agent */
-            search_agent?: components["schemas"]["SearchAgentRound"][];
         };
         /**
          * ResearchRequest
@@ -2239,25 +2356,6 @@ export interface components {
             source?: string | null;
             /** Note */
             note: string;
-        };
-        /**
-         * SearchAgentRound
-         * @description One extra search round the search agent decided on (saved in the topic's run_stats).
-         */
-        SearchAgentRound: {
-            /** Round */
-            round: number;
-            /** Gaps */
-            gaps: string;
-            /** Done */
-            done: boolean;
-            /** New Queries */
-            new_queries?: string[];
-            /**
-             * New Papers
-             * @default 0
-             */
-            new_papers: number;
         };
         /**
          * SearchHit
@@ -2598,6 +2696,26 @@ export interface operations {
             };
         };
     };
+    llm_status_api_llm_status_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProviderStatus"][];
+                };
+            };
+        };
+    };
     register_api_auth_register_post: {
         parameters: {
             query?: never;
@@ -2698,6 +2816,86 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UserInfo"];
+                };
+            };
+        };
+    };
+    providers_api_auth_providers_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthProviders"];
+                };
+            };
+        };
+    };
+    google_start_api_auth_google_start_get: {
+        parameters: {
+            query?: {
+                next?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            302: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    google_callback_api_auth_google_callback_get: {
+        parameters: {
+            query?: {
+                code?: string | null;
+                state?: string | null;
+                error?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            302: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

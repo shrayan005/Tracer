@@ -11,6 +11,7 @@ x-backend: &backend
   environment:
     DATABASE_URL: postgresql+psycopg://tracer:${POSTGRES_PASSWORD:-tracer}@db:5432/tracer
     REDIS_URL: redis://redis:6379/0
+    WEB_BASE_URL: http://localhost:${WEB_PORT:-8080}   # Google login comes back to <this>/api/auth/google/callback
   volumes:
     - ./research_app/data:/app/data          # PDFs (data/files) + local models (data/models): kept outside the image
   restart: unless-stopped

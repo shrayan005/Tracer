@@ -1,9 +1,9 @@
 import { Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { AppLayout } from "./layout/AppLayout";
+import { AuthPage } from "./pages/AuthPage";
 import { ConnectedAppsPage } from "./pages/ConnectedAppsPage";
 import { LandingPage } from "./pages/LandingPage";
 import { LibraryPage } from "./pages/LibraryPage";
-import { LoginPage } from "./pages/LoginPage";
 import { NewResearchPage } from "./pages/NewResearchPage";
 import { NotFoundPage } from "./pages/NotFoundPage";
 import { SearchPage } from "./pages/SearchPage";
@@ -13,7 +13,8 @@ export function App() {
   return (
     <Routes>
       <Route path="/" element={<LandingPage />} />
-      <Route path="/login" element={<LoginPage />} />
+      <Route path="/login" element={<AuthPage mode="login" />} />
+      <Route path="/signup" element={<AuthPage mode="signup" />} />
       <Route path="/app" element={<AppLayout />}>
         <Route index element={<LibraryPage />} />
         <Route path="new" element={<NewResearchPage />} />

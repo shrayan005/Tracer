@@ -23,6 +23,7 @@ from app.domain.reports import ResearchReport
 MAX_SINGLE = 5            # single-study results listed (from the most trusted papers)
 MAX_FUTURE = 8            # authors' future-work sentences listed
 FUTURE_PER_PAPER = 2
+DIRECTIONAL = ("increase", "decrease", "association")
 FUTURE_SECTIONS = ("discussion", "conclusion", "limitations")
 
 # Sentences in which authors say what research should come next. Measured on the 2 draft-eval topics (4 Dec 2026).
@@ -33,7 +34,12 @@ FUTURE = re.compile(
     r"|warrants? (further|more|additional)"
     r"|remains? (unclear|unknown|to be (determined|established|elucidated|investigated))"
     r"|(more|additional|larger|longer)[- ](term )?(research|studies|trials|samples)"
-    r"|is (still )?(needed|warranted) to)\b",
+    r"|is (still )?(needed|warranted) to"
+    # policy papers phrase it as recommendations (9 Dec 2026: the "Treaty of Trade: avenues for amendments" paper,
+    # topic 7, gave no [F] item although it is a list of proposals)
+    r"|(we|this (paper|study|article|report)) (recommends?|proposes?|suggests?) (that|to|the)"
+    r"|it is (recommended|suggested|proposed) that"
+    r"|(should|must|needs? to) be (amended|revised|reformed|renegotiated|reviewed|updated|simplified|harmoni[sz]ed))\b",
     re.IGNORECASE)
 SENTENCE_END = re.compile(r"(?<=[.!?])\s+(?=[A-Z(\[])")
 MIN_SENTENCE, MAX_SENTENCE = 40, 400
@@ -53,8 +59,19 @@ def future_sentences(texts: list[str], limit: int = FUTURE_PER_PAPER) -> list[st
     return found
 
 
-def _claim_text(label: str, claim) -> str:
+REVIEW_NAMES = {"meta_analysis": "a meta-analysis", "systematic_review": "a systematic review",
+                "narrative_review": "a review"}
+
+
+def _claim_text(label: str, claim, study_type: str = "") -> str:
     size = f", {claim.magnitude}" if claim.magnitude else ""
+    if claim.direction == "other":                 # a descriptive finding: no direction to show
+        return f"Only {label} reports this about {claim.factor}: {claim.outcome} ({claim.population}{size})."
+    # a review's result pools many studies (9 Dec 2026 sweep, vitamin D: "Only (Beaudart et al., 2014) tested this
+    # ... in 5615 individuals" was a meta-analysis, and an idea proposed one more trial to "replicate" it)
+    if review := REVIEW_NAMES.get(study_type):
+        return (f"Only {label} ({review} of other studies) reports this: {claim.factor} -> {claim.outcome} in "
+                f"{claim.population} ({claim.direction}{size}).")
     return (f"Only {label} tested this: {claim.factor} -> {claim.outcome} in {claim.population} "
             f"({claim.direction}{size}).")
 
@@ -88,18 +105,33 @@ def build_evidence(report: ResearchReport, future: dict[int, list[str]] | None =
             text=f"Papers {word} on: {connection.question}{finding}.{reason}",
             papers=sorted({m.paper for m in connection.members})))
 
+    # questions several papers answer the SAME way (9 Dec 2026): what a meta-analysis pools. Before, agree groups were
+    # left out, so on Docker topic 8 (three remittance -> consumption estimates agreeing) a pooling idea had nothing
+    # to cite and kind_check would have downgraded a sound meta-analysis.
+    n = 0
+    for connection in report.connections:
+        papers = sorted({m.paper for m in connection.members})
+        if connection.relation != "agree" or len(papers) < 2:
+            continue
+        n += 1
+        finding = f" ({connection.finding})" if connection.finding else ""
+        items.append(EvidenceItem(id=f"A{n}", kind="agreement", papers=papers,
+                                  text=f"{len(papers)} papers agree on: {connection.question}{finding}."))
+
     # results in no connection group, from the most trusted papers first: "only one study says so"
     grouped = {(m.paper, m.claim) for c in report.connections for m in c.members}
     singles = []
     for p in sorted(report.papers, key=lambda p: (-p.trust.level, p.rank)):
         if p.analysis is None:
             continue
-        for index, claim in enumerate(p.analysis.analysis.claims):
-            if (p.paper_id, index) not in grouped and claim.direction in ("increase", "decrease", "association"):
-                singles.append((p, claim))
-                break                                   # one per paper: spread over papers
+        # any direction (9 Dec 2026): a descriptive finding ("other") or a null result ("no difference") only one
+        # paper reports is as worth repeating as a rise or fall; a paper's directional result is still picked first
+        ungrouped = [c for i, c in enumerate(p.analysis.analysis.claims) if (p.paper_id, i) not in grouped]
+        ungrouped.sort(key=lambda c: c.direction not in DIRECTIONAL)          # stable: the paper's order otherwise
+        if ungrouped:
+            singles.append((p, ungrouped[0]))           # one per paper: spread over papers
     for i, (p, claim) in enumerate(singles[:MAX_SINGLE], 1):
-        items.append(EvidenceItem(id=f"R{i}", kind="single_study", text=_claim_text(p.in_text, claim),
+        items.append(EvidenceItem(id=f"R{i}", kind="single_study", text=_claim_text(p.in_text, claim, p.study_type),
                                   papers=[p.paper_id], quote=claim.quote))
 
     n = 0
@@ -117,7 +149,9 @@ def build_evidence(report: ResearchReport, future: dict[int, list[str]] | None =
 def render_evidence(items: list[EvidenceItem]) -> str:
     """The evidence list as the prompt shows it: one line per item, grouped by kind."""
     titles = {"gap": "Gaps counted across the papers", "limitation": "Limitations the authors admit",
-              "disagreement": "Where the papers disagree", "single_study": "Results only one paper reports",
+              "disagreement": "Where the papers disagree",
+              "agreement": "Questions several papers answer the same way (results that could be pooled)",
+              "single_study": "Results only one paper reports",
               "future_work": "What the authors say future research should do"}
     lines: list[str] = []
     for kind, title in titles.items():

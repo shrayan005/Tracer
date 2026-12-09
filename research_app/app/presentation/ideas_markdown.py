@@ -29,6 +29,7 @@ def render_ideas(report: ResearchReport) -> str:
                 f"**Why:** {idea.why}", "", "**Builds on:**", ""]
         out += [f"- [{eid}] {evidence[eid].text}" for eid in idea.based_on if eid in evidence]
         out.append("")
+        out += [f"> **Check:** {f}\n" for f in idea.flags if not f.startswith("similar-work")]
         if idea.possibly_done:
             out += ["> **Possibly already done:** a published paper looks very close to this study. Read it first.", ""]
         if idea.similar:

@@ -28,6 +28,11 @@ QUALITY_POINTS: dict[str, dict[str, float]] = {
     "cs":                 {"control_group": 1, "statistics_reported": 1, "data_available": 2,
                            "conflicts_declared": 0.5},
     "physics_math":       {"statistics_reported": 1, "data_available": 1, "conflicts_declared": 0.5},
+    # economics and social science: remittances or policies are not randomised or blinded, and results are regression
+    # coefficients, not Cohen's d, so those items are left out; a comparison group (e.g. non-recipient households)
+    # counts half. Added 9 Dec 2026 after Docker topic 8 (household-survey econometrics scored on blinding).
+    "social_science":     {"control_group": 0.5, "statistics_reported": 1, "sample": 1, "data_available": 1,
+                           "conflicts_declared": 0.5},
 }
 NAMES = {"control_group": "control group", "randomized": "randomised", "blinded": "blinded",
          "statistics_reported": "statistics", "effect_sizes": "effect sizes", "sample": "sample size",

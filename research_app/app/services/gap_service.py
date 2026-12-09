@@ -4,12 +4,13 @@ Shared limitations and research gaps (step 5.4).
 Strict division of labour:
   code COUNTS    designs, sexes, sample sizes, durations, how often each quality item is present
   code FINDS     gaps with explicit rules (policy as data: GAP_RULES) and groups the authors' own
-                 stated limitations by theme (THEMES)
+                 stated limitations by theme (THEMES_BY_FIELD)
   LLM WRITES     a short summary + suggested next studies from those facts ONLY
   code CHECKS    every number in the write-up must appear in the counted facts; if the check fails or
                  the call fails, the report still shows the code's bullet points
 """
 
+import re
 import statistics
 from collections import Counter
 from dataclasses import dataclass, field
@@ -61,10 +62,20 @@ class Profile:
     randomized_controlled: int = 0  # labelled a randomised trial, OR quoted as randomised AND controlled
 
 
+# Papers with no data or statistics of their own: shared data, tests and effect sizes are not questions for them.
+# Measured 9 Dec 2026 (sweep topic "legal status of AI-generated works under copyright law": 9 of 10 papers are
+# doctrinal legal analyses): the only gap was "No study shares its data or code", and the ideas then proposed an
+# "Open Science Framework for AI Copyright Research Data".
+NO_DATA_DESIGNS = ("theoretical", "narrative_review")
+DATA_FACTS = ("statistics_reported", "effect_sizes", "data_available")
+
+
 def profile(papers: list[PaperFacts]) -> Profile:
     fact_yes, fact_applicable = Counter(), Counter()
     for p in papers:
         for name, value in p.facts.items():
+            if name in DATA_FACTS and p.study_type in NO_DATA_DESIGNS:
+                continue
             if value != "not applicable":
                 fact_applicable[name] += 1
                 fact_yes[name] += value == "yes"
@@ -164,6 +175,33 @@ _statistics = _rare("statistics_reported", "No study reports statistical tests (
 
 PARTICIPANT_RULES = [_no_trials, _no_reviews, _small_samples, _one_sex, _sex_unreported, _short,
                      _blinded, _effect_sizes, _data, _control]
+
+
+def _people_only(rule):
+    """A rule about studies OF PEOPLE, asked only when most papers have participants."""
+    def gated(pr: Profile) -> str | None:
+        return rule(pr) if _mostly_people(pr) else None
+    return gated
+
+
+# "general" = psychology, education, everything else (social science has its own rules below; a topic only lands here
+# when its field name has no social-science word). Psychology studies people (the gates pass); trade statistics,
+# policy and history papers do not. Measured 9 Dec 2026 (Docker topic 7, "india nepal trade
+# relationship", 10 papers, none with participants): "No study reports effect sizes" (Cohen's d) was one of its 3
+# gaps and became an idea's evidence.
+# _short too (9 Dec 2026 sweep, "urban heat island mitigation with green roofs", no participants): "Mostly short
+# studies: 1 single-session and 3 under 3 months" counted simulation periods, and an idea became a "long-term"
+# randomised trial of the climate.
+GENERAL_RULES = [_no_trials, _no_reviews, _small_samples, _one_sex, _sex_unreported, _people_only(_short),
+                 _people_only(_blinded), _people_only(_effect_sizes), _data, _people_only(_control)]
+# Economics, politics, law, history ...: the gate above is not enough, because household surveys DO have people (sex
+# "mixed" or "not reported"). Measured 9 Dec 2026 (Docker topic 8, remittances and household consumption in Nepal,
+# field "economics" run as "general"): the gaps were "No randomised controlled trial", "No study reports blinding",
+# "5 studies do not report the participants' sex", "A control group in only 2 of 8 studies" and "Effect sizes
+# reported in only 1 of 9 studies", and the write-up then suggested randomising remittances. Only pooling and shared
+# data apply across the family: samples are thousands of households, and "statistical tests" is noise for law or
+# history papers.
+SOCIAL_SCIENCE_RULES = [_no_reviews, _data]
 # Policy as data, per field family (like trust.py and quality.py). Trials, sex, blinding and control groups are
 # questions about studies OF PEOPLE: for ML benchmark papers they are noise (measured 26 Nov 2026, topic 702: five
 # CS papers got "No randomised controlled trial", "No study has a control group", "3 studies do not report the
@@ -172,7 +210,8 @@ PARTICIPANT_RULES = [_no_trials, _no_reviews, _small_samples, _one_sex, _sex_unr
 GAP_RULES: dict[str, list] = {
     "biomedical": PARTICIPANT_RULES,
     "sport_biomechanics": PARTICIPANT_RULES,
-    "general": PARTICIPANT_RULES,
+    "general": GENERAL_RULES,
+    "social_science": SOCIAL_SCIENCE_RULES,
     "cs": [_no_reviews, _data, _statistics],
     "physics_math": [_data, _statistics],
 }
@@ -191,23 +230,52 @@ def find_notes(pr: Profile) -> list[str]:
 
 # ---------- shared limitations: the authors' own words, grouped by theme (code) ----------
 
-THEMES: dict[str, tuple[str, ...]] = {
-    "small sample": ("sample size", "small sample", "number of participants", "few participants", "small number"),
-    "one sex / narrow population": ("only men", "only women", "male", "female", "untrained", "trained",
-                                    "young", "generali", "population"),
-    "short duration / acute only": ("short", "acute", "long-term", "longer", "duration", "weeks"),
-    "measurement method": ("emg", "electrode", "crosstalk", "ultrasound", "measure", "signal"),
-    "not all muscles or heads studied": ("head", "other muscle", "only the", "not evaluated", "not assessed"),
+# Theme -> pattern, matched at word starts (policy as data, per field family like GAP_RULES).
+# Measured 9 Dec 2026 (Docker topic 11, "transformers", cs): two ViT papers were shown as sharing "one sex / narrow
+# population". Plain substrings matched "generali" in "plan to generalize this idea to non-image domains" (future
+# work) and "may not generalize beyond the scale we have studied". "trained" also matched "pre-trained", "head"
+# "multi-head", "male" "female"/"normalize". So: word starts, generalisability is its own theme, future plans are
+# not limitations, and the people themes (sex, muscles, EMG) are only asked of fields that study people.
+GENERALISE = r"\bgenerali[sz]"
+PEOPLE_THEMES: dict[str, str] = {
+    "small sample": r"\bsample size|\bsmall sample|\bnumber of participants|\bfew participants|\bsmall number",
+    "one sex / narrow population": r"\bonly (?:men|women|males|females)\b|\b(?:males?|females?|men|women)\b|"
+                                   r"\buntrained\b|\btrained (?:participants|athletes|individuals|subjects|men|women)|"
+                                   r"\b(?:young|older|elderly)\b|\bpopulation",
+    "may not generalise": GENERALISE,
+    "short duration / acute only": r"\bshort[- ](?:term|duration|period|intervention|follow)|\bacute\b|"
+                                   r"\blong[- ]term\b|\bduration\b|\bweeks?\b",
+    "measurement method": r"\bemg\b|\belectrode|\bcrosstalk|\bultrasound|\bmeasure|\bsignal",
+    "not all muscles or heads studied": r"\bheads?\b|\bother muscles?\b|\bonly the\b|\bnot evaluated|\bnot assessed",
 }
+DATA_THEMES: dict[str, str] = {        # benchmarks, models, econometrics, law: no participants to be narrow
+    "may not generalise": GENERALISE,
+    "limited or unavailable data": r"\bproprietary|\bnot (?:publicly )?available|\bsmall (?:dataset|sample)|"
+                                   r"\blimited data|\bsample size",
+}
+THEMES_BY_FIELD: dict[str, dict[str, str]] = {"cs": DATA_THEMES, "physics_math": DATA_THEMES,
+                                              "social_science": DATA_THEMES}
+FUTURE_PLAN = re.compile(r"\b(?:in )?future work\b|\bwe (?:plan|intend|hope) to\b", re.IGNORECASE)
 
 
-def shared_limitations(papers: list[PaperFacts]) -> list[SharedLimitation]:
+def themes_for(papers: list[PaperFacts], field: str) -> dict[str, str]:
+    """The field's themes; a "general" topic whose papers mostly have no participants (climate models, archaeology)
+    gets the data themes, not "one sex / narrow population" for a paper that mentions a city's population."""
+    if field in THEMES_BY_FIELD:
+        return THEMES_BY_FIELD[field]
+    if field == "general" and papers and not _mostly_people(profile(papers)):
+        return DATA_THEMES
+    return PEOPLE_THEMES
+
+
+def shared_limitations(papers: list[PaperFacts], field: str = "general") -> list[SharedLimitation]:
     """Themes that the authors of at least 2 papers admit, most common first."""
+    themes = {t: re.compile(p, re.IGNORECASE) for t, p in themes_for(papers, field).items()}
     by_theme: dict[str, list[str]] = {}
     for p in papers:
-        text = " ".join(p.limitations).lower()
-        for theme, words in THEMES.items():
-            if any(w in text for w in words):
+        text = " ".join(lim for lim in p.limitations if not FUTURE_PLAN.search(lim))   # a plan is not a limitation
+        for theme, pattern in themes.items():
+            if pattern.search(text):
                 by_theme.setdefault(theme, []).append(p.label)
     shared = [SharedLimitation(theme=t, papers=labels) for t, labels in by_theme.items() if len(labels) >= 2]
     return sorted(shared, key=lambda s: -len(s.papers))
@@ -254,18 +322,9 @@ class GapService:
         """find(), but skips the write-up call when `reuse` (an earlier run's cache entry) was made from exactly the
         same prompt (same brief, counted gaps and shared limitations) and model. Only the model's raw write-up is
         reused; the number checks run again. Returns (gaps, the cache entry to store, or None)."""
-        counts = profile(papers)
-        gaps = find_gaps(counts, field)
-        shared = shared_limitations(papers)
-        stating = sum(bool(p.limitations) for p in papers)
-        result = EvidenceGaps(n_papers=len(papers), gaps=gaps, notes=find_notes(counts), shared_limitations=shared,
-                              papers_with_limitations=stating)
-        if not gaps and not shared:
+        result, prompt = prepare_gaps(brief, papers, field)
+        if prompt is None:
             return result, None
-        limits = "\n".join(f"- {s.theme} ({len(s.papers)} papers)" for s in shared) or \
-            f"- none shared by 2 or more papers ({stating} of {len(papers)} papers state any limitations)"
-        prompt = WRITE_PROMPT.format(brief=brief, n=len(papers), limits=limits,
-                                     gaps="\n".join(f"- {g}" for g in gaps) or "- none found")
         messages = [{"role": "user", "content": prompt}]
         routed = self.gateway.providers_for("gaps")[0]
         key = cache_key(GAPS_VERSION, routed.name, routed.model, messages, GapWriteUp)
@@ -281,20 +340,44 @@ class GapService:
                 result.flags.append(WRITE_UP_FAILED)
                 return result, None
         # the write-up is plain prose from counted facts (any provider will do), and it is checked below either way
-        entry = {"key": key, "output": write_up.model_dump(mode="json")}
-        # the summary describes the evidence: every number must be a counted one, or it is dropped
-        invented = numbers_missing([write_up.summary], prompt)
-        if invented:
-            result.flags.append(f"written summary dropped: it used numbers not in the counted facts "
-                                f"({', '.join(invented)})")
+        if not finish_gaps(result, write_up, prompt):
             return result, None                     # ask again next time: a new write-up may pass
-        # suggested studies are proposals, not facts: drop only a suggestion that slips in an uncounted number
-        studies = []
-        for study in write_up.next_studies:
-            if extra := numbers_missing([study], prompt):
-                result.flags.append(f"suggested study dropped (uses numbers not in the counted facts: "
-                                    f"{', '.join(extra)}): {study[:80]}")
-            else:
-                studies.append(study)
-        result.write_up = GapWriteUp(summary=write_up.summary, next_studies=studies)
-        return result, entry
+        return result, {"key": key, "output": write_up.model_dump(mode="json")}
+
+
+def prepare_gaps(brief: str, papers: list[PaperFacts], field: str = "general") -> tuple[EvidenceGaps, str | None]:
+    """The counted gaps (code), and the write-up prompt, or None when there is nothing to write up (no LLM call)."""
+    counts = profile(papers)
+    gaps = find_gaps(counts, field)
+    shared = shared_limitations(papers, field)
+    stating = sum(bool(p.limitations) for p in papers)
+    result = EvidenceGaps(n_papers=len(papers), gaps=gaps, notes=find_notes(counts), shared_limitations=shared,
+                          papers_with_limitations=stating)
+    if not gaps and not shared:
+        return result, None
+    limits = "\n".join(f"- {s.theme} ({len(s.papers)} papers)" for s in shared) or \
+        f"- none shared by 2 or more papers ({stating} of {len(papers)} papers state any limitations)"
+    prompt = WRITE_PROMPT.format(brief=brief, n=len(papers), limits=limits,
+                                 gaps="\n".join(f"- {g}" for g in gaps) or "- none found")
+    return result, prompt
+
+
+def finish_gaps(result: EvidenceGaps, write_up: GapWriteUp, facts: str) -> bool:
+    """The number checks on a write-up, against `facts`: the gaps prompt ALONE (inside a combined prompt the
+    claims' numbers would let an invented number pass). Sets result.write_up; False = the summary was dropped."""
+    # the summary describes the evidence: every number must be a counted one, or it is dropped
+    invented = numbers_missing([write_up.summary], facts)
+    if invented:
+        result.flags.append(f"written summary dropped: it used numbers not in the counted facts "
+                            f"({', '.join(invented)})")
+        return False
+    # suggested studies are proposals, not facts: drop only a suggestion that slips in an uncounted number
+    studies = []
+    for study in write_up.next_studies:
+        if extra := numbers_missing([study], facts):
+            result.flags.append(f"suggested study dropped (uses numbers not in the counted facts: "
+                                f"{', '.join(extra)}): {study[:80]}")
+        else:
+            studies.append(study)
+    result.write_up = GapWriteUp(summary=write_up.summary, next_studies=studies)
+    return True

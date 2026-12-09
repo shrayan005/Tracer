@@ -153,6 +153,14 @@ class GapWriteUp(BaseModel):
                                     description="concrete study ideas that would fill these gaps")
 
 
+class SynthesisAnswer(BaseModel):
+    """Connections + the gap write-up from ONE call (SYNTHESIS_ONE_CALL): the two answers side by side; code checks
+    each exactly as it checks the separate calls' answers."""
+    gaps: GapWriteUp = Field(description="TASK 1: the write-up of the counted gaps")
+    groups: list[ClaimGroup] = Field(default_factory=list, max_length=8,
+                                     description="TASK 2: the groups of comparable claims")
+
+
 class SharedLimitation(BaseModel):
     theme: str                       # e.g. "small sample"
     papers: list[str]                # in-text citations of the papers whose authors admit it

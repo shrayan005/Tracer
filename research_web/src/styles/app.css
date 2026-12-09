@@ -131,14 +131,6 @@ input, textarea, select { font: inherit; color: inherit; }
 
 /* ---------- forms ---------- */
 
-.login {
-  min-height: 100vh; display: grid; place-items: center; background: var(--bg-side); padding: 16px;
-}
-.login-box {
-  width: 100%; max-width: 360px; background: var(--bg); border: 1px solid var(--line);
-  border-radius: 12px; padding: 28px;
-}
-.login-box h1 { font-size: 18px; margin: 0 0 18px; }
 .field { display: block; margin-bottom: 12px; }
 .field span { display: block; font-size: 13px; color: var(--muted); margin-bottom: 4px; }
 .input {
@@ -456,12 +448,6 @@ a, button, .nav-item, .chip, .tab, .view-tab, .side-tab, .input, .source, .sugge
 .empty-card p { line-height: 1.55; }
 .empty-icon { color: var(--brand); margin-bottom: 8px; }
 
-/* login */
-.login { background: radial-gradient(60% 50% at 50% 0%, rgba(47, 91, 234, 0.08), transparent 70%), var(--bg-side); }
-.login-box { border-radius: 16px; box-shadow: var(--shadow-md); padding: 32px; max-width: 380px; }
-.login-brand { display: inline-flex; margin-bottom: 22px; }
-.login-box h1 { font-size: 20px; letter-spacing: -0.02em; margin: 0 0 4px; }
-.login-sub { margin: 0 0 20px; font-size: 13.5px; }
 
 /* skeletons and toasts */
 .skeleton {
@@ -683,10 +669,6 @@ a, button, .nav-item, .chip, .tab, .view-tab, .side-tab, .input, .source, .sugge
   font-size: 13px; color: #3f3f46;
 }
 .query svg { color: var(--muted); flex: none; }
-.query-agent { background: var(--brand-soft); }
-.agent-round { margin-top: 14px; padding-top: 12px; border-top: 1px solid #ececef; }
-.agent-round-head { margin: 0 0 2px; font-size: 13px; }
-.agent-round-gap { margin: 0 0 8px; font-size: 13px; }
 .time-bar { display: flex; gap: 2px; height: 8px; border-radius: 999px; overflow: hidden; }
 .time-bar i, .time-legend i { display: block; }
 .seg-0 { background: #2f5bea; } .seg-1 { background: #5b7ef0; } .seg-2 { background: #879ff4; }
@@ -1010,14 +992,12 @@ a, button, .nav-item, .chip, .tab, .view-tab, .side-tab, .input, .source, .sugge
 /* ---------- "How do you want to start?" (OptionCard): removed in the 2026-12-04 design pass; Ask lists
    suggested questions itself (styles/ask.css) ---------- */
 
-/* ---------- library table, search box, login ---------- */
+/* ---------- library table, search box ---------- */
 .table-soft th { background: var(--bg); }
 .table-soft td, .table-soft th { padding-left: 12px; padding-right: 12px; }
 .table-soft tbody tr { border-radius: 10px; }
 .search-box { align-items: center; margin: 8px 0 18px; padding: 6px 14px 6px 10px; }
 .search-sub { margin: -8px 0 20px; }
-.login { background: var(--canvas); }
-.login-box { border: 1px solid var(--line); box-shadow: var(--shadow-sm); border-radius: 18px; }
 
 @media (max-width: 768px) {
   .column { padding: 24px 16px 32px; }

@@ -4,11 +4,15 @@ Research pipeline (step 3.6): one call runs every step of milestone 3.
     discover (plan + search + save candidates)
       -> prefilter (cheap, code)          -> screen (LLM, batched)       -> shortlist (code: trust, score, MMR)
       -> full text for the SHORTLIST (find, download, extract; milestone 4, optional)
-      -> final pick (code): papers with a readable full text first, abstract-only ones only fill gaps
+      -> final pick (code): papers with a readable full text first, abstract-only ones only fill gaps; a pick with
+         only a title (no abstract, no free full text) gives its place to the next readable paper
       -> read (LLM, ONE call per paper for summary + claims + appraisal; a paper read for an earlier topic
          with the current prompt is reused, no call)
       -> synthesis (milestone 5, optional: analyse, quality, connect, gaps)
       -> save results -> load the report from the DB
+
+FLOW_PIPELINE=true (8 Dec 2026, off): full text and reading run per paper (flow_pipeline.py): a paper certain to
+be in the final pick is read as soon as its full text is in, while the others still download.
 
 The report is always built by load() FROM THE DATABASE, also right after a run. So a fresh run and a
 later `report <topic_id>` give exactly the same report, and rebuilding one costs no LLM calls.
@@ -28,7 +32,7 @@ from app.common.tracing import annotate, span
 
 from app.domain.errors import NotFoundError, NotReadyError, ProviderError
 from app.domain.schemas import (AnalyzedPaper, Connection, DocumentInfo, EvidenceGaps, PaperDetail, PaperRecord,
-                                PaperScreening, ReportPaper, ResearchPlan, ResearchReport, SearchAgentRound,
+                                PaperScreening, ReportPaper, ResearchPlan, ResearchReport,
                                 SectionInfo,
                                 SummarizedPaper, TopicIdeas, TopicSummary, TrustAssessment)
 from app.repositories.analysis_repository import AnalysisRepository
@@ -38,15 +42,18 @@ from app.repositories.paper_repository import to_record
 from app.repositories.session import UnitOfWork
 from app.repositories.topic_repository import TopicRepository
 from app.services.abstract_service import AbstractFill, AbstractFiller
+from app.services.analysis_service import MIN_ABSTRACT_CHARS
 from app.services.citations import apa, bibtex, in_text, unique_bibtex_keys
 from app.services.discovery_service import DiscoveryService
+from app.services.flow_pipeline import FlowRun
 from app.services.fulltext_context import PaperText, paper_text
 from app.services.fulltext_service import FullTextService
 from app.services.index_service import IndexService
 from app.services.prefilter import Ranking, SemanticRank, rank_for_screening
 from app.services.screening_service import ScreeningService
-from app.services.selection import (MIN_RELEVANCE, full_text_stats, full_text_wanted, prefer_full_text, score_paper,
-                                    search_signals, select_best, selection_stats)
+from app.services.selection import (MIN_RELEVANCE, below_picks, full_text_stats, full_text_wanted, full_text_warning,
+                                    prefer_full_text, replace_unreadable, score_paper, search_signals, select_best,
+                                    selection_stats)
 from app.services.study_type import checked_design, reconcile
 from app.services.reading_service import PaperReader, topic_summary
 from app.services.synthesis_service import SynthesisInput, SynthesisService
@@ -54,6 +61,11 @@ from app.services.trust import assess_trust, field_family
 
 log = get_logger(__name__)
 
+
+def readable_alone(paper: PaperRecord) -> bool:
+    """Can the reader read this paper without its full text? Only from an abstract of at least MIN_ABSTRACT_CHARS
+    characters (reading_service.prepare); shorter, the reading is 'title only', i.e. nothing."""
+    return len((paper.abstract or "").strip()) >= MIN_ABSTRACT_CHARS
 
 
 class ResearchService:
@@ -64,7 +76,8 @@ class ResearchService:
                  indexer: IndexService | None = None, screen_enough_factor: int = 1, screen_min_yield: float = 0.0,
                  abstracts: AbstractFiller | None = None, semantic_rank: SemanticRank | None = None,
                  fulltext_pool_extra: int = 0, fulltext_swap_margin: float | None = None,
-                 fulltext_keep_top_share: float = 0.0, index_early_grace_s: float = 120.0):
+                 fulltext_keep_top_share: float = 0.0, index_early_grace_s: float = 120.0,
+                 flow_pipeline: bool = False, flow_fetch_parallel: int = 3, flow_read_parallel: int = 2):
         self.discovery = discovery
         self.screener = screener
         self.reader = reader                     # summary + analysis of each paper, one call, stored per paper
@@ -88,6 +101,10 @@ class ResearchService:
         self.fulltext_keep_top_share = fulltext_keep_top_share   # share of the final places never swapped
         # preparing for questions starts while the papers are read; after the save it gets this much longer
         self.index_early_grace_s = index_early_grace_s
+        # flow pipeline (flow_pipeline.py): full text + reading per paper as each is ready, not stage by stage
+        self.flow_pipeline = flow_pipeline
+        self.flow_fetch_parallel = flow_fetch_parallel     # DOWNLOAD_MAX_PARALLEL
+        self.flow_read_parallel = flow_read_parallel       # SUMMARY_MAX_PARALLEL
 
     @property
     def shortlist_size(self) -> int:
@@ -136,7 +153,7 @@ class ResearchService:
         # prefilter returns Candidate objects; remember each one's database id by object identity
         id_of = {id(c): paper_id for c, paper_id in zip(found.candidates, found.paper_ids)}
         with stage("ranking", candidates=len(found.candidates)):
-            ranking = await self._rank(brief, found.candidates, plan.queries + found.agent_queries,
+            ranking = await self._rank(brief, found.candidates, plan.queries,
                                        size.prefilter_keep, say)
         kept = ranking.kept
         papers = [c.paper for c in kept]
@@ -169,28 +186,61 @@ class ResearchService:
 
         texts: dict[int, PaperText] = {}
         full_text_run: dict | None = None
+        flow: FlowRun | None = None
+        by_paper: dict[int, PaperText] = {}
+        with_text: set[int] = set()
+        looked_up: set[int] = set()
+        swaps = 0
         if self.fulltext is not None and pool:
             margin, keep_top = self.fulltext_swap_margin, int(size.select_max * self.fulltext_keep_top_share)
+            if self.flow_pipeline:           # per paper: certain picks are read while the others still download
+                flow = FlowRun(self.fulltext, self.reader, pool, paper_ids, k=size.select_max, keep_top=keep_top,
+                               fetch_parallel=self.flow_fetch_parallel, read_parallel=self.flow_read_parallel,
+                               say=say, with_abstract={sp.index for sp in pool if readable_alone(sp.paper)})
+                look_up = flow.look_up
+            else:
+                async def look_up(items):
+                    return await self.fulltext.texts_for({paper_ids[sp.index]: sp.paper for sp in items})
             first = pool[:size.shortlist]
             await say(f"looking for free full texts of the best {len(first)} papers...")
             with stage("full text", papers=len(first)):
-                by_paper = await self.fulltext.texts_for({paper_ids[sp.index]: sp.paper for sp in first})
+                by_paper = await look_up(first)
                 looked_up = {sp.index for sp in first}
                 more = full_text_wanted(pool, {sp.index for sp in first if paper_ids[sp.index] in by_paper},
                                         size.select_max, start=len(first), margin=margin, keep_top=keep_top)
                 if more:     # only papers nearly as good as an abstract-only pick: each one is a lookup (time)
                     await say(f"looking for free full texts of {len(more)} more papers nearly as good...")
-                    by_paper |= await self.fulltext.texts_for({paper_ids[sp.index]: sp.paper for sp in more})
+                    by_paper |= await look_up(more)
                     looked_up |= {sp.index for sp in more}
                 annotate(looked_up=len(looked_up))
+            if flow is not None:
+                warnings += flow.warnings
             with_text = {sp.index for sp in pool if sp.index in looked_up and paper_ids[sp.index] in by_paper}
             final = prefer_full_text(pool, with_text, size.select_max, margin=margin, keep_top=keep_top)
-            picked, warnings = final.picked, warnings + final.warnings
-            texts = {sp.index: by_paper[paper_ids[sp.index]] for sp in picked if paper_ids[sp.index] in by_paper}
+            picked, swaps = final.picked, len(final.swaps)
             full_text_run = full_text_stats(final, pool, with_text, looked_up, size.select_max, margin, keep_top)
+
+        # a pick with neither a full text nor an abstract has nothing to read: the next readable paper takes its
+        # place (selection.replace_unreadable, 9 Dec 2026: a title-only paper sat at rank 8 of topic 8, empty)
+        readable = with_text | {s.index for s in shortlist.considered if readable_alone(s.paper)}
+        fixed = replace_unreadable(picked, below_picks(picked, pool, shortlist.considered), readable)
+        picked, warnings = fixed.picked, warnings + fixed.warnings
+        if fixed.replaced:
+            fresh = [sw.taken for sw in fixed.replaced if sw.taken.index not in looked_up]
+            if self.fulltext is not None and fresh:      # every pick gets its full-text lookup (read from it if free)
+                by_paper |= await look_up(fresh)
+                looked_up |= {sp.index for sp in fresh}
+                with_text |= {sp.index for sp in fresh if paper_ids[sp.index] in by_paper}
+            n = len(fixed.replaced)
+            await say(f"{n} title-only paper{'s' if n > 1 else ''} (no abstract, no free full text) replaced by the "
+                      f"next readable one{'s' if n > 1 else ''}")
+            log.info("title-only picks replaced: %s", "; ".join(
+                f"{sw.dropped.paper.title[:60]!r} -> {sw.taken.paper.title[:60]!r}" for sw in fixed.replaced))
+        if self.fulltext is not None and pool:
+            warnings += full_text_warning(picked, with_text)
+            texts = {sp.index: by_paper[paper_ids[sp.index]] for sp in picked if paper_ids[sp.index] in by_paper}
             await say(f"full text for {len(texts)} of {len(picked)} selected papers"
-                      + (f" ({len(final.swaps)} swapped in for slightly better abstract-only ones)"
-                         if final.swaps else ""))
+                      + (f" ({swaps} swapped in for slightly better abstract-only ones)" if swaps else ""))
 
         # prepare the final papers for questions NOW, while they are read: it needs only their stored texts
         early = EarlyIndex(self.indexer, [paper_ids[sp.index] for sp in picked])
@@ -199,7 +249,8 @@ class ResearchService:
         try:
             await say(f"reading {len(picked)} selected papers (summary, claims and study quality)...")
             with stage("summaries", papers=len(picked)):
-                read = await self.reader.read({paper_ids[sp.index]: (sp.paper, texts.get(sp.index)) for sp in picked})
+                jobs = {paper_ids[sp.index]: (sp.paper, texts.get(sp.index)) for sp in picked}
+                read = await (flow.read(jobs) if flow is not None else self.reader.read(jobs))
                 annotate(reused=len(read.reused))
             warnings += read.warnings
             # the reading belongs to the paper; why it is relevant HERE is this topic's screening reason (no LLM call)
@@ -235,13 +286,15 @@ class ResearchService:
                     await topics.save_run(found.topic_id, plan=plan.model_dump(), run_stats={
                         "field_family": field,
                         "sources_used": found.sources_used,
-                        "search_agent": found.agent_rounds,
                         "counts": {"found": found.unique_papers, "prefiltered": len(papers),
                                    "screened": len(screenings), "skipped": len(papers) - attempted,
                                    "shortlisted": len(shortlist.picked), "selected": len(picked),
                                    "full_text": len(texts), "readings_reused": len(read.reused),
                                    **({"no_abstract": filled.missing, "abstracts_stored": filled.from_db,
-                                       "abstracts_pubmed": filled.fetched} if self.abstracts is not None else {})},
+                                       "abstracts_pubmed": filled.fetched} if self.abstracts is not None else {}),
+                                   **({f"abstracts_{filled.extra_source}": filled.fetched_extra}
+                                      if filled.extra_source else {}),
+                                   **({"title_only_replaced": len(fixed.replaced)} if fixed.replaced else {})},
                         "timings_s": timings,
                         "ranking": {"by": "words + brief similarity" if ranking.semantic else "words",
                                     "embedded": ranking.embedded,
@@ -249,11 +302,17 @@ class ResearchService:
                         "warnings": warnings,
                         "selection": selection_stats(shortlist, picked),   # why each paper was (not) shortlisted
                         **({"full_text": full_text_run} if full_text_run is not None else {}),   # lookups + swaps
+                        **({"title_only": {           # picks with nothing to read: replaced, or kept (warning)
+                            "replaced": [{"dropped": sw.dropped.paper.title[:80], "taken": sw.taken.paper.title[:80]}
+                                         for sw in fixed.replaced],
+                            "kept": [p.paper.title[:80] for p in fixed.kept]}} if fixed.replaced or fixed.kept else {}),
                     })
             await say("saved")
             await early.finish(self.index_early_grace_s)    # results are SAVED: a slow embedding can't cost them
         finally:
             early.stop()                                    # a failed run: don't leave it running
+            if flow is not None:
+                flow.cancel()                               # ...nor its readings
         return await self.load(found.topic_id, user_id)
 
     async def analyze_topic(self, topic_id: int, user_id: int, *, refresh: bool = False,
@@ -459,13 +518,17 @@ class ResearchService:
         return ranking
 
     async def _fill_abstracts(self, papers: list[PaperRecord], paper_ids: list[int], say: Progress) -> AbstractFill:
-        """Missing abstracts from PubMed (or stored by an earlier run), before screening reads them. Never fails."""
+        """Missing abstracts from PubMed, then a second source (Semantic Scholar), or stored by an earlier run,
+        before screening reads them. Never fails."""
         if self.abstracts is None:
             return AbstractFill()
         filled = await self.abstracts.fill(papers, paper_ids)
         if filled.missing:
+            extra = (f", {filled.fetched_extra} from {filled.extra_source.replace('_', ' ')}"
+                     if filled.extra_source else "")
             await say(f"{filled.missing} of {len(papers)} papers had no abstract: "
-                      f"{filled.from_db + filled.fetched} filled in ({filled.fetched} from PubMed)")
+                      f"{filled.from_db + filled.fetched + filled.fetched_extra} filled in "
+                      f"({filled.fetched} from PubMed{extra})")
         return filled
 
     async def _screen_adaptive(self, brief: str, papers: list[PaperRecord], say: Progress, *,
@@ -529,7 +592,6 @@ class ResearchService:
                 plan=ResearchPlan.model_validate(topic.plan), field_family=stats["field_family"],
                 sources_used=stats["sources_used"], counts=stats["counts"], timings_s=stats["timings_s"],
                 warnings=stats["warnings"], papers=papers,
-                search_agent=[SearchAgentRound.model_validate(r) for r in stats.get("search_agent", [])],
                 connections=[Connection.model_validate(c) for c in synthesis.connections] if synthesis else [],
                 gaps=EvidenceGaps.model_validate(synthesis.gaps) if synthesis and synthesis.gaps else None,
                 synthesis_flags=list(synthesis.flags) if synthesis else [],

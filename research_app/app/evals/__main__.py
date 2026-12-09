@@ -19,6 +19,7 @@ Eval command line (milestone 6).
     python -m app.evals run search-recall         LIVE search: where are the experts' studies lost? per source
     python -m app.evals prefill connections       make evals/gold/connections.yaml (frozen claims + AI's groups)
     python -m app.evals run connections --runs 3  connection step vs your groups: links, groups, stances
+    python -m app.evals run synthesis-one-call --runs 3   connections + gap write-up: 2 calls vs 1 (same gold)
     python -m app.evals run ask                   questions over papers: retrieval, answers, declines, quotes (7.7)
     python -m app.evals run ask-agent             the same questions, answered by the research agent (compare)
     python -m app.evals run ask-multi             multi-part questions (gold/ask_multipart.yaml): every part covered?
@@ -31,6 +32,9 @@ Eval command line (milestone 6).
     python -m app.evals run ideas                 research ideas from the draft topics: grounded in real evidence?
     python -m app.evals run ideas-retro           "time travel": ideas from the papers up to a year vs research
                                                   published after it, against an ungrounded baseline (ideas_eval.py)
+    python -m app.evals run ideas-backtest [--cutoff 2017] [--horizon 5] [--max-ideas 5] [--no-judge] [--no-ungrounded] [--budget 20]
+                                                  ideas from OpenAlex papers up to a cutoff vs papers published later,
+                                                  against a code baseline (gold/ideas_backtest.yaml, ideas_backtest.py)
     python -m app.evals compare A.json B.json     what changed between two runs
     python -m app.evals review-cases [--refresh]  build the recall cases in evals/gold/review_cases.yaml (OpenAlex only)
     python -m app.evals run search-recall --split dev|holdout|all   dev (default) = cases you may tune on;
@@ -50,14 +54,16 @@ from app.config import get_settings
 from app.dependencies import (close_resources, get_analysis_service, get_ask_service, get_connection_service, get_current_user_id,
                               get_draft_pipeline, get_reading_service, get_summary_service, get_abstract_filler,
                               get_discovery_service, get_judge_gateway, get_research_service, get_screening_service,
-                              get_source_clients, get_idea_service)
+                              get_source_clients, get_idea_service, get_idea_backtester)
 from app.domain.errors import NotFoundError
 from app.domain.schemas import DraftBrief
 from app.evals import (appraisal, ask_eval, connections_eval, draft_eval, grounding, reading_eval, recall,  # noqa: F401
                        screening_eval, stability)
 from app.evals import support_eval  # noqa: F401  (registers the support-check suite)
 from app.evals import ideas_eval  # noqa: F401  (registers the ideas + ideas-retro suites)
+from app.evals import ideas_backtest  # (registers the ideas-backtest suite)
 from app.evals import reading_batch_eval  # noqa: F401  (registers the reading-batch suite, Read v2)
+from app.evals import synthesis_call_eval  # noqa: F401  (registers the synthesis-one-call suite)
 from app.evals.connections_eval import prefill_connections
 from app.evals.appraisal import prefill as prefill_appraisal
 from app.evals.recall import prefill_recall
@@ -96,6 +102,13 @@ def main() -> None:
                    help="draft: length (full = a ~8,000-word paper draft with marked ideas)")
     r.add_argument("--type", dest="draft_type", default="literature_review",
                    choices=["literature_review", "explainer", "research_proposal", "policy_brief"], help="draft: type")
+    r.add_argument("--cutoff", type=int, default=None, help="ideas-backtest: cutoff year for every case")
+    r.add_argument("--horizon", type=int, default=None, help="ideas-backtest: years after the cutoff searched")
+    r.add_argument("--max-ideas", type=int, default=5, help="ideas-backtest: ideas asked for per case (at most 6)")
+    r.add_argument("--no-judge", action="store_true", help="ideas-backtest: no LLM judge (local cross-encoder line)")
+    r.add_argument("--no-ungrounded", action="store_true",
+                   help="ideas-backtest: skip the no-evidence LLM arm (saves 1 call per case)")
+    r.add_argument("--budget", type=int, default=20, help="ideas-backtest: at most this many LLM calls in the run")
     c = sub.add_parser("compare", help="compare two scorecards (JSON files)")
     c.add_argument("old")
     c.add_argument("new")
@@ -156,10 +169,13 @@ async def run(args: argparse.Namespace) -> None:
                 sys.exit(f"error: unknown suite '{args.suite}' (known: {', '.join(sorted(SUITES))})")
             names = args.cases or list_cases()
             topic_suite = args.suite in ("draft", "ideas", "ideas-retro")    # researched topics, not case files
-            if not names and not topic_suite:
+            backtest = args.suite == "ideas-backtest"                       # its own gold file, no case files
+            if not names and not topic_suite and not backtest:
                 sys.exit("error: no frozen cases (python -m app.evals freeze <topic id> <name>)")
             try:
-                if topic_suite:                 # drafts/ideas need researched topics, not frozen case files
+                if backtest:
+                    cases, notes = ideas_backtest.backtest_cases(args.cases, args.split), []
+                elif topic_suite:               # drafts/ideas need researched topics, not frozen case files
                     cases, notes = draft_eval.draft_cases(args.cases), []
                 else:
                     cases, notes = choose_cases([load_case(n) for n in names], args.split, named=bool(args.cases),
@@ -181,6 +197,12 @@ async def run(args: argparse.Namespace) -> None:
                 services.draft_brief = DraftBrief(type=args.draft_type, length=args.length, depth=args.depth)
             if args.suite in ("ideas", "ideas-retro"):
                 services.ideas, services.user_id = get_idea_service(), await get_current_user_id()
+            if backtest:
+                services.backtester = get_idea_backtester()
+                services.backtest = ideas_backtest.BacktestOptions(
+                    cutoff=args.cutoff, horizon=args.horizon, max_ideas=min(6, max(1, args.max_ideas)),
+                    judge=not args.no_judge, ungrounded=not args.no_ungrounded,
+                    budget=max(0, args.budget))
             try:
                 card = await run_suite(args.suite, cases, services)
             except (FileNotFoundError, ValueError) as e:      # e.g. labels missing or unfinished

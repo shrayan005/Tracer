@@ -21,9 +21,9 @@ from app.domain.errors import AuthError
 from app.domain.schemas import LlmCallRecord
 from app.integrations.job_events import JobEvents
 from app.integrations.llm.gateway import LlmGateway
-from app.services.search_agent import CodeSearchAgent, SearchAgent
 from app.services.snowball import CitationChaser
 from app.services.citation_map import CitationMap
+from app.services.idea_backtest import IdeaBacktester
 from app.services.idea_service import IdeaService
 from app.integrations.llm.providers import build_providers
 from app.integrations.sources.arxiv import ArxivClient
@@ -37,6 +37,7 @@ from app.integrations.sources.openalex import OpenAlexClient
 from app.integrations.sources.semantic_scholar import SemanticScholarClient
 from app.integrations.sources.unpaywall import UnpaywallClient
 from app.integrations.downloader import SafeDownloader
+from app.integrations.google_oauth import GoogleOAuthClient
 from app.integrations.embeddings.cached import CachedEmbedder, shared_memory
 from app.integrations.embeddings.gemini import Embedder, GeminiEmbedder
 from app.integrations.embeddings.local import LocalEmbedder, LocalReranker
@@ -49,13 +50,15 @@ from app.repositories.llm_call_repository import LlmCallRepository
 from app.repositories.models import EMBEDDING_DIMENSIONS
 from app.repositories.session import get_engine, get_session_factory, session_scope
 from app.repositories.user_repository import UserRepository
-from app.services.abstract_service import NO_ABSTRACT_KEY, NO_PMID_KEY, AbstractFiller
+from app.services.abstract_service import NO_ABSTRACT_KEY, NO_EXTRA_KEY, NO_PMID_KEY, AbstractFiller
 from app.services.analysis_service import AnalysisService
 from app.services.ask_service import AskPassages, AskService
 from app.services.auth_service import AuthService, AuthSettings
+from app.services.google_login_service import GoogleLoginService
 from app.services.oauth_provider import OAuthSettings, TracerOAuthProvider
 from app.services.connection_service import ConnectionService
 from app.services.gap_service import GapService
+from app.services.synthesis_call import CombinedSynthesis
 from app.services.synthesis_service import SynthesisService
 from app.services.discovery_service import DiscoveryService
 from app.services.draft_pipeline import DraftPipeline
@@ -225,11 +228,18 @@ def get_abstract_filler(store: bool = True) -> AbstractFiller | None:
     pubmed = PubMedClient(get_http_client(), timeout=s.pubmed_timeout_seconds, api_key=s.ncbi_api_key,
                           limiter=get_ncbi_limit())
     ttl = int(s.pubmed_miss_ttl_days * 24 * 3600)
+    extra = None
+    if s.semantic_scholar_abstracts:
+        # the search client when there is one (its lock spaces ALL Semantic Scholar requests), else a keyless one
+        extra = get_source_clients().get("semantic_scholar") or SemanticScholarClient(
+            get_http_client(), api_key=s.semantic_scholar_api_key, timeout=s.pubmed_timeout_seconds)
     return AbstractFiller(pubmed, session_scope if store else None,
                           no_abstract=MissCache(get_redis(), ttl_seconds=ttl, key=NO_ABSTRACT_KEY),
                           no_pmid=MissCache(get_redis(), ttl_seconds=ttl, key=NO_PMID_KEY),
                           min_chars=s.pubmed_min_abstract_chars, doi_lookup=s.pubmed_doi_lookup,
-                          doi_lookup_max=s.pubmed_doi_lookup_max)
+                          doi_lookup_max=s.pubmed_doi_lookup_max, extra=extra,
+                          no_extra=MissCache(get_redis(), ttl_seconds=ttl,
+                                             key=NO_EXTRA_KEY.format(source="semantic_scholar")) if extra else None)
 
 
 def get_planning_service() -> PlanningService:
@@ -242,7 +252,6 @@ def get_discovery_service() -> DiscoveryService:
                             results_per_query=settings.results_per_query,
                             search_timeout_s=settings.search_timeout_seconds,
                             total_budget_s=settings.search_total_budget_seconds,
-                            agent=get_search_agent(), agent_rounds=settings.search_agent_rounds,
                             chaser=get_citation_chaser())
 
 
@@ -263,16 +272,6 @@ def get_citation_chaser() -> CitationChaser | None:
 def get_citation_map() -> CitationMap:
     """Who cites whom among a topic's papers (the paper map): OpenAlex reference lists, cached in Redis."""
     return CitationMap(get_source_clients().get("openalex"), get_redis())
-
-
-def get_search_agent() -> SearchAgent | CodeSearchAgent | None:
-    """SEARCH_AGENT_MODE=code (default): rules decide the extra rounds, no LLM call; llm: the LLM review."""
-    settings = get_settings()
-    if settings.search_agent_rounds <= 0:
-        return None
-    if settings.search_agent_mode == "llm":
-        return SearchAgent(get_llm_gateway())
-    return CodeSearchAgent(min_new=settings.search_agent_min_new)
 
 
 # ---------- Milestone 3: screening, summaries, research pipeline ----------
@@ -320,7 +319,9 @@ def get_research_service() -> ResearchService:
                            indexer=get_index_service() if settings.index_enabled else None,
                            screen_enough_factor=settings.screen_enough_factor,
                            screen_min_yield=settings.screen_min_yield, abstracts=get_abstract_filler(),
-                           semantic_rank=semantic_rank_options(settings))
+                           semantic_rank=semantic_rank_options(settings),
+                           flow_pipeline=settings.flow_pipeline, flow_fetch_parallel=settings.download_max_parallel,
+                           flow_read_parallel=settings.summary_max_parallel)
 
 
 
@@ -392,7 +393,9 @@ def get_ask_service() -> AskService:
 
 
 def get_synthesis_service() -> SynthesisService:
-    return SynthesisService(get_analysis_service(), get_connection_service(), get_gap_service(), session_scope)
+    combined = CombinedSynthesis(get_llm_gateway()) if get_settings().synthesis_one_call else None
+    return SynthesisService(get_analysis_service(), get_connection_service(), get_gap_service(), session_scope,
+                            combined=combined)
 
 
 # ---------- Milestone 4: full text ----------
@@ -466,12 +469,16 @@ def get_upload_processor() -> UploadProcessor:
 
 
 def get_analysis_service() -> AnalysisService:
-    return AnalysisService(get_llm_gateway(), max_parallel=get_settings().summary_max_parallel)
+    s = get_settings()
+    return AnalysisService(get_llm_gateway(), max_parallel=s.summary_max_parallel,
+                           abstract_fallback=s.read_abstract_fallback)
 
 
 def get_reading_service() -> ReadingService:
     s = get_settings()
-    return ReadingService(get_llm_gateway(), max_parallel=s.summary_max_parallel, abstract_batch=s.read_abstract_batch)
+    return ReadingService(get_llm_gateway(), max_parallel=s.summary_max_parallel, abstract_batch=s.read_abstract_batch,
+                          batch_max_chars=s.read_abstract_batch_max_chars, abstract_fallback=s.read_abstract_fallback)
+
 
 
 def get_connection_service() -> ConnectionService:
@@ -496,6 +503,16 @@ def get_idea_service() -> IdeaService:
     return IdeaService(get_llm_gateway(), session_scope, get_research_service().load, get_local_embedder(), search,
                        reranker=reranker, max_ideas=s.ideas_max, novelty_results=s.ideas_novelty_results,
                        similar_show=s.ideas_similar_show, possibly_done=s.ideas_possibly_done)
+
+
+def get_idea_backtester() -> IdeaBacktester:
+    """The ideas backtest eval: the IdeaService's prompt + checks, OpenAlex with date filters (its own client, so it
+    works even when OpenAlex is not a search source), the local cross-encoder."""
+    s = get_settings()
+    search = get_source_clients().get("openalex") or OpenAlexClient(get_http_client(), api_key=s.openalex_api_key,
+                                                                     timeout=s.source_timeout_seconds)
+    return IdeaBacktester(get_idea_service(), search, get_reranker() or get_idea_cross_encoder(),
+                          local_line=s.ideas_possibly_done)
 
 
 def get_gap_service() -> GapService:
@@ -524,6 +541,16 @@ def get_auth_service() -> AuthService:
         registration_open=s.registration_open, session_max_days=s.session_max_days,
         lock_base_seconds=s.login_lock_base_seconds, lock_max_minutes=s.login_lock_max_minutes,
         register_max_per_ip=s.register_max_per_ip_per_hour))
+
+
+def get_google_login_service() -> GoogleLoginService:
+    """Log in with Google (9 Dec 2026). Without GOOGLE_CLIENT_ID + _SECRET it's off (the page hides the button).
+    The redirect URI is on the WEB origin, so Google's answer passes the Vite/nginx proxy and the cookie lands there."""
+    s = get_settings()
+    google = (GoogleOAuthClient(s.google_client_id, s.google_client_secret, get_http_client())
+              if s.google_client_id and s.google_client_secret else None)
+    return GoogleLoginService(google, get_auth_service(), get_redis(),
+                              redirect_uri=s.web_base_url.rstrip("/") + "/api/auth/google/callback")
 
 
 def get_oauth_provider() -> TracerOAuthProvider:

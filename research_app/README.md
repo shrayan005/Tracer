@@ -87,11 +87,12 @@ python -m app.cli llm unblock [groq]     # forget a block now (a new API key or 
 python -m app.evals run <suite>          # evaluation (see app/evals/__main__.py): smoke, stability, grounding,
                                          #   judge-check, appraisal, screening, search-recall, connections, ask,
                                          #   ask-retrieval, ask-multi, ask-agent, ask-agent-multi, reading,
-                                         #   reading-batch, draft, support-check, ideas, ideas-retro
+                                         #   reading-batch, synthesis-one-call, draft, support-check, ideas, ideas-retro,
+                                         #   ideas-backtest [--cutoff Y] [--max-ideas N] [--no-ungrounded] [--budget 20]
                                          #   (SCREEN_MODE=criteria ... switches a setting for one run)
 python -m app.evals freeze · cases · restore · prefill · label · compare A.json B.json · review-cases
 python -m app.evals.embedding_eval       # stand-alone benchmarks (own flags): embedding_eval, chunking_eval,
-                                         #   colbert_eval, support_eval
+                                         #   colbert_eval, support_eval, flow_timing (fake timings, no network)
 
 python -m pytest tests/unit              # unit tests (no LLM tokens, no network)
 python -m pytest -m integration          # real Postgres + Redis (plain `python -m pytest` runs unit + integration)
@@ -101,12 +102,15 @@ alembic revision --autogenerate -m "…" && alembic upgrade head    # after edit
 
 ## The pipeline
 ```
-plan (LLM) → search (OpenAlex, arXiv, Semantic Scholar; Europe PMC off by default) → search agent (code, ≤2
-   extra rounds) → citation chasing (references + citing works of the best papers) → merge + save
+plan (LLM) → search (OpenAlex, arXiv, Semantic Scholar; Europe PMC off by default) → citation chasing
+   (references + citing works of the best papers) → merge + save
+   (a search agent that added reworded-query rounds was removed 8 Dec 2026: same gold found without it, 0.61)
 → prefilter (keywords + meaning ranking) → missing abstracts from PubMed
 → screen (embedding gate decides the clear ones; LLM, 20 at a time, stops early) → study type checked against index tags
 → trust (field rules) → select (score + MMR diversity) → full text (find → safe download → extract)
 → read (ONE LLM call per paper: summary + claims + appraisal, every quote checked; reused by later topics)
+   flow pipeline (FLOW_PIPELINE, on): a paper certain to be picked is read as soon as ITS full text is in,
+   while the others still download (flow_pipeline.py); abstract-only papers are read after the final pick
    ‖ at the same time: prepare for questions (passages ~1,000 chars → local embeddings → pgvector)
 → quality (code) → connect (LLM groups; CODE decides agree/contradict/mixed) → gaps (CODE counts) → save → report
 
@@ -123,7 +127,8 @@ ideas (on request, docs/research_ideas.md): numbered evidence (CODE: gaps, disag
       merges duplicates → OpenAlex + local cross-encoder: similar published work → CODE builds the how-to guide
 ```
 A research job takes ~1.5–2 min, ready for questions included (measured 3 Dec 2026: 95–102 s on new topics;
-`cli jobs timeline <id>` shows where the time went). Embeddings run on this machine's CPU (FastEmbed
+`cli jobs timeline <id>` shows where the time went). With the flow pipeline (8 Dec 2026, 4 cs topics with 8–10
+full texts) the reading step after the downloads fell from 33–46 s to 0–1 s and whole runs were ~15% shorter. Embeddings run on this machine's CPU (FastEmbed
 bge-small, docs/local_models.md), so there is no embedding quota. Everything per paper is stored once and
 reused by every topic and user.
 
@@ -131,6 +136,7 @@ reused by every topic and user.
 | | |
 |---|---|
 | `POST /api/auth/register · login · logout`, `GET /api/auth/me` | email + password; session in an httpOnly cookie |
+| `GET /api/auth/providers` · `/google/start?next=` · `/google/callback` | log in with Google (OAuth code flow + PKCE, browser redirects; off until `GOOGLE_CLIENT_ID`/`_SECRET` are set) |
 | `POST /api/research` → job · `GET /api/jobs[/{id}]` · `POST /api/jobs/{id}/retry` · `GET /api/usage` | background work, live progress, daily budget |
 | `GET /api/topics[/{id}]` · `/report.md` · `/papers/{rank}` · `POST /api/topics/{id}/analyze` | results |
 | `GET /api/topics/{id}/citations` | the paper map: which of the topic's papers cite each other |
@@ -151,11 +157,13 @@ Errors are the same everywhere: 401 not logged in · 404 missing **or another us
 ## Useful settings (`.env`)
 | Setting | Default | What it does |
 |---|---|---|
-| `LLM_PROVIDER_ORDER` / `LLM_ROUTES` | groq → gemini → openrouter; summarize/analyze/read/gaps/chat/draft → gemini, connect/ideas/draft_light → groq | fallback order, per-task routes |
+| `LLM_PROVIDER_ORDER` / `LLM_ROUTES` | groq → gemini → openrouter; summarize/analyze/read/gaps/chat/draft → gemini, connect/synthesis/ideas/draft_light → groq | fallback order, per-task routes |
 | `LLM_SWITCH_AFTER_SECONDS` / `LLM_WAIT_FOR` | 5 / `{"connect": 60}` | switch provider instead of waiting, except tasks whose quality depends on their model |
 | `LLM_CIRCUIT_BREAKER` / `LLM_MAX_WAIT_SECONDS` | true / 60 | providers at a limit are blocked (in Redis) and skipped; all blocked longer than this → the call fails at once |
 | `PREFILTER_KEEP` / `SCREEN_FIRST` / `SELECT_MAX` | 60 / 20 / 10 | how many papers are screened and selected |
 | `SCREEN_MODE` / `READ_ABSTRACT_BATCH` | score / 1 | Screen v2 (`criteria`: answers per inclusion criterion) and Read v2 (abstract-only papers per call); both measured and off, see config.py |
+| `READ_ABSTRACT_BATCH_MAX_CHARS` / `SYNTHESIS_ONE_CALL` | 0 / false | batch only abstracts up to this length; connections + gap write-up in one call. Both measured and off, see config.py |
+| `FLOW_PIPELINE` | true | full text + reading per paper as each is ready (false: the old staged path); measured in config.py |
 | `FULLTEXT_SHORTLIST` | 12 | best papers whose free full text is tried; the final pick prefers the ones it could read |
 | `FULLTEXT_ENABLED` · `ANALYSIS_ENABLED` · `INDEX_ENABLED` | true | the optional pipeline stages |
 | `IDEAS_MAX` / `IDEAS_NOVELTY_ENABLED` / `IDEAS_POSSIBLY_DONE` | 5 / true / 7.0 | research ideas: studies asked for, similar-work search, cross-encoder score flagged "close published work" |
@@ -174,6 +182,7 @@ Errors are the same everywhere: 401 not logged in · 404 missing **or another us
 | `UPLOAD_WORKER_MAX_JOBS` / `UPLOAD_QUEUE_NAME` | 2 / arq:queue:uploads | the uploads worker (PDF reading + OCR) |
 | `PDF_PARSE_TIMEOUT_SECONDS` / `PDF_PARSE_MEMORY_MB` | 120 / 2048 | each PDF parse runs in a child process, killed above these (a malformed PDF fails its job, the worker carries on) |
 | `REGISTRATION_OPEN` / `COOKIE_SECURE` / `SESSION_DAYS` / `SESSION_MAX_DAYS` | true / false / 14 / 30 | login (public: `REGISTRATION_OPEN=false`, `COOKIE_SECURE=true` behind HTTPS) |
+| `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` / `WEB_BASE_URL` | unset / unset / `http://localhost:5173` | log in with Google; Google's redirect URI is `<WEB_BASE_URL>/api/auth/google/callback` |
 | `REGISTER_MAX_PER_IP_PER_HOUR` | 5 | sign-up attempts per client IP per hour |
 | `LOGIN_MAX_FAILURES_PER_EMAIL` / `LOGIN_LOCK_BASE_SECONDS` / `LOGIN_LOCK_MAX_MINUTES` | 5 / 30 / 15 | then the email is locked 30 s, 60 s, ... up to 15 min; the lock always expires |
 
@@ -227,6 +236,7 @@ tests/ (unit/, integration/, live/)  docs/ (design notes + measurements)
 | Multi-part questions: all parts right, quick / agent | 71% / 86% | 26 Nov | |
 | Meaning search (MRR), local bge-small vs Gemini | 0.75 / 0.83 | 1 Dec | the local model is a bit weaker, but has no quota |
 | Research ideas: dropped by checks / on [R] or [F] evidence | 0 of 10 / 70% | 4 Dec | time travel: grounded 1/9 done later vs brief-only 0/10 (too few to call; docs/research_ideas.md) |
+| Ideas backtest (strict judge): done later, grounded / ungrounded / code baseline | 3/15 / 2/14 / 1/15 | 8 Dec | 5 cases; code rejected 7 of 16 judge matches; too few to call |
 
 Grounding, appraisal and judge-check were last run before the merged reading call (30 Nov): re-run them.
 

@@ -11,6 +11,8 @@ Pure code (no LLM, no database): deterministic, explainable, easy to test.
 4. Full text: from a slightly bigger pool, a paper whose full text we could actually READ may take the place
               of an abstract-only one, but only if it is nearly as good (score margin), never one of the best
               places and never the only systematic review (prefer_full_text, after the full texts were fetched).
+5. Readable:  a pick with neither a full text nor an abstract (title only) gives its place to the next readable
+              paper below the picks, if there is one (replace_unreadable).
 """
 
 from dataclasses import dataclass, field
@@ -239,9 +241,10 @@ def selection_stats(shortlist: Selection, picked: list[ScoredPaper], limit: int 
 
 @dataclass
 class Swap:
-    """One full-text paper that took the place of an abstract-only one (prefer_full_text)."""
-    taken: ScoredPaper        # has a readable full text, from below the best k
-    dropped: ScoredPaper      # abstract only, was among the best k
+    """One full-text paper that took the place of an abstract-only one (prefer_full_text), or a readable paper
+    that took the place of a title-only one (replace_unreadable)."""
+    taken: ScoredPaper        # has a readable full text (or abstract), from below the best k
+    dropped: ScoredPaper      # abstract (or title) only, was among the best k
 
     @property
     def gap(self) -> float:
@@ -296,12 +299,71 @@ def prefer_full_text(pool: list[ScoredPaper], with_text: set[int], k: int, *, ma
         picked.append(s)                       # pool order: everything below the best k comes after them
         swaps.append(Swap(taken=s, dropped=out))
     picked.sort(key=lambda p: order[p.index])
+    return FullTextPick(picked=picked, warnings=full_text_warning(picked, with_text), swaps=swaps, blocked=blocked)
+
+
+def full_text_warning(picked: list[ScoredPaper], with_text: set[int]) -> list[str]:
+    """The 'only N of M have a readable full text' warning for the final picks (empty when all have one)."""
     readable = sum(p.index in with_text for p in picked)
-    warnings = []
-    if readable < len(picked):
-        warnings.append(f"only {readable} of {len(picked)} selected papers have a readable free full text; "
-                        f"{len(picked) - readable} are abstract only")
-    return FullTextPick(picked=picked, warnings=warnings, swaps=swaps, blocked=blocked)
+    if readable == len(picked):
+        return []
+    return [f"only {readable} of {len(picked)} selected papers have a readable free full text; "
+            f"{len(picked) - readable} are abstract only"]
+
+
+@dataclass
+class ReadablePick:
+    """The final picks after replace_unreadable."""
+    picked: list[ScoredPaper]
+    replaced: list[Swap] = field(default_factory=list)       # title-only pick -> the readable paper that took it
+    kept: list[ScoredPaper] = field(default_factory=list)    # title-only picks nothing readable was left to replace
+    warnings: list[str] = field(default_factory=list)
+
+
+# Title-only picks (9 Dec 2026, a bug fix, so no setting): Docker topic 8 ("impact of remittances on household
+# consumption in Nepal") selected a World Development 2018 panel study at rank 8 (trust 4) that had NO abstract and
+# no free full text. The reader can do nothing with a title ("no abstract and no free full text"), so it sat in the
+# report empty, holding a place a readable paper could have had. Its score came from the screening of a title, which
+# says little. It is never a better paper to READ than a readable one, whatever the score, so no margin applies.
+def replace_unreadable(picked: list[ScoredPaper], spare: list[ScoredPaper], readable: set[int]) -> ReadablePick:
+    """Each pick that is not `readable` (no full text and no usable abstract: only a title to read) gives its place
+    to the first readable paper of `spare` (the papers below the picks, best first: the rest of the pool, then the
+    other papers past the relevance gate by score) that is not a near-duplicate of a remaining pick. The new paper
+    goes to the END (it came from below the picks: the rank still means "best"). A title-only pick with no spare
+    readable paper left is kept, with a warning: fewer papers would hide that the topic is thin."""
+    final = list(picked)
+    chosen = {p.index for p in picked}
+    spare = [s for s in spare if s.index not in chosen and s.index in readable]
+    out = ReadablePick(picked=final)
+    for p in picked:                                        # best first: the best places are refilled first
+        if p.index in readable:
+            continue
+        others = [q for q in final if q is not p]
+        take = next((s for s in spare if not any(similarity(s.paper, q.paper) >= DUPLICATE_AT for q in others)),
+                    None)
+        if take is None:
+            out.kept.append(p)
+            continue
+        spare.remove(take)
+        final.remove(p)
+        final.append(take)
+        out.replaced.append(Swap(taken=take, dropped=p))
+    if out.kept:
+        titles = "; ".join(f'"{p.paper.title[:80]}"' for p in out.kept)
+        out.warnings.append(f"{len(out.kept)} selected paper{'s have' if len(out.kept) > 1 else ' has'} neither an "
+                            f"abstract nor a free full text, and no readable paper was left to take "
+                            f"{'their places' if len(out.kept) > 1 else 'its place'}; listed by title only: {titles}")
+    return out
+
+
+def below_picks(picked: list[ScoredPaper], pool: list[ScoredPaper], considered: list[ScoredPaper]) -> list[ScoredPaper]:
+    """The spare papers for replace_unreadable, best first: the pool's papers that were not picked (in the pool's
+    order: select_diverse's duplicate and review rules already made them wait), then every other paper past the
+    relevance gate, by score."""
+    chosen = {p.index for p in picked}
+    in_pool = {s.index for s in pool}
+    rest = [s for s in considered if s.index not in in_pool and s.index not in chosen]
+    return [s for s in pool if s.index not in chosen] + sorted(rest, key=lambda s: -s.score)
 
 
 def full_text_wanted(pool: list[ScoredPaper], with_text: set[int], k: int, *, start: int,

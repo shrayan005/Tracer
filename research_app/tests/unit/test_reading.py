@@ -3,10 +3,10 @@
 import json
 
 from app.domain.errors import ProviderRejected
-from app.domain.schemas import PaperReading, PaperRecord
+from app.domain.schemas import NO_RESULT, PaperReading, PaperRecord
 from app.integrations.llm.gateway import LlmGateway
 from app.services.fulltext_context import paper_text
-from app.services.reading_service import READING_PROMPT, ReadingService
+from app.services.reading_service import ABSTRACT_FALLBACK_FLAG, READING_PROMPT, ReadingService
 from tests.fakes import FakeProvider
 
 SOURCE = ("Ten untrained women trained for four weeks. Peak torque increased after training (p = 0.040). "
@@ -133,3 +133,91 @@ async def test_no_text_means_no_call_and_failures_are_warnings():
     results, warnings = await service.read({1: paper(title="First"), 2: paper(abstract="too short")})
     assert results[2].summary.based_on == "title only" and results[2].analysis is None
     assert 1 not in results and warnings == ["could not read: First"] and provider.calls == 1
+
+
+# ---------- READ_ABSTRACT_FALLBACK (9 Dec 2026): full text with no claims -> read the abstract once more ----------
+
+ABSTRACT = ("Ten untrained women trained for four weeks. Peak torque increased after training (p = 0.040). "
+            "This abstract is long enough to be read on its own.")
+FULL_SECTIONS = [("methods", "Methods", "Participants were randomly assigned to the two groups. Data were compared "
+                                       "with a paired t-test."),
+                 ("results", "Results", "A first-stage model of who trained is reported here.")]
+
+
+def fallback_service(script, on=True):
+    service, provider = make_service(script)
+    service.abstract_fallback = on
+    return service, provider
+
+
+async def read_full_text(service):
+    return await service.read({7: paper(abstract=ABSTRACT)}, {7: paper_text(FULL_SECTIONS)})
+
+
+async def test_fallback_takes_claims_from_the_abstract_and_keeps_the_full_text_appraisal():
+    first = reading_json(claims=[], randomized={"value": "yes",
+                                                "quote": "Participants were randomly assigned to the two groups"})
+    second = json.loads(reading_json())                          # the abstract reading: one claim, a weaker appraisal
+    second["tldr"] = "from the abstract"
+    service, provider = fallback_service([first, json.dumps(second)])
+    results, warnings = await read_full_text(service)
+    r = results[7]
+    assert provider.calls == 2 and warnings == []
+    assert "title and abstract" in provider.last_kwargs["messages"][0]["content"]       # WHAT["abstract"]
+    assert "## Methods" not in provider.last_kwargs["messages"][1]["content"]           # abstract only
+    assert [c.quote for c in r.analysis.analysis.claims] == [CLAIM_QUOTE]
+    assert r.analysis.analysis.appraisal.randomized.value == "yes"                     # the full text's appraisal
+    assert r.analysis.based_on == r.summary.based_on == "full text"
+    assert ABSTRACT_FALLBACK_FLAG in r.analysis.flags
+    assert not any(f.startswith("claim ") for f in r.analysis.flags)                    # quote verified
+    assert r.summary.summary.tldr == "Training raised peak torque."                    # the full text's summary
+    assert [f.quote for f in r.summary.summary.key_findings] == [CLAIM_QUOTE]          # rebuilt from the claims
+
+
+async def test_fallback_claims_are_still_checked():
+    service, _ = fallback_service([reading_json(claims=[]),
+                                   reading_json(claims=[claim(quote="Strength doubled in every participant")])])
+    r = (await read_full_text(service))[0][7]
+    assert ABSTRACT_FALLBACK_FLAG in r.analysis.flags
+    assert "claim 1: quote not found in the paper" in r.analysis.flags
+
+
+async def test_fallback_off_makes_no_second_call():
+    service, provider = fallback_service([reading_json(claims=[])], on=False)
+    r = (await read_full_text(service))[0][7]
+    assert provider.calls == 1 and r.analysis.analysis.claims == []
+    assert ABSTRACT_FALLBACK_FLAG not in r.analysis.flags
+
+
+async def test_fallback_not_used_when_the_full_text_has_claims_or_the_abstract_is_short():
+    service, provider = fallback_service([reading_json()])
+    await read_full_text(service)
+    assert provider.calls == 1
+    service, provider = fallback_service([reading_json(claims=[])])
+    await service.read({7: paper(abstract="too short")}, {7: paper_text(FULL_SECTIONS)})
+    assert provider.calls == 1
+
+
+async def test_fallback_with_no_claims_either_keeps_the_full_text_reading():
+    service, provider = fallback_service([reading_json(claims=[]), reading_json(claims=[])])
+    r = (await read_full_text(service))[0][7]
+    assert provider.calls == 2 and r.analysis.analysis.claims == []
+    assert ABSTRACT_FALLBACK_FLAG not in r.analysis.flags
+    assert r.summary.summary.key_findings[0].statement == NO_RESULT
+
+
+async def test_fallback_failure_keeps_the_full_text_reading_with_a_warning():
+    service, provider = fallback_service([reading_json(claims=[]), ProviderRejected("a", "bad request")])
+    results, warnings = await read_full_text(service)
+    r = results[7]
+    assert provider.calls == 2 and r.analysis.based_on == "full text" and r.analysis.analysis.claims == []
+    assert warnings == ["no claims in the full text, and reading the abstract again failed: Training study"]
+
+
+def test_descriptive_findings_rule_is_off_by_default_and_only_adds_text():
+    """READING_DESCRIPTIVE_FINDINGS (9 Dec 2026): off keeps the measured prompt (and ANALYSIS_VERSION) unchanged."""
+    from app.services.analysis_service import DESCRIPTIVE_FINDINGS, reading_prompt
+    off, on = reading_prompt(False), reading_prompt(True)
+    assert off == READING_PROMPT and DESCRIPTIVE_FINDINGS not in off
+    assert on.replace(DESCRIPTIVE_FINDINGS, "") == off
+    assert 'direction = "other"' in on

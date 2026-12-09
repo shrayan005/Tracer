@@ -56,6 +56,8 @@ Give each paper AS MANY claims as you would if it were the only paper: every mai
 merged or left out to keep the answer short.
 Return {"results": [...]}: one reading per paper, each with the paper's id."""
 BATCH_TOKENS_PER_PAPER = 2500           # an abstract's reading is short; the batch's answer budget grows with it
+# Short abstracts only (8 Dec 2026, READ_ABSTRACT_BATCH_MAX_CHARS): Read v2 lost ~20% of claims batching EVERY
+# abstract (results merged). With a limit, only abstracts at or under it share a call; longer ones are read alone.
 
 
 @dataclass
@@ -68,12 +70,27 @@ class ToRead:
     source: str
 
 
+# READ_ABSTRACT_FALLBACK (9 Dec 2026): a full-text reading with NO claims is read once more from the abstract alone.
+# The full-text context is trimmed (results 5,000 chars from the start), so a long Results section can hide the
+# finding the abstract states plainly. The flag says where the claims came from; they are checked like any others.
+ABSTRACT_FALLBACK_FLAG = "claims from the abstract: the full-text reading found none"
+
+
 class ReadingService:
-    def __init__(self, gateway: LlmGateway, max_parallel: int = 2, max_tokens: int = 5000, abstract_batch: int = 1):
+    def __init__(self, gateway: LlmGateway, max_parallel: int = 2, max_tokens: int = 5000, abstract_batch: int = 1,
+                 batch_max_chars: int = 0, prompt: str = READING_PROMPT, abstract_fallback: bool = False):
         self.gateway = gateway
+        self.prompt = prompt                  # the reading prompt (findings_eval compares two on the same papers)
         self.max_parallel = max_parallel      # LLM calls at the same time (free tier: keep low)
         self.max_tokens = max_tokens          # summary + analysis in one answer: more than either alone (3000/4000)
         self.abstract_batch = max(1, abstract_batch)    # abstract-only papers per call (1 = one call per paper)
+        self.batch_max_chars = max(0, batch_max_chars)  # only abstracts this short are batched (0 = any length)
+        self.abstract_fallback = abstract_fallback      # full text gave no claims: read the abstract once more
+
+    def batchable(self, item: ToRead) -> bool:
+        """May this paper share a call? Abstract-only and, with batch_max_chars, a SHORT abstract: a short abstract
+        holds one or two results, so there is little to merge; a longer one keeps its own call. Full texts never."""
+        return item.text is None and (not self.batch_max_chars or len(item.source) <= self.batch_max_chars)
 
     async def read(self, papers: dict[int, PaperRecord], texts: dict[int, PaperText] | None = None
                    ) -> tuple[dict[int, Reading], list[str]]:
@@ -96,7 +113,7 @@ class ReadingService:
             async with slot(semaphore, "reading slot"):       # queue span on the timeline if we waited
                 try:
                     with span(f"read paper {key}", paper_id=key, full_text=item.text is not None):
-                        done[key] = await self._read_one(item)
+                        done[key] = await self._read_one(item, warnings)
                 except LlmError as e:
                     log.warning("reading failed for %r: %s", item.paper.title[:60], e)
                     warnings.append(f"could not read: {item.paper.title[:80]}")
@@ -110,24 +127,55 @@ class ReadingService:
                     log.warning("batched reading failed (%d papers), reading them one by one: %s", len(keys), e)
             await asyncio.gather(*(one(k) for k in keys if k not in done))     # left out or failed: alone
 
-        abstracts = [k for k, item in prepared.items() if item.text is None] if self.abstract_batch > 1 else []
+        abstracts = [k for k, item in prepared.items() if self.batchable(item)] if self.abstract_batch > 1 else []
         groups = [abstracts[i:i + self.abstract_batch] for i in range(0, len(abstracts), self.abstract_batch)]
         await asyncio.gather(*(one(k) for k in prepared if k not in abstracts),
                              *(batch(g) if len(g) > 1 else one(g[0]) for g in groups))
         return {key: done[key] for key in papers if key in done}, warnings
 
-    async def _read_one(self, item: ToRead) -> Reading:
-        messages = [{"role": "system", "content": READING_PROMPT.format(what=WHAT[item.based_on])},
+    async def _read_one(self, item: ToRead, warnings: list[str] | None = None) -> Reading:
+        raw = await self._ask(item)
+        reading = checked(raw, item)
+        if self.abstract_fallback and item.text is not None and not reading.analysis.analysis.claims:
+            reading = await self._claims_from_abstract(item, raw, reading, warnings if warnings is not None else [])
+        return reading
+
+    async def _ask(self, item: ToRead) -> PaperReading:
+        messages = [{"role": "system", "content": self.prompt.format(what=WHAT[item.based_on])},
                     {"role": "user", "content": f"<paper>\n{item.body}\n</paper>"}]
         reading, _ = await self.gateway.complete_structured(messages, PaperReading, purpose="read",
                                                             max_tokens=self.max_tokens)
-        return checked(reading, item)
+        return reading
+
+    async def _claims_from_abstract(self, item: ToRead, raw: PaperReading, reading: Reading,
+                                    warnings: list[str]) -> Reading:
+        """A full-text reading with no claims, read again from the abstract only (READ_ABSTRACT_FALLBACK). The
+        appraisal and summary fields stay the full text's (it saw the methods); only the claims come from the
+        abstract. The merged reading goes through checked() against the FULL-TEXT item: its source starts with the
+        abstract, so the quotes are verified, the key findings are rebuilt from the claims by to_summary(), and
+        based_on stays "full text" (the appraisal's provenance, which quality and backup_facts depend on)."""
+        abstract_item = prepare(item.paper, None)          # None: the abstract is shorter than MIN_ABSTRACT_CHARS
+        if abstract_item is None:
+            return reading
+        try:
+            with span("read abstract again (no claims in full text)", full_text=False):
+                second = await self._ask(abstract_item)
+        except LlmError as e:                               # never fail the paper: the full-text reading stands
+            log.warning("abstract re-reading failed for %r: %s", item.paper.title[:60], e)
+            warnings.append(f"no claims in the full text, and reading the abstract again failed: "
+                            f"{item.paper.title[:80]}")
+            return reading
+        if not checked(second, abstract_item).analysis.analysis.claims:   # drops placeholder claims from `second`
+            return reading                                  # the abstract states no result either: unchanged
+        merged = checked(raw.model_copy(update={"claims": second.claims}), item)
+        merged.analysis.flags.append(ABSTRACT_FALLBACK_FLAG)
+        return merged
 
     async def _read_batch(self, items: dict[int, ToRead]) -> dict[int, Reading]:
         """Several abstract-only papers in one call. Papers the answer leaves out are simply not returned."""
         ids = list(items)                                   # the prompt's ids are 0..n-1, not database ids
         blocks = "\n\n".join(f'<paper id="{i}">\n{items[key].body}\n</paper>' for i, key in enumerate(ids))
-        messages = [{"role": "system", "content": READING_PROMPT.format(what=WHAT["abstract"]) + BATCH_NOTE},
+        messages = [{"role": "system", "content": self.prompt.format(what=WHAT["abstract"]) + BATCH_NOTE},
                     {"role": "user", "content": blocks}]
         answer, _ = await self.gateway.complete_structured(
             messages, ReadingBatch, purpose="read",

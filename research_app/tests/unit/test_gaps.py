@@ -101,12 +101,97 @@ def test_participant_rules_are_silent_for_non_human_studies():
     assert not any("randomised" in g or "sex" in g or "Small samples" in g for g in gaps)
 
 
+def test_general_field_asks_people_questions_only_of_studies_of_people():
+    """Docker topic 7 (trade policy, no participants): 'No study reports effect sizes' was a gap and idea evidence."""
+    trade = [paper(f"(P{i}, 2020)", study_type=t, n=None, sex="not applicable", duration="not applicable",
+                   effect_sizes="not reported", blinded="not reported", control_group="not reported")
+             for i, t in enumerate(["cross_sectional", "narrative_review", "other", "computational"])]
+    gaps = find_gaps(profile(trade), "general")
+    assert not any("effect sizes" in g or "blinding" in g or "control group" in g for g in gaps)
+    assert "No study shares its data or code." in gaps
+    assert "No systematic review or meta-analysis pools these results." in gaps
+    # psychology-like papers in the same field family still get them
+    people = [paper(f"(P{i}, 2020)", sex="mixed", n=40) for i in range(4)]
+    assert "No study reports effect sizes." in find_gaps(profile(people), "general")
+    # biomedical keeps its measured rules unchanged
+    assert "No study reports effect sizes." in find_gaps(profile(trade), "biomedical")
+
+
+def test_social_science_household_surveys_get_no_trial_blinding_or_sex_gaps():
+    """Docker topic 8 (9 Dec 2026, remittances in Nepal): household surveys have people, so the general gate passed and
+    the gaps asked for randomised remittances, blinding and participants' sex."""
+    surveys = [paper(f"(P{i}, 2019)", study_type=t, n=n, sex=s, duration="not reported", statistics_reported="yes",
+                     data_available="yes" if i == 0 else "not reported")
+               for i, (t, n, s) in enumerate([("cross_sectional", 3912, "mixed"), ("cohort", 5988, "not reported"),
+                                              ("other", 1200, "not reported"), ("cross_sectional", 2400, "mixed"),
+                                              ("cohort", 800, "not reported")])]
+    general = find_gaps(profile(surveys), "general")                 # what topic 8 got
+    assert "No randomised controlled trial among the selected papers." in general
+    assert "No study reports blinding." in general
+    gaps = find_gaps(profile(surveys), "social_science")
+    assert gaps == ["No systematic review or meta-analysis pools these results.",
+                    "Data or code shared in only 1 of 5 studies."]
+    assert not any(word in g for g in gaps for word in ("randomised", "blinding", "sex", "control group",
+                                                        "effect sizes", "Small samples"))
+
+
+def test_doctrinal_papers_are_not_asked_to_share_data():
+    """9 Dec 2026 sweep (AI copyright law, 9 of 10 papers theoretical): 'No study shares its data or code' was the
+    only gap, and an idea proposed an open-data framework for legal analysis."""
+    law = [paper(f"(L{i}, 2025)", study_type="theoretical", n=None, sex="not applicable", duration="not applicable")
+           for i in range(9)] + [paper("(R, 2025)", study_type="systematic_review", n=None, sex="not applicable")]
+    assert find_gaps(profile(law), "social_science") == []
+    # empirical papers in the same field still get the gap
+    surveys = [paper(f"(S{i}, 2025)", study_type="cross_sectional", n=500) for i in range(3)]
+    assert "No study shares its data or code." in find_gaps(profile(surveys), "social_science")
+
+
+def test_general_field_without_people_gets_no_short_study_gap():
+    """9 Dec 2026 sweep (green roofs): simulation periods were counted as 'Mostly short studies'."""
+    models = [paper(f"(M{i}, 2018)", study_type="computational", n=None, sex="not applicable", duration=d)
+              for i, d in enumerate(["single session", "under 3 months", "under 3 months", "under 3 months"])]
+    assert not any(g.startswith("Mostly short") for g in find_gaps(profile(models), "general"))
+    people = [paper(f"(P{i}, 2018)", sex="mixed", n=40, duration="under 3 months") for i in range(4)]
+    assert any(g.startswith("Mostly short") for g in find_gaps(profile(people), "general"))
+
+
+def test_general_field_without_people_gets_data_themes():
+    """A climate model's 'urban population' is not a narrow population of participants."""
+    models = [paper("(A, 2018)", sex="not applicable", limitations=["Results for the urban population of one city "
+                                                                    "may not generalise to other climates."]),
+              paper("(B, 2019)", sex="not applicable", limitations=["Only the summer weeks of 2016 were modelled; "
+                                                                    "findings may not generalize."])]
+    assert [s.theme for s in shared_limitations(models, "general")] == ["may not generalise"]
+
+
 def test_shared_limitations_need_two_papers():
     papers = [paper("(A, 2020)", limitations=["The small sample size limits power."]),
               paper("(B, 2021)", limitations=["Only ten participants; a small number."]),
               paper("(C, 2022)", limitations=["Surface EMG crosstalk."])]
     shared = shared_limitations(papers)
     assert [(s.theme, s.papers) for s in shared] == [("small sample", ["(A, 2020)", "(B, 2021)"])]
+
+
+def test_cs_limitations_are_not_a_narrow_population():
+    """Docker topic 11 (transformers): Zhang 2022 and Zhai 2022 were shown as 'one sex / narrow population'."""
+    vit = [paper("(Zhang et al., 2022)", limitations=["In future work we plan to generalize this idea to non-image "
+                                                      "domains."]),
+           paper("(Zhai et al., 2022)", limitations=["Note, that our conclusions may not necessarily generalize beyond "
+                                                     "the scale we have studied.",
+                                                     "This work uses the proprietary JFT-3B dataset."]),
+           paper("(C, 2021)", limitations=["We fine-tune pre-trained multi-head models; normalize inputs; the "
+                                           "results may not generalize to other tasks. Data not publicly available."])]
+    shared = shared_limitations(vit, "cs")
+    assert [(s.theme, s.papers) for s in shared] == [
+        ("may not generalise", ["(Zhai et al., 2022)", "(C, 2021)"]),       # Zhang's sentence is a future plan
+        ("limited or unavailable data", ["(Zhai et al., 2022)", "(C, 2021)"])]
+    # the same words in a people field: no false "narrow population" from pre-trained / multi-head / normalize
+    assert not any(s.theme.startswith("one sex") or s.theme.startswith("not all muscles")
+                   for s in shared_limitations(vit, "general"))
+    # a real narrow population still counts
+    people = [paper("(A, 2020)", limitations=["Only men were studied."]),
+              paper("(B, 2021)", limitations=["All participants were young female athletes."])]
+    assert [s.theme for s in shared_limitations(people)] == ["one sex / narrow population"]
 
 
 # ---------- the service ----------

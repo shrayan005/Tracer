@@ -33,12 +33,30 @@ class SourceClient(Protocol):
 async def http_get(client: httpx.AsyncClient, source: str, url: str, *, params: dict | None = None,
                    headers: dict | None = None, timeout: float = 30, retries: int = 1) -> httpx.Response:
     """GET with a timeout and one polite retry on 429/5xx. Raises SourceError on failure."""
+    return await _request(client, "GET", source, url, params=params, headers=headers, timeout=timeout,
+                          retries=retries)
+
+
+async def http_post(client: httpx.AsyncClient, source: str, url: str, *, json: dict, params: dict | None = None,
+                    headers: dict | None = None, timeout: float = 30, retries: int = 1) -> httpx.Response:
+    """POST a JSON body, same timeout, retries and errors as http_get (batch lookups, e.g. Semantic Scholar's)."""
+    return await _request(client, "POST", source, url, json=json, params=params, headers=headers, timeout=timeout,
+                          retries=retries)
+
+
+async def _request(client: httpx.AsyncClient, method: str, source: str, url: str, *, json: dict | None = None,
+                   params: dict | None = None, headers: dict | None = None, timeout: float = 30,
+                   retries: int = 1) -> httpx.Response:
     all_headers = {"User-Agent": USER_AGENT, **(headers or {})}
     for attempt in range(retries + 1):
         try:
             # the job timeline: one 'http' span per request (host + path only: params can hold API keys)
-            with span(f"GET {source}", kind="http", source=source, path=_path(url), attempt=attempt + 1):
-                response = await client.get(url, params=params, headers=all_headers, timeout=timeout)
+            with span(f"{method} {source}", kind="http", source=source, path=_path(url), attempt=attempt + 1):
+                if method == "GET":
+                    response = await client.get(url, params=params, headers=all_headers, timeout=timeout)
+                else:
+                    response = await client.request(method, url, json=json, params=params, headers=all_headers,
+                                                    timeout=timeout)
                 annotate(status=response.status_code)
         except httpx.HTTPError as e:                       # no internet, DNS failure, timeout...
             if attempt < retries:

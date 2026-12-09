@@ -194,3 +194,79 @@ async def test_doi_without_pmid_is_looked_up_in_one_esearch_and_not_fetched_twic
     assert len(seen) == 2                                         # one esearch + one efetch, no second efetch
     assert papers[0].pmid == "77" and papers[0].abstract == LONG.strip() and papers[1].pmid is None
     assert filled.pmid_from_doi == 1 and filled.fetched == 1 and set(misses.items) == {"10.1/absent"}
+
+
+# ---------- a second source after PubMed (Semantic Scholar, 9 Dec 2026) ----------
+
+ECON = "Using data from the longitudinal panel surveys of 1996, 2004 and 2011, this paper examines remittances. " * 3
+
+
+class FakeAbstracts:
+    """An AbstractSource: abstracts by DOI from a dict; remembers what it was asked; may fail."""
+    name = "semantic_scholar"
+
+    def __init__(self, known=None, error=None):
+        self.known, self.error, self.asked = known or {}, error, []
+
+    async def abstracts(self, dois):
+        self.asked.append(list(dois))
+        if self.error is not None:
+            raise self.error
+        return {d: self.known[d] for d in dois if d in self.known}
+
+
+async def test_the_second_source_gets_only_the_papers_pubmed_could_not_fill():
+    def handler(request):
+        return httpx.Response(200, content=answer(article("2", f"<AbstractText>{LONG}</AbstractText>")))
+    extra = FakeAbstracts({"10.1016/j.worlddev.2018.05.019": ECON, "10.1/in-pubmed": "never asked"})
+    papers = [paper("in pubmed", pmid="2", doi="10.1/in-pubmed"),
+              paper("economics", doi="https://doi.org/10.1016/J.WORLDDEV.2018.05.019"),
+              paper("no doi"), paper("has one", abstract=LONG, doi="10.1/has-one")]
+    filled = await AbstractFiller(fake_web(handler), doi_lookup=False, extra=extra).fill(papers)
+    assert extra.asked == [["10.1016/j.worlddev.2018.05.019"]]            # ONE batch, after PubMed, by DOI
+    assert papers[0].abstract == LONG.strip() and papers[1].abstract == ECON.strip() and papers[2].abstract is None
+    assert (filled.missing, filled.fetched, filled.fetched_extra) == (3, 1, 1)
+    assert "1 from semantic_scholar" in filled.summary()
+
+
+async def test_second_source_misses_are_remembered_and_its_failures_are_not():
+    def handler(request):
+        raise AssertionError("no PubMed request expected: no PMID, no DOI lookup")
+    misses = MemoryMisses()
+    extra = FakeAbstracts({})
+    filler = AbstractFiller(fake_web(handler), doi_lookup=False, extra=extra, no_extra=misses)
+    await filler.fill([paper("unknown", doi="10.1/gone")])
+    assert set(misses.items) == {"10.1/gone"}
+    await filler.fill([paper("unknown", doi="10.1/gone")])
+    assert extra.asked == [["10.1/gone"]]                                   # a known miss is not asked again
+
+    busy = AbstractFiller(fake_web(handler), doi_lookup=False, no_extra=(fresh := MemoryMisses()),
+                          extra=FakeAbstracts(error=SourceError("semantic_scholar", "HTTP 429", status=429)))
+    papers = [paper("busy", doi="10.1/busy")]
+    filled = await busy.fill(papers)                                        # never fatal
+    assert papers[0].abstract is None and filled.errors == ["[semantic_scholar] HTTP 429"]
+    assert fresh.items == {}                                                # ask again next run
+
+
+async def test_the_second_source_runs_even_when_pubmed_fails():
+    def handler(request):
+        return httpx.Response(200, content=b"<html><body>busy</body></html>")
+    papers = [paper("p", pmid="2", doi="10.1/b")]
+    filler = AbstractFiller(fake_web(handler), doi_lookup=False, extra=FakeAbstracts({"10.1/b": ECON}))
+    filled = await filler.fill(papers)
+    assert papers[0].abstract == ECON.strip() and filled.fetched == 0 and filled.fetched_extra == 1 and filled.errors
+
+
+async def test_semantic_scholar_batch_lookup_posts_the_dois_once():
+    import json
+
+    from app.integrations.sources.semantic_scholar import SemanticScholarClient
+    seen = []
+
+    def handler(request):
+        seen.append((request.method, dict(request.url.params), json.loads(request.content)))
+        return httpx.Response(200, json=[{"paperId": "x", "abstract": ECON}, None, {"paperId": "y", "abstract": None}])
+    s2 = SemanticScholarClient(httpx.AsyncClient(transport=httpx.MockTransport(handler)))
+    found = await s2.abstracts(["https://doi.org/10.1/A", "10.1/b", "10.1/c", "10.1/a"])
+    assert seen == [("POST", {"fields": "externalIds,abstract"}, {"ids": ["DOI:10.1/a", "DOI:10.1/b", "DOI:10.1/c"]})]
+    assert found == {"10.1/a": ECON.strip(), "10.1/c": None}               # 10.1/b: unknown to S2, left out

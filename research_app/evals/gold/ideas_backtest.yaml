@@ -1,0 +1,53 @@
+how_to: >
+  The ideas backtest (python -m app.evals run ideas-backtest) asks: knowing only the papers published up to
+  `cutoff`, would the Ideas step propose studies that were published in the `horizon` years after it? No researched
+  topic is needed: the past papers come from OpenAlex with a date filter (the `queries`), the later papers from
+  OpenAlex too (each idea's own search query). Pick cutoffs where the field kept moving afterwards, and mix fields.
+  `split: dev` = you may tune prompts on these; mark a case `holdout` to keep it as a test case.
+  Note: every cutoff here is before the ideas model's training data ends, so leakage is possible (see the scorecard).
+cases:
+  time_restricted_eating:
+    question: "Effects of time-restricted eating on body weight and metabolic health in adults"
+    queries: ["time-restricted eating weight loss", "time-restricted feeding metabolic health humans"]
+    field_family: biomedical
+    field: nutrition
+    cutoff: 2018
+    horizon: 5
+    split: dev
+    note: "a young field in 2018 (mostly small pilot trials); many RCTs followed 2019-2023"
+  low_resource_nmt:
+    question: "Improving neural machine translation for low-resource language pairs"
+    queries: ["low-resource neural machine translation", "neural machine translation data augmentation back-translation"]
+    field_family: cs
+    field: machine translation
+    cutoff: 2018
+    horizon: 4
+    split: dev
+    note: "back-translation and transfer were open questions; multilingual pre-training came after"
+  growth_mindset:
+    question: "Do growth mindset interventions improve academic achievement of school students?"
+    queries: ["growth mindset intervention academic achievement", "implicit theories of intelligence intervention students"]
+    field_family: general
+    field: education / psychology
+    cutoff: 2017
+    horizon: 5
+    split: dev
+    note: "large-scale replications and meta-analyses were published after 2017"
+  microplastics_freshwater:
+    question: "Microplastic pollution in freshwater fish: occurrence and effects"
+    queries: ["microplastics freshwater fish ingestion", "microplastic effects freshwater organisms"]
+    field_family: general
+    field: environmental science
+    cutoff: 2017
+    horizon: 5
+    split: dev
+    note: "freshwater work lagged marine studies in 2017; many field surveys and lab exposures followed"
+  minimalist_running_shoes:
+    question: "Do minimalist running shoes change running biomechanics and injury risk?"
+    queries: ["minimalist running shoes injury", "barefoot running biomechanics footwear transition"]
+    field_family: sport_biomechanics
+    field: sports biomechanics
+    cutoff: 2016
+    horizon: 5
+    split: dev
+    note: "transition trials with injury follow-up were called for around 2014-2016"

@@ -98,8 +98,9 @@ def create_app() -> FastAPI:
     app.include_router(connected_apps_controller.router)
     if get_settings().mcp_http_enabled:
         add_mcp(app)
-    # through a public tunnel (ngrok) only MCP + the OAuth login are reachable; from this machine, everything
-    app.add_middleware(PublicGate, redis_factory=get_redis)
+    # through a public tunnel (ngrok) only MCP + the OAuth login are reachable; from this machine (and from the
+    # deployed domain in PUBLIC_HOSTS), everything
+    app.add_middleware(PublicGate, redis_factory=get_redis, full_hosts=frozenset(get_settings().public_hosts))
     return app
 
 

@@ -26,7 +26,7 @@ export function AppLayout() {
 
   if (me.isPending) return null; // a split second on first load; avoids a flash of the login page
   if (me.error instanceof ApiError && me.error.status === 401) {
-    return <Navigate to="/login" replace state={{ from: location.pathname }} />;
+    return <Navigate to="/login" replace state={{ from: location.pathname + location.search }} />;
   }
   if (me.error) return <div className="empty"><strong>Can't reach the server</strong>{me.error.message}</div>;
 

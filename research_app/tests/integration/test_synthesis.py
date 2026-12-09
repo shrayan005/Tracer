@@ -229,3 +229,30 @@ async def test_unchanged_papers_reuse_the_connections_and_the_write_up(session):
     assert (connect_llm.calls, gaps_llm.calls) == (2, 2)                    # the prompt changed: asked again
     await service.run(topic.id, "another brief", "sport_biomechanics", inputs(papers), refresh=True)
     assert (connect_llm.calls, gaps_llm.calls) == (3, 3)                    # refresh: always asked again
+
+
+async def test_one_call_mode_stores_both_results_and_reuses_them(session):
+    import json
+
+    from app.integrations.llm.gateway import LlmGateway
+    from app.services.synthesis_call import CombinedSynthesis
+    from tests.fakes import FakeProvider
+
+    async def no_sleep(_s):
+        pass
+    answer = json.dumps({"groups": [{"question": "Does training increase strength?", "finding": "both gained",
+                                     "members": [{"claim_id": "P1.C1", "stance": "supports"},
+                                                 {"claim_id": "P2.C1", "stance": "supports"}]}],
+                         "gaps": {"summary": "No randomised controlled trial is among the papers.",
+                                  "next_studies": ["A randomised trial."]}})
+    llm = FakeProvider("a", [answer] * 2)
+    topic, papers = await make_topic(session)
+    service = SynthesisService(FakeAnalyzer({papers[0].id: 25, papers[1].id: 7}), FakeConnector(), FakeGaps(),
+                               uow_for(session), combined=CombinedSynthesis(LlmGateway([llm], sleep=no_sleep)))
+    await service.run(topic.id, "brief", "sport_biomechanics", inputs(papers))
+    report = await ResearchService(None, None, None, uow_for(session)).load(topic.id)
+    assert llm.calls == 1 and len(report.connections) == 1
+    assert report.gaps.write_up.next_studies == ["A randomised trial."]
+    assert "a connection flag" not in report.synthesis_flags                # the separate fakes were not used
+    await service.run(topic.id, "brief", "sport_biomechanics", inputs(papers))
+    assert llm.calls == 1                                                   # same prompt: reused, no call

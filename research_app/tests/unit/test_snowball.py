@@ -245,3 +245,12 @@ def test_prefilter_counts_similar_links_like_citation_links():
     scores = word_scores([linked(SOURCE, 3), linked("similar", 3), mixed, linked("similar", 5)], queries)
     assert scores[0] == scores[1] == scores[2] == scores[3]     # same weight, one shared cap of 3 seeds
     assert word_scores([linked("similar", 1)], queries)[0] < scores[0]
+
+
+def test_core_term_is_the_word_most_queries_share():
+    from app.services.snowball import core_term
+    plan = ["creatine supplementation and muscle strength in older adults", "creatine muscle strength older adults",
+            "dose response creatine elderly resistance training"]
+    assert core_term(plan) == "creatine"
+    assert core_term(["the of and"]) is None
+    assert core_term(["randomized controlled trial of caffeine", "caffeine and sleep"]) == "caffeine"   # generic skipped

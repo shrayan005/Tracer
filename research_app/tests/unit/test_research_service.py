@@ -599,3 +599,74 @@ async def test_a_failed_run_stops_the_preparing(saved):
         await service.research("triceps", 3, index=False)
     await asyncio.sleep(0.01)                                               # let the cancel land
     assert "index stopped" in events
+
+
+# ---------- title-only picks (9 Dec 2026) ----------
+
+class TitleOnlyDiscovery:
+    """The best paper ('torque') has no abstract, as World Development 2018 in Docker topic 8."""
+
+    async def discover(self, topic, user_id, say=None):
+        result = discovery_result()
+        for c in result.candidates:
+            if c.paper.title == "Triceps elbow extension torque":
+                c.paper.abstract = None
+        return result
+
+
+async def title_only_run(select_max, fulltext=None, reader=None, **kwargs):
+    service = ResearchService(TitleOnlyDiscovery(), FakeScreener(), reader or FakeSummarizer(), fake_unit_of_work,
+                              prefilter_keep=40, select_max=select_max, select_min=1, fulltext_shortlist=select_max,
+                              fulltext=fulltext, **kwargs)
+    service.load = lambda topic_id, user_id=None: _report()
+    messages = []
+
+    async def collect(message):
+        messages.append(message)
+    await service.research("triceps", 3, progress=collect)
+    return service, messages
+
+
+async def test_a_title_only_pick_is_replaced_by_the_next_readable_paper(saved):
+    ids = {title: 100 + i for i, title in enumerate(RELEVANCE)}
+    torque, emg = ids["Triceps elbow extension torque"], ids["Triceps elbow extension EMG in athletes"]
+    _, messages = await title_only_run(select_max=4)                  # 5 relevant: one readable one to spare
+    selection = saved["selection"]
+    assert torque not in selection and emg in selection and len(selection) == 4
+    assert selection[emg]["rank"] == 4                                # from below the picks: last place
+    assert "1 title-only paper (no abstract, no free full text) replaced by the next readable one" in messages
+    run = saved["run"][1]["run_stats"]
+    assert run["title_only"] == {"replaced": [{"dropped": "Triceps elbow extension torque",
+                                               "taken": "Triceps elbow extension EMG in athletes"}], "kept": []}
+    assert run["counts"]["title_only_replaced"] == 1
+    assert not any("neither an abstract" in w for w in run["warnings"])
+
+
+async def test_a_title_only_pick_is_kept_with_a_warning_when_no_readable_paper_is_left(saved):
+    ids = {title: 100 + i for i, title in enumerate(RELEVANCE)}
+    _, messages = await title_only_run(select_max=5)                  # every relevant paper is already picked
+    assert ids["Triceps elbow extension torque"] in saved["selection"] and len(saved["selection"]) == 5
+    run = saved["run"][1]["run_stats"]
+    assert ('1 selected paper has neither an abstract nor a free full text, and no readable paper was left to take '
+            'its place; listed by title only: "Triceps elbow extension torque"') in run["warnings"]
+    assert run["title_only"] == {"replaced": [], "kept": ["Triceps elbow extension torque"]}
+    assert not any("title-only" in m for m in messages)
+
+
+async def test_a_title_only_paper_with_a_full_text_keeps_its_place(saved):
+    ids = {title: 100 + i for i, title in enumerate(RELEVANCE)}
+    torque = ids["Triceps elbow extension torque"]
+    await title_only_run(select_max=4, fulltext=FakeFullText({torque}))
+    assert torque in saved["selection"] and saved["selection"][torque]["rank"] == 1
+    assert "title_only" not in saved["run"][1]["run_stats"]
+
+
+async def test_the_replacement_gets_its_own_full_text_lookup(saved):
+    ids = {title: 100 + i for i, title in enumerate(RELEVANCE)}
+    emg = ids["Triceps elbow extension EMG in athletes"]
+    fulltext = FakeFullText({emg})
+    service, messages = await title_only_run(select_max=4, fulltext=fulltext)
+    assert emg in saved["selection"] and fulltext.asked == {emg}       # it was below the pool: looked up now
+    assert set(service.reader.texts) == {emg}                          # ...and read from its full text
+    assert saved["run"][1]["run_stats"]["counts"]["full_text"] == 1
+    assert "full text for 1 of 4 selected papers" in messages

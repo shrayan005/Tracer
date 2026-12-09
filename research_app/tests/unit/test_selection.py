@@ -1,8 +1,8 @@
 from datetime import date
 
 from app.domain.schemas import PaperRecord, PaperScreening
-from app.services.selection import (WEIGHTS, prefer_full_text, select_best, select_diverse, score_paper,
-                                     selection_stats)
+from app.services.selection import (WEIGHTS, below_picks, prefer_full_text, replace_unreadable, select_best,
+                                     select_diverse, score_paper, selection_stats)
 from app.services.trust import assess_trust
 
 TODAY = date(2026, 11, 20)
@@ -324,3 +324,46 @@ def test_a_bigger_pool_keeps_the_shortlist_and_its_review_limit():
     assert sum(s.screening.study_type == "meta_analysis" for s in pool) == 2   # the shortlist's limit, not 16's
     wider = select_best(papers, screens, "biomedical", k_max=16, k_min=1, today=TODAY, k_final=10).picked
     assert sum(s.screening.study_type == "meta_analysis" for s in wider) == 3  # (without it: one more review)
+
+
+# ---------- title-only picks (9 Dec 2026) ----------
+
+def test_a_title_only_pick_gives_its_place_to_the_next_readable_paper():
+    pool = pooled(TEN + [0.71, 0.70])
+    readable = set(range(12)) - {3, 10}                  # place 4 has only a title; so has the first spare paper
+    sel = replace_unreadable(pool[:10], pool[10:], readable)
+    swap, = sel.replaced
+    assert (swap.dropped.index, swap.taken.index) == (3, 11)                  # the first READABLE spare one
+    assert [s.index for s in sel.picked] == [0, 1, 2, 4, 5, 6, 7, 8, 9, 11]   # it goes last: rank means "best"
+    assert sel.kept == [] and sel.warnings == []
+
+
+def test_papers_with_an_abstract_or_full_text_are_untouched():
+    pool = pooled(TEN + [0.71])
+    sel = replace_unreadable(pool[:10], pool[10:], set(range(11)))
+    assert sel.picked == pool[:10] and sel.replaced == [] and sel.warnings == []
+
+
+def test_a_title_only_pick_is_kept_with_a_warning_when_nothing_readable_is_left():
+    pool = pooled(TEN + [0.71])
+    sel = replace_unreadable(pool[:10], pool[10:], set(range(10)) - {3})     # the spare paper: title only too
+    assert sel.picked == pool[:10] and sel.replaced == []
+    assert [s.index for s in sel.kept] == [3]
+    assert sel.warnings == ['1 selected paper has neither an abstract nor a free full text, and no readable paper '
+                            'was left to take its place; listed by title only: "topic3 word3 thing3"']
+
+
+def test_a_spare_near_duplicate_of_a_remaining_pick_is_skipped():
+    pool = pooled(TEN + [0.71, 0.70])
+    pool[10].paper.title = pool[10].paper.abstract = pool[0].paper.title       # the same paper as place 1
+    sel = replace_unreadable(pool[:10], pool[10:], set(range(12)) - {3})
+    assert [(s.dropped.index, s.taken.index) for s in sel.replaced] == [(3, 11)]
+
+
+def test_spare_papers_are_the_rest_of_the_pool_then_the_others_by_score():
+    pool = pooled(TEN + [0.71, 0.60])
+    outside = pooled([0.50, 0.65, 0.55])
+    for n, s in enumerate(outside):
+        s.index = 20 + n
+    spare = below_picks(pool[:10], pool, pool + outside)
+    assert [s.index for s in spare] == [10, 11, 21, 22, 20]

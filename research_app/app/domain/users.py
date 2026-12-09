@@ -14,6 +14,20 @@ class UserInfo(BaseModel):
     display_name: str | None = None
 
 
+class AuthProviders(BaseModel):
+    """What the login page may offer: the Google button only when Google login is set up (9 Dec 2026)."""
+    google: bool
+    registration_open: bool
+
+
+class GoogleIdentity(BaseModel):
+    """Who Google says signed in: the claims of the ID token, already checked (integrations/google_oauth.py)."""
+    sub: str                         # Google's id for the account: never changes, unlike the email
+    email: str
+    email_verified: bool
+    name: str | None = None
+
+
 class ProviderUsage(BaseModel):
     """One LLM provider's share of a user's calls today: which provider did the work, and which one fails."""
     provider: str                    # groq / gemini / openrouter

@@ -1,0 +1,82 @@
+{
+ "suite": "ideas-backtest",
+ "run_id": 1796697491,
+ "started_at": "2026-12-08T02:38:11.204468Z",
+ "seconds": 25.0,
+ "cases": [
+  "growth_mindset"
+ ],
+ "settings": {
+  "analysis_version": "r1-fa3beafcb6",
+  "judge": "groq",
+  "provider_order": "groq,gemini,openrouter",
+  "routes": "analyze->gemini,chat->gemini,connect->groq,draft->gemini,draft_light->groq,gaps->gemini,ideas->groq,read->gemini,summarize->gemini,synthesis->groq",
+  "groq_model": "openai/gpt-oss-120b",
+  "gemini_model": "gemini-3.5-flash-lite",
+  "results_per_query": "15",
+  "prefilter_keep": "60",
+  "retrieval": "rerank=True/reorder=True refill=True dynamic_k=3-12@0.1 neighbors=1x3"
+ },
+ "metrics": {
+  "grounded_ideas": 3.0,
+  "grounded_hit_rate": 0.333,
+  "grounded_precision_at_k": 0.111,
+  "grounded_years_to_first": 1.0,
+  "grounded_leak_flagged": 0.0,
+  "grounded_hit_rate_clean": 0.333,
+  "baseline_ideas": 3.0,
+  "baseline_hit_rate": 0.0,
+  "baseline_precision_at_k": 0.0,
+  "baseline_years_to_first": 0.0,
+  "baseline_leak_flagged": 0.0,
+  "baseline_hit_rate_clean": 0.0,
+  "lift": 0.333,
+  "k": 3.0,
+  "leaks_removed": 0.0,
+  "judge_quotes_failed": 0.0,
+  "cases_run": 1.0,
+  "cases_judged": 1.0,
+  "llm_calls": 2.0
+ },
+ "details": [
+  "Leakage: the ideas model (groq openai/gpt-oss-120b) learned from text that very likely ends AFTER these cutoffs (2017), so it may know the 'future' papers. Code removes later papers that are a past paper or cited by one, and flags ideas that name a later year or author, but it cannot remove what the model remembers: read every hit as an upper bound, and compare against the baseline (same search, same judge), which knows nothing after the cutoff.",
+  "Options: max_ideas 3 · judge on · budget 2 LLM calls (2 used) · 15 past papers per case",
+  "growth_mindset: cutoff 2017, later papers 2018-2022 · 15 past papers · 9 evidence items (future_work, single_study) · judge",
+  "  grounded miss: Replication of Rehearsal Strategy Reduction · query \"growth mindset rehearsal strategy intervention school randomized trial\"",
+  "    [2.0] related: Learning to Learn: A pilot study on explicit strategy instruction to incoming co (2022)",
+  "    [-1.5] related: Planting the Seeds: Orchestral Music Education as a Context for Fostering Growth (2021)",
+  "    [-4.4] unrelated: Brief Digital Interventions: An Implementation-Sensitive Approach to Addressing  (2022)",
+  "  grounded miss: Clarifying Mindset–Achievement Relationship · query \"growth mindset academic achievement correlation study\"",
+  "    [4.3] related: RELATIONSHIP BETWEEN MINDSET OF PRE-SERVICE ELEMENTARY SCHOOL TEACHER AND ACADEM (2022)",
+  "    [3.6] related: Non-cognitive attributes : correlations to high ability students' academic achie (2018)",
+  "    [3.2] related: The Relationship between Growth Mindset, Grit, and Academic Achievement: Does Go (2020)",
+  "  grounded HIT: Growth Mindset in Rural Schools · query \"rural students growth mindset intervention academic achievement\"",
+  "    [6.6] carries_out: Quick, Easy Mindset Intervention Can Boost Academic Achievement in Large Introdu (2018) · quote: \"quick and easy mindset intervention can produce some gains in academic performance\"",
+  "    [4.5] related: Effects of Growth Mindset (2021)",
+  "    [4.2] related: What Characterises an Effective Mindset Intervention in Enhancing Students’ Lear (2022)",
+  "  baseline miss: Future work: This study suggests that further study is needed to determine the e · query \"growth mindset interventions needed determine effectiveness student\"",
+  "    [4.5] related: The Effects of Two Mindset Interventions on Low-Income Students’ Academic and Ps (2020)",
+  "    [4.0] related: Enhancing children's math motivation with a joint intervention on mindset and ge (2021)",
+  "    [3.8] related: Motivational mindsets, mindset churn and academic performance: The role of a goa (2022)",
+  "  baseline miss: Future work: We also discuss the implications of our work for future research an · query \"growth mindset interventions discuss implications work future\"",
+  "    [0.6] related: Bilingual Cognition and Growth Mindset: A Review of Cognitive Flexibility and It (2021)",
+  "    [-2.7] related: Growth Mindset for Human Resource Development: A Scoping Review of the Literatur (2020)",
+  "    [-3.9] related: The Neuroscience of Growth Mindset and Intrinsic Motivation (2018)",
+  "  baseline miss: Future work: Controlling for mindset, differences in perceived success and stude · query \"growth mindset interventions controlling differences perceived success\"",
+  "    [1.7] related: In the Mindset of Opportunity: Proactive Mindset, Perceived Opportunities, and R (2021)",
+  "    [1.3] related: A growth mindset lowers perceived cognitive load and improves learning: Integrat (2021)",
+  "    [1.0] related: M-LoCUS: A Scalable Intervention Enhances Growth Mindset and Internal Locus of C (2020)"
+ ],
+ "cost": {
+  "ideas · groq": {
+   "calls": 1,
+   "tokens": 2247,
+   "seconds": 2.356
+  },
+  "ideas_backtest_judge · groq": {
+   "calls": 1,
+   "tokens": 4508,
+   "seconds": 1.876
+  }
+ }
+}

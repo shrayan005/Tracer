@@ -1,0 +1,81 @@
+{
+ "suite": "reading-batch",
+ "run_id": 1796698542,
+ "started_at": "2026-12-08T02:55:42.697205Z",
+ "seconds": 368.9,
+ "cases": [
+  "creatine",
+  "triceps"
+ ],
+ "settings": {
+  "analysis_version": "r1-fa3beafcb6",
+  "judge": "groq",
+  "provider_order": "groq,gemini,openrouter",
+  "routes": "analyze->gemini,chat->gemini,connect->groq,draft->gemini,draft_light->groq,gaps->gemini,ideas->groq,read->gemini,summarize->gemini,synthesis->groq",
+  "groq_model": "openai/gpt-oss-120b",
+  "gemini_model": "gemini-3.5-flash-lite",
+  "results_per_query": "15",
+  "prefilter_keep": "60",
+  "retrieval": "rerank=True/reorder=True refill=True dynamic_k=3-12@0.1 neighbors=1x3"
+ },
+ "metrics": {
+  "papers": 12.0,
+  "quotes_found_single": 1.0,
+  "claims_single": 31.0,
+  "failures_single": 0.0,
+  "calls_single": 12.0,
+  "quotes_found_single_again": 1.0,
+  "claims_single_again": 26.0,
+  "failures_single_again": 0.0,
+  "calls_single_again": 12.0,
+  "quotes_found_batched": 1.0,
+  "claims_batched": 20.0,
+  "failures_batched": 0.0,
+  "calls_batched": 4.0,
+  "quotes_found_batched_short": 1.0,
+  "claims_batched_short": 23.0,
+  "failures_batched_short": 0.0,
+  "calls_batched_short": 8.0,
+  "short_limit_chars": 1896.0,
+  "facts_agree_single_again": 0.967,
+  "claim_overlap_single_again": 0.75,
+  "facts_agree_batched": 0.917,
+  "claim_overlap_batched": 0.441,
+  "facts_agree_batched_short": 0.908,
+  "claim_overlap_batched_short": 0.788
+ },
+ "details": [
+  "batched_short: abstracts of at most 1896 characters share a call (6 of 12 papers)",
+  "single_again · The Additive Effects of Creatine Supplementation and Exercis: facts differ from single: sample_size None -> 17",
+  "single_again · Muscle Mass and Fat Reduction: Do Creatine and Whey Protein : facts differ from single: sex not applicable -> male",
+  "single_again · Muscle Fatigue in the Three Heads of Triceps Brachii During : facts differ from single: duration not reported -> single session",
+  "single_again · Early Phase Adaptations in Strength, Muscle Size, and Co-act: facts differ from single: duration single session -> under 3 months",
+  "batched · Effects of resistance training combined with creatine supple: facts differ from single: sample_size 11 -> None, duration not applicable -> not reported",
+  "batched · Creatine Supplementation Enhances Isometric Strength and Bod: facts differ from single: duration 3 months or more -> under 3 months",
+  "batched · Creatine Supplementation during Resistance Training in Older: facts differ from single: duration 3 months or more -> not applicable, control_group yes -> not applicable, randomized yes -> not applicable, blinded not reported -> not applicable",
+  "batched · Muscle Mass and Fat Reduction: Do Creatine and Whey Protein : facts differ from single: sex not applicable -> male",
+  "batched · Muscle Fatigue in the Three Heads of Triceps Brachii During : facts differ from single: duration not reported -> single session",
+  "batched · Early Phase Adaptations in Strength, Muscle Size, and Co-act: facts differ from single: duration single session -> under 3 months",
+  "batched_short · Effects of resistance training combined with creatine supple: facts differ from single: sample_size 11 -> None, sex not reported -> not applicable, control_group yes -> not applicable, randomized yes -> not applicable, blinded not reported -> not applicable, statistics_reported yes -> not applicable, effect_sizes yes -> not applicable",
+  "batched_short · Creatine Supplementation during Resistance Training in Older: facts differ from single: sex mixed -> not reported, duration 3 months or more -> under 3 months",
+  "batched_short · Muscle Fatigue in the Three Heads of Triceps Brachii During : facts differ from single: duration not reported -> single session",
+  "batched_short · Early Phase Adaptations in Strength, Muscle Size, and Co-act: facts differ from single: duration single session -> under 3 months"
+ ],
+ "cost": {
+  "read · gemini": {
+   "calls": 36,
+   "tokens": 143858,
+   "seconds": 348.681
+  },
+  "read · groq": {
+   "calls": 1,
+   "tokens": 4600,
+   "seconds": 4.147
+  },
+  "read · openrouter": {
+   "calls": 4,
+   "tokens": 31002,
+   "seconds": 148.593
+  }
+ }
+}

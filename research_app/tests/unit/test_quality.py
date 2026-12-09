@@ -78,6 +78,17 @@ def test_retracted_and_missing_appraisal_are_unchanged():
     assert apply_quality(trust(3), None, "biomedical", "full text").level == 3
 
 
+def test_social_science_ignores_blinding_randomisation_and_effect_sizes():
+    # Docker topic 8 (9 Dec 2026): household-survey econometrics, n in thousands, nothing blinded or randomised
+    survey = appraisal(n=3000, statistics_reported="yes", data_available="yes")
+    earned, possible, details = score(survey, "social_science")
+    assert (earned, possible) == (3, 4)                               # statistics + sample + data, of 4
+    assert not any(d.startswith(("blinded", "randomised", "effect sizes")) for d in details)
+    assert apply_quality(trust(3), survey, "social_science", "full text").level == 4
+    # the same paper under "general" is held back by the items that do not apply to it
+    assert apply_quality(trust(3), survey, "general", "full text").level == 3
+
+
 def test_cs_values_released_code_and_has_no_sample_item():
     _, possible, details = score(appraisal(n=None, sex="not applicable"), "cs")
     assert possible == 4.5 and not any(d.startswith("n=") for d in details)

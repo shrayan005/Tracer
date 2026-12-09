@@ -43,16 +43,18 @@ def is_public_path(path: str) -> bool:
 
 
 class PublicGate:
-    def __init__(self, app: ASGIApp, redis_factory=None):
+    def __init__(self, app: ASGIApp, redis_factory=None, full_hosts: frozenset[str] = frozenset()):
         self.app = app
         self.redis_factory = redis_factory          # () -> Redis; None: no /register limit (tests)
+        # a deployed domain (settings.public_hosts): the whole app, like localhost; logins still guard the API
+        self.full_hosts = LOCAL_HOSTS | {host_name(h) for h in full_hosts}
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] not in ("http", "websocket"):
             return await self.app(scope, receive, send)              # lifespan
         headers = dict(scope.get("headers") or [])
         host = host_name(headers.get(b"host", b"").decode("latin-1"))
-        if host in LOCAL_HOSTS:
+        if host in self.full_hosts:
             return await self.app(scope, receive, send)
         path = scope.get("path", "")
         if not is_public_path(path):

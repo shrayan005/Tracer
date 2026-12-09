@@ -77,7 +77,7 @@ async def test_the_pipeline_screens_until_its_enough_factor():
 
 def test_the_measured_defaults():
     s = Settings(database_url="postgresql://x")
-    assert (s.search_agent_rounds, s.prefilter_keep, s.screen_step) == (2, 60, 10)
+    assert (s.prefilter_keep, s.screen_step) == (60, 10)
     assert (s.screen_enough_factor, s.screen_min_yield) == (3, 0.3)
 
 

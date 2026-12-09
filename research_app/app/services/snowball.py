@@ -25,6 +25,7 @@ Seeds reviews-first beat best-match-first (found 0.60 vs 0.54 with 4 reviews at 
 """
 
 import asyncio
+import re
 from collections import Counter
 from dataclasses import dataclass, field
 
@@ -33,9 +34,35 @@ from app.domain.errors import SourceError
 from app.domain.schemas import Candidate, PaperRecord
 from app.integrations.sources.pubmed import to_record as pubmed_record
 from app.services.dedupe import record_keys
-from app.services.prefilter import prefilter
+from app.services.prefilter import STOPWORDS, keywords, prefilter
 
 log = get_logger(__name__)
+
+# Words about a study's design or wording, not about WHAT was studied: never the core term.
+GENERIC_WORDS = STOPWORDS | {
+    "randomized", "randomised", "controlled", "trial", "trials", "double", "blind", "blinded", "placebo",
+    "systematic", "meta", "narrative", "reviews", "studies", "pilot", "preliminary", "evidence", "update",
+    "effects", "impact", "influence", "role", "improves", "improve", "improved", "enhances", "enhance",
+    "increases", "increase", "reduces", "reduce", "does", "not", "can", "may", "versus", "between",
+    "after", "following", "from", "into", "its", "their", "new", "novel", "potential", "possible", "use",
+    "changes", "response", "responses", "associated", "association", "relationship", "comparison",
+    "comparative", "different", "current", "future", "applications", "benefits", "insights", "importance",
+    "without", "combined", "combination", "plus", "alone", "via", "toward", "towards", "what", "how", "why",
+}
+
+
+def tokens(text: str) -> list[str]:
+    return re.findall(r"[a-z0-9]+", text.lower())
+
+
+def core_term(queries: list[str]) -> str | None:
+    """The word most queries share (e.g. 'creatine'): seeds must name it, and it ranks the citing works."""
+    counts = Counter(w for q in queries for w in keywords([q]) if w not in GENERIC_WORDS and not w.isdigit())
+    if not counts:
+        return None
+    first = {w: i for i, w in reversed(list(enumerate(w for q in queries for w in tokens(q))))}
+    return min(counts, key=lambda w: (-counts[w], first.get(w, 0)))   # ties: the word named first
+
 
 SOURCE = "citations"
 SIMILAR_SOURCE = "similar"        # found_by source of a similar-articles link (prefilter.SEED_SOURCES counts both)

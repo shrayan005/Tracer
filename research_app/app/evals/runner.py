@@ -51,6 +51,8 @@ class Services:
     draft_brief: DraftBrief | None = None          # draft suite: what to write (--type/--length/--depth)
     user_id: int | None = None                     # draft suite: the local user (owns the topics and the drafts)
     ideas: object | None = None                    # ideas suites: the IdeaService (research ideas)
+    backtester: object | None = None               # ideas-backtest suite: the IdeaBacktester (idea_backtest.py)
+    backtest: object | None = None                 # ideas-backtest suite: BacktestOptions (--cutoff/--budget ...)
 
 
 SuiteResult = tuple[dict[str, float], list[str]]

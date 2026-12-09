@@ -18,13 +18,14 @@ def batch_json(*items) -> str:
     return json.dumps({"results": [{**json.loads(reading_json(claims=[claim(quote=q)])), "id": i} for i, q in items]})
 
 
-def service(script, batch=4):
+def service(script, batch=4, max_chars=0):
     provider = FakeProvider("a", script)
 
     async def no_sleep(_s):
         pass
 
-    return ReadingService(LlmGateway([provider], max_retries=0, sleep=no_sleep), abstract_batch=batch), provider
+    return ReadingService(LlmGateway([provider], max_retries=0, sleep=no_sleep), abstract_batch=batch,
+                          batch_max_chars=max_chars), provider
 
 
 def quote_flags(reading):
@@ -71,3 +72,54 @@ async def test_batch_size_one_is_the_old_way():
     svc, provider = service([reading_json(), reading_json()], batch=1)
     await svc.read({10: paper(SOURCE), 20: paper(SOURCE)})
     assert provider.calls == 2
+
+
+class ByPromptProvider(FakeProvider):
+    """Answers each call from its prompt (parallel calls arrive in any order): a batch or a single reading."""
+
+    def __init__(self):
+        super().__init__("a", [])
+        self.prompts: list[str] = []
+
+    async def chat(self, messages, **kwargs):
+        user = next(m["content"] for m in messages if m["role"] == "user")
+        self.prompts.append(user)
+        self.script.append(batch_json(*((i, "Peak torque increased after training (p = 0.040)")
+                                        for i in range(user.count("<paper id="))))
+                           if "<paper id=" in user else reading_json())
+        return await super().chat(messages, **kwargs)
+
+
+def by_prompt_service(max_chars):
+    provider = ByPromptProvider()
+
+    async def no_sleep(_s):
+        pass
+
+    return ReadingService(LlmGateway([provider], max_retries=0, sleep=no_sleep), abstract_batch=4,
+                          batch_max_chars=max_chars), provider
+
+
+LONG = SOURCE + " " + "Further results were reported for other outcomes. " * 10
+
+
+async def test_with_a_length_limit_only_short_abstracts_share_a_call():
+    assert len(SOURCE) <= 300 < len(LONG)
+    svc, provider = by_prompt_service(max_chars=300)
+    readings, warnings = await svc.read({10: paper(SOURCE), 20: paper(SOURCE, "B"), 30: paper(LONG)})
+    assert provider.calls == 2 and not warnings and set(readings) == {10, 20, 30}
+    batched = [p for p in provider.prompts if "<paper id=" in p]
+    assert len(batched) == 1 and batched[0].count("<paper id=") == 2 and "Further results" not in batched[0]
+    assert any("Further results" in p for p in provider.prompts if p not in batched)    # the long one: alone
+
+
+async def test_no_limit_batches_every_abstract():
+    svc, provider = by_prompt_service(max_chars=0)
+    readings, _ = await svc.read({10: paper(SOURCE), 30: paper(LONG)})
+    assert provider.calls == 1 and set(readings) == {10, 30}
+
+
+async def test_a_single_short_abstract_is_read_alone():
+    svc, provider = by_prompt_service(max_chars=300)
+    await svc.read({10: paper(SOURCE), 30: paper(LONG)})
+    assert provider.calls == 2 and not any("<paper id=" in p for p in provider.prompts)

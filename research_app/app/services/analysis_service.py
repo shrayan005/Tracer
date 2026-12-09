@@ -18,6 +18,7 @@ import hashlib
 import json
 import re
 
+from app.config import get_settings
 from app.domain.schemas import AnalyzedPaper, Fact, PaperAnalysis, PaperReading, PaperRecord
 from app.integrations.llm.gateway import LlmGateway
 from app.services.fulltext_context import PaperText
@@ -84,8 +85,29 @@ claims: give EVERY main result as its own claim (usually 2-5: each outcome measu
 # a claim's last fields in the reading: the analysis's own plus a plain `statement` (the summary's key finding)
 READING_CLAIM_FIELDS = ("direction, magnitude (numbers as reported, or null), statement (the same result in one "
                         "plain-English sentence, numbers exactly as the paper gives them), and quote:")
-# no research brief goes in: the reading belongs to the PAPER and is reused by every topic
-READING_PROMPT = _SUMMARY_PART + CLAIM_AND_APPRAISAL_RULES.format(claim_fields=READING_CLAIM_FIELDS)
+# READING_DESCRIPTIVE_FINDINGS (9 Dec 2026, off by default): papers without an experiment state results too. Without
+# this rule the model returned NO claim for 7 of 10 trade/policy papers (topic 7, Docker), so everything built on
+# claims (connections, shared limitations, ideas) had almost nothing to work with.
+_REVIEW_RULE = "  meta-analysis, its main conclusions ARE its results."
+DESCRIPTIVE_FINDINGS = """ Surveys, case studies, policy analyses, qualitative and
+  descriptive papers have results too: what they found or conclude about their subject (e.g. "informal trade
+  is the main income of the surveyed border households", "the treaty has no dispute settlement mechanism").
+  Give each as a claim: factor = the subject (e.g. "informal cross-border trade"), outcome = what was found
+  about it, direction = "other" unless the paper states an increase, decrease or association."""
+
+
+def reading_prompt(descriptive_findings: bool = False) -> str:
+    """The reading prompt; descriptive_findings adds the rule for non-experimental papers (a new ANALYSIS_VERSION)."""
+    rules = CLAIM_AND_APPRAISAL_RULES.format(claim_fields=READING_CLAIM_FIELDS)
+    if descriptive_findings:
+        assert rules.count(_REVIEW_RULE) == 1
+        rules = rules.replace(_REVIEW_RULE, _REVIEW_RULE + DESCRIPTIVE_FINDINGS)
+    return _SUMMARY_PART + rules
+
+
+# no research brief goes in: the reading belongs to the PAPER and is reused by every topic. Read once at import, so
+# the API, both workers and the evals agree on the prompt AND on ANALYSIS_VERSION (a hash of it, below).
+READING_PROMPT = reading_prompt(get_settings().reading_descriptive_findings)
 WHAT = {"full text": "title, abstract and sections of the full text (shortened; cuts are marked [...])",
         "abstract": "title and abstract"}
 
@@ -289,9 +311,11 @@ class AnalysisService:
     READING_PROMPT. The summary half is not kept here (paper_analyses.summary is cleared on a version change, so a
     stale summary is never reused; the next topic reads the paper again)."""
 
-    def __init__(self, gateway: LlmGateway, max_parallel: int = 2, max_tokens: int = 5000):
+    def __init__(self, gateway: LlmGateway, max_parallel: int = 2, max_tokens: int = 5000,
+                 abstract_fallback: bool = False):
         from app.services.reading_service import ReadingService      # reading_service imports this module
-        self.reader = ReadingService(gateway, max_parallel=max_parallel, max_tokens=max_tokens)
+        self.reader = ReadingService(gateway, max_parallel=max_parallel, max_tokens=max_tokens,
+                                     abstract_fallback=abstract_fallback)
 
     async def analyze(self, papers: dict[int, PaperRecord], texts: dict[int, PaperText] | None = None
                       ) -> tuple[dict[int, AnalyzedPaper], list[str]]:

@@ -27,6 +27,32 @@
     }
    }
   },
+  "/api/llm/status": {
+   "get": {
+    "tags": [
+     "health"
+    ],
+    "summary": "Llm Status",
+    "description": "Each LLM provider: ok, or blocked by the circuit breaker (a daily limit, a per-minute limit, a rejected\nkey or model) and when it is free again. Login needed; no provider error text. Reads Redis only (no LLM\ncall), so polling it costs nothing.",
+    "operationId": "llm_status_api_llm_status_get",
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/ProviderStatus"
+         },
+         "type": "array",
+         "title": "Response Llm Status Api Llm Status Get"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/api/auth/register": {
    "post": {
     "tags": [
@@ -141,6 +167,150 @@
        "application/json": {
         "schema": {
          "$ref": "#/components/schemas/UserInfo"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/auth/providers": {
+   "get": {
+    "tags": [
+     "auth"
+    ],
+    "summary": "Providers",
+    "description": "What the login page may offer (no login needed): the Google button, and sign-up.",
+    "operationId": "providers_api_auth_providers_get",
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/AuthProviders"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/auth/google/start": {
+   "get": {
+    "tags": [
+     "auth"
+    ],
+    "summary": "Google Start",
+    "description": "Send the browser to Google's account picker. `next`: the web app page to open after the login.",
+    "operationId": "google_start_api_auth_google_start_get",
+    "parameters": [
+     {
+      "name": "next",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string",
+         "maxLength": 500
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Next"
+      }
+     }
+    ],
+    "responses": {
+     "302": {
+      "description": "Successful Response"
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/auth/google/callback": {
+   "get": {
+    "tags": [
+     "auth"
+    ],
+    "summary": "Google Callback",
+    "description": "Google sends the browser here. Logged in -> the session cookie + the page from `next`; else the login page\nwith ?error=<code>.",
+    "operationId": "google_callback_api_auth_google_callback_get",
+    "parameters": [
+     {
+      "name": "code",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string",
+         "maxLength": 2000
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Code"
+      }
+     },
+     {
+      "name": "state",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string",
+         "maxLength": 200
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "State"
+      }
+     },
+     {
+      "name": "error",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string",
+         "maxLength": 200
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Error"
+      }
+     }
+    ],
+    "responses": {
+     "302": {
+      "description": "Successful Response"
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
         }
        }
       }
@@ -2462,6 +2632,25 @@
     ],
     "title": "AskResult"
    },
+   "AuthProviders": {
+    "properties": {
+     "google": {
+      "type": "boolean",
+      "title": "Google"
+     },
+     "registration_open": {
+      "type": "boolean",
+      "title": "Registration Open"
+     }
+    },
+    "type": "object",
+    "required": [
+     "google",
+     "registration_open"
+    ],
+    "title": "AuthProviders",
+    "description": "What the login page may offer: the Google button only when Google login is set up (9 Dec 2026)."
+   },
    "ChatInfo": {
     "properties": {
      "id": {
@@ -3527,6 +3716,7 @@
        "gap",
        "limitation",
        "disagreement",
+       "agreement",
        "single_study",
        "future_work"
       ],
@@ -4221,6 +4411,7 @@
        "sport_biomechanics",
        "cs",
        "physics_math",
+       "social_science",
        "general"
       ],
       "title": "Field Family"
@@ -4683,6 +4874,72 @@
     "title": "PerspectiveQuestion",
     "description": "One question from one viewpoint (deep mode), and its CHECKED answer (batched draft call)."
    },
+   "ProviderStatus": {
+    "properties": {
+     "provider": {
+      "type": "string",
+      "title": "Provider"
+     },
+     "model": {
+      "type": "string",
+      "title": "Model"
+     },
+     "state": {
+      "type": "string",
+      "enum": [
+       "ok",
+       "blocked"
+      ],
+      "title": "State"
+     },
+     "kind": {
+      "anyOf": [
+       {
+        "type": "string",
+        "enum": [
+         "minute",
+         "day",
+         "dead",
+         "busy"
+        ]
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Kind"
+     },
+     "seconds_left": {
+      "type": "integer",
+      "title": "Seconds Left",
+      "default": 0
+     },
+     "until": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Until"
+     },
+     "message": {
+      "type": "string",
+      "title": "Message"
+     }
+    },
+    "type": "object",
+    "required": [
+     "provider",
+     "model",
+     "state",
+     "message"
+    ],
+    "title": "ProviderStatus",
+    "description": "One LLM provider as the circuit breaker sees it (GET /api/llm/status). No provider error text."
+   },
    "ProviderUsage": {
     "properties": {
      "provider": {
@@ -5020,6 +5277,8 @@
        "meta_analysis",
        "benchmark",
        "qualitative",
+       "time_series",
+       "policy_analysis",
        "other"
       ],
       "title": "Design",
@@ -5157,6 +5416,7 @@
        "sport_biomechanics",
        "cs",
        "physics_math",
+       "social_science",
        "general"
       ],
       "title": "Field Family"
@@ -5229,13 +5489,6 @@
         "type": "null"
        }
       ]
-     },
-     "search_agent": {
-      "items": {
-       "$ref": "#/components/schemas/SearchAgentRound"
-      },
-      "type": "array",
-      "title": "Search Agent"
      }
     },
     "type": "object",
@@ -5340,42 +5593,6 @@
     ],
     "title": "SampleSize",
     "description": "A sample size computed by CODE from an effect size a linked paper reports (never by the LLM)."
-   },
-   "SearchAgentRound": {
-    "properties": {
-     "round": {
-      "type": "integer",
-      "title": "Round"
-     },
-     "gaps": {
-      "type": "string",
-      "title": "Gaps"
-     },
-     "done": {
-      "type": "boolean",
-      "title": "Done"
-     },
-     "new_queries": {
-      "items": {
-       "type": "string"
-      },
-      "type": "array",
-      "title": "New Queries"
-     },
-     "new_papers": {
-      "type": "integer",
-      "title": "New Papers",
-      "default": 0
-     }
-    },
-    "type": "object",
-    "required": [
-     "round",
-     "gaps",
-     "done"
-    ],
-    "title": "SearchAgentRound",
-    "description": "One extra search round the search agent decided on (saved in the topic's run_stats)."
    },
    "SearchHit": {
     "properties": {

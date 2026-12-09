@@ -16,10 +16,13 @@ import time
 
 import httpx
 
+from app.domain.errors import SourceError
 from app.domain.schemas import PaperRecord
-from app.integrations.sources.base import http_get, normalize_doi, parse_date
+from app.integrations.sources.base import http_get, http_post, normalize_doi, parse_date
 
 BASE_URL = "https://api.semanticscholar.org/graph/v1/paper/search"
+BATCH_URL = "https://api.semanticscholar.org/graph/v1/paper/batch"
+BATCH_SIZE = 500                  # most ids the batch endpoint takes in one request
 # Semantic Scholar only returns the fields you ask for
 FIELDS = ("title,abstract,year,venue,externalIds,citationCount,influentialCitationCount,"
           "isOpenAccess,openAccessPdf,publicationDate,authors,publicationTypes,journal,tldr,url")
@@ -50,6 +53,39 @@ class SemanticScholarClient:
             self._last_call = time.monotonic()
         records = [to_record(p, query) for p in response.json().get("data", [])]
         return [r for r in records if r is not None]
+
+    async def abstracts(self, dois: list[str]) -> dict[str, str | None]:
+        """{doi: abstract or None} for the DOIs Semantic Scholar knows (one POST per BATCH_SIZE DOIs; a DOI it
+        does not know is left out). The missing-abstract filler's second source after PubMed (9 Dec 2026): S2 keeps
+        abstracts OpenAlex removed for licensing (Elsevier) and PubMed never had (economics, social science)."""
+        headers = {"x-api-key": self.api_key} if self.api_key else None
+        wanted = list(dict.fromkeys(d for d in (normalize_doi(x) for x in dois) if d))
+        found: dict[str, str | None] = {}
+        for start in range(0, len(wanted), BATCH_SIZE):
+            batch = wanted[start:start + BATCH_SIZE]
+            async with self._lock:
+                wait = MIN_SECONDS_BETWEEN_CALLS - (time.monotonic() - self._last_call)
+                if wait > 0:
+                    await asyncio.sleep(wait)
+                try:
+                    response = await http_post(self.client, self.name, BATCH_URL, headers=headers,
+                                               timeout=self.timeout, retries=RETRIES,
+                                               params={"fields": "externalIds,abstract"},
+                                               json={"ids": [f"DOI:{d}" for d in batch]})
+                finally:
+                    self._last_call = time.monotonic()
+            try:
+                rows = response.json()
+            except ValueError as e:
+                raise SourceError(self.name, "batch answer is not JSON") from e
+            if not isinstance(rows, list):
+                raise SourceError(self.name, "batch answer is not a list")
+            # one row per requested id, in the same order; null for an id S2 does not know
+            for doi, row in zip(batch, rows):
+                if isinstance(row, dict):
+                    abstract = (row.get("abstract") or "").strip()
+                    found[doi] = abstract or None
+        return found
 
 
 def to_record(paper: dict, query: str) -> PaperRecord | None:

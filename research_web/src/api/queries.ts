@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { isActive, jobsPollMs, withJob } from "../lib/status";
 import { llmPollMs } from "../lib/llmStatus";
 import { api, post, postStream } from "./client";
-import type { AskResult, ChatInfo, CitationLinks, ConnectedApp, StreamEvent, JobDetails, JobInfo, JobTimeline, LlmProviderStatus, Readiness, ResearchReport, SearchHit, TopicSummary, UploadInfo,
+import type { AskResult, AuthProviders, ChatInfo, CitationLinks, ConnectedApp, StreamEvent, JobDetails, JobInfo, JobTimeline, LlmProviderStatus, Readiness, ResearchReport, SearchHit, TopicSummary, UploadInfo,
   UsageInfo, UserInfo } from "./types";
 import type { DraftBrief, DraftInfo, DraftOutline, DraftSummary, ReviseRequest } from "./draftTypes";
 import { isBusy } from "../lib/draft";
@@ -202,6 +202,15 @@ export function useRegister() {
       client.clear();
       client.setQueryData(keys.me, user);
     },
+  });
+}
+
+/** What the login page may offer: the Google button (only when the server has Google set up), and sign-up. */
+export function useAuthProviders() {
+  return useQuery({
+    queryKey: ["auth-providers"],
+    queryFn: () => api<AuthProviders>("/api/auth/providers"),
+    staleTime: Infinity,
   });
 }
 

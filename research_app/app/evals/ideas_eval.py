@@ -122,7 +122,7 @@ def cut_report(report: ResearchReport, cutoff: int) -> ResearchReport:
                          p.summary.summary.limitations if p.summary and p.summary.summary else [])
              for p in papers if p.analysis is not None]
     gaps = EvidenceGaps(n_papers=len(facts), gaps=find_gaps(profile(facts), report.field_family),
-                        shared_limitations=shared_limitations(facts)) if facts else None
+                        shared_limitations=shared_limitations(facts, report.field_family)) if facts else None
     return report.model_copy(update={"papers": papers, "connections": connections, "gaps": gaps, "ideas": None})
 
 

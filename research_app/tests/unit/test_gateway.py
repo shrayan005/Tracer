@@ -286,9 +286,9 @@ async def test_traced_purposes_keep_prompt_and_answer_others_do_not():
         records.append(record)
 
     gw = LlmGateway([FakeProvider("a", ["done", "plain"])], usage_sink=sink, sleep=no_sleep,
-                    trace_purposes={"search_review"})
+                    trace_purposes={"plan"})
     await gw.complete([{"role": "system", "content": "review"}, {"role": "user", "content": "titles"}],
-                      purpose="search_review")
+                      purpose="plan")
     await gw.complete([{"role": "user", "content": "my private question"}], purpose="chat")
     assert records[0].prompt == "### system\nreview\n\n### user\ntitles" and records[0].response == "done"
     assert records[1].prompt is None and records[1].response is None

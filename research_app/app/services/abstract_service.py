@@ -11,10 +11,19 @@ Missing abstracts from PubMed (30 Nov 2026): runs after the prefilter, before sc
 The publication types go into the paper's pub_types, where study_type.official_type() already reads them: an RCT
 tagged by PubMed is labelled randomized_trial by code (screening's embedding gate, reconcile), not by an LLM guess.
 
+    6. still missing, with a DOI -> a second source (Semantic Scholar's batch lookup: one request for all of them),
+       misses remembered per DOI the same way (9 Dec 2026)
+
+Why the second source (9 Dec 2026, Docker topic 8, remittances in Nepal): "10 of 60 papers had no abstract: 0 filled
+in (0 from PubMed)" -- economics papers are not in PubMed, and OpenAlex drops Elsevier abstracts for licensing. One
+of them (World Development 2018, 10.1016/j.worlddev.2018.05.019) was then selected at rank 8 with nothing to read.
+OpenAlex and PubMed had no abstract for it; Semantic Scholar's batch lookup did (checked by hand the same day).
+
 Never fatal: a timeout, a 429, bad XML or a database error is logged, and the papers simply stay as they were.
 """
 
 from dataclasses import dataclass, field
+from typing import Protocol
 
 from app.common.logging import get_logger
 from app.domain.errors import SourceError
@@ -29,6 +38,14 @@ log = get_logger(__name__)
 
 NO_ABSTRACT_KEY = "pubmed:noabstract:{paper_id}"     # per PMID
 NO_PMID_KEY = "pubmed:nopmid:{paper_id}"             # per DOI
+NO_EXTRA_KEY = "{source}:noabstract:{{paper_id}}"     # per DOI, per second source (e.g. semantic_scholar)
+
+
+class AbstractSource(Protocol):
+    """A second source of abstracts by DOI (SemanticScholarClient.abstracts, or a fake in tests)."""
+    name: str
+
+    async def abstracts(self, dois: list[str]) -> dict[str, str | None]: ...
 
 
 @dataclass
@@ -42,19 +59,23 @@ class AbstractFill:
     skipped_known_misses: int = 0
     tagged: int = 0              # papers that got new publication types
     requests: int = 0            # NCBI requests sent
+    extra_source: str = ""       # the second source's name ("" when there is none)
+    fetched_extra: int = 0       # abstracts the second source gave now
     errors: list[str] = field(default_factory=list)
 
     def summary(self) -> str:
         return (f"{self.missing} without an abstract: {self.from_db} stored earlier, {self.fetched} from PubMed "
                 f"({self.with_pmid} with a PMID, {self.pmid_from_doi} found by DOI, {self.skipped_known_misses} "
                 f"known misses skipped), {self.tagged} got publication types, {self.requests} NCBI requests"
+                + (f", {self.fetched_extra} from {self.extra_source}" if self.extra_source else "")
                 + (f", errors: {'; '.join(self.errors)}" if self.errors else ""))
 
 
 class AbstractFiller:
     def __init__(self, pubmed: PubMedClient, unit_of_work: UnitOfWork | None = None, *,
                  no_abstract: MissCache | None = None, no_pmid: MissCache | None = None,
-                 min_chars: int = 200, doi_lookup: bool = True, doi_lookup_max: int = 60):
+                 min_chars: int = 200, doi_lookup: bool = True, doi_lookup_max: int = 60,
+                 extra: AbstractSource | None = None, no_extra: MissCache | None = None):
         self.pubmed = pubmed
         self.unit_of_work = unit_of_work        # None: nothing read from or stored in the database (evals)
         self.no_abstract = no_abstract          # misses remembered per PMID (None: always ask)
@@ -62,13 +83,15 @@ class AbstractFiller:
         self.min_chars = min_chars
         self.doi_lookup = doi_lookup
         self.doi_lookup_max = doi_lookup_max
+        self.extra = extra                      # second source by DOI, asked after PubMed (None: PubMed only)
+        self.no_extra = no_extra                # its misses, remembered per DOI
 
     def needs_abstract(self, paper: PaperRecord) -> bool:
         return len((paper.abstract or "").strip()) < self.min_chars
 
     async def fill(self, papers: list[PaperRecord], paper_ids: list[int] | None = None) -> AbstractFill:
         """Fill in missing abstracts IN PLACE (the same PaperRecord objects screening gets). Never raises."""
-        stats = AbstractFill()
+        stats = AbstractFill(extra_source=self.extra.name if self.extra is not None else "")
         before = self.pubmed.requests
         try:
             await self._fill(papers, paper_ids, stats)
@@ -76,9 +99,42 @@ class AbstractFiller:
             log.warning("PubMed abstracts skipped: %s", e, exc_info=not isinstance(e, SourceError))
             stats.errors.append(str(e)[:200])
         stats.requests = self.pubmed.requests - before
+        if self.extra is not None and stats.missing:     # whatever PubMed did (or failed to do)
+            try:
+                await self._from_extra(papers, paper_ids, stats)
+            except Exception as e:    # noqa: BLE001 - same: never fail a research run
+                log.warning("%s abstracts skipped: %s", self.extra.name, e, exc_info=not isinstance(e, SourceError))
+                error = str(e)[:200]                       # a SourceError already names its source
+                stats.errors.append(error if isinstance(e, SourceError) else f"{self.extra.name}: {error}")
         if stats.missing:
-            log.info("PubMed abstracts: %s", stats.summary())
+            log.info("Missing abstracts: %s", stats.summary())
         return stats
+
+    async def _from_extra(self, papers: list[PaperRecord], paper_ids: list[int] | None, stats: AbstractFill) -> None:
+        """Papers still without a usable abstract after PubMed, by DOI, from the second source (one batch)."""
+        by_doi: dict[str, list[int]] = {}
+        for i, paper in enumerate(papers):
+            doi = normalize_doi(paper.doi)
+            if not doi or not self.needs_abstract(paper):
+                continue
+            if self.no_extra is not None and await self.no_extra.get(doi):
+                continue
+            by_doi.setdefault(doi, []).append(i)
+        if not by_doi:
+            return
+        found = await self.extra.abstracts(list(by_doi))      # a SourceError (429, timeout): nothing remembered
+        changed: list[int] = []
+        for doi, indexes in by_doi.items():
+            abstract = (found.get(doi) or "").strip()
+            if not abstract and self.no_extra is not None:
+                await self.no_extra.remember(doi, "no abstract" if doi in found else "not found")
+            for i in indexes:
+                if abstract and len(abstract) > len((papers[i].abstract or "").strip()):
+                    papers[i].abstract = abstract
+                    stats.fetched_extra += 1
+                    changed.append(i)
+        if paper_ids is not None and self.unit_of_work is not None and changed:
+            await self._store(papers, paper_ids, changed)
 
     async def _fill(self, papers: list[PaperRecord], paper_ids: list[int] | None, stats: AbstractFill) -> None:
         need = [i for i, p in enumerate(papers) if self.needs_abstract(p)]

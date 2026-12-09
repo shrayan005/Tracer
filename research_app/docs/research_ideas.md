@@ -91,6 +91,76 @@ not grade its own ideas.
 
 Groq's free daily tokens ran out during the session; the gateway fell back to Gemini for every ideas call.
 
+## Backtest (`python -m app.evals run ideas-backtest`, 8 Dec 2026)
+
+Unlike ideas-retro it needs no researched topic: each case in `evals/gold/ideas_backtest.yaml` is a question, a few
+OpenAlex queries and a cutoff year. Papers up to the cutoff come from OpenAlex (`to_publication_date`, checked again
+in code); the evidence list is built by code from their abstracts (future-work sentences, one result sentence per
+paper, counted gaps); the real Ideas prompt and checks make the ideas (1 call). Two arms to compare against:
+- **ungrounded** (1 call): the same model asked for studies from the question alone, no evidence. Same leakage as
+  the ideas, so grounded vs ungrounded (`lift_vs_ungrounded`) shows what the evidence adds.
+- **baseline** (code): what an expert would predict: pool the trials in a meta-analysis (3+ trials, not cs), then
+  one step up the design ladder for the top past papers (survey -> cohort -> randomised trial, a trial -> a longer,
+  larger trial), then the authors' own future-work sentences. `lift` = grounded - baseline hit rate.
+
+Every idea's search_query is searched in (cutoff, cutoff + horizon]; the cross-encoder keeps 3 later papers; the
+judge (all arms shuffled, at most 6 studies a call) is **strict** (9 Dec 2026): a match needs carries_out AND
+same question, population and design, a quote of 6+ words from the ABSTRACT that is not just the title, AND code
+must find the idea's design in the abstract (`DESIGN_MARKERS`, e.g. "randomi[sz]" for a randomised trial).
+Rejected carries_out verdicts keep their reason (`rejected_judge_dims`, `rejected_quote`, `rejected_design`).
+The first, lenient judge counted a paper as a match when it quoted its title, and about 1 in 3 of its hits was wrong.
+Metrics per arm: hit_rate, precision_at_k (k=3), years_to_first, leak_flagged, hit_rate_clean.
+Measured 8 Dec 2026 (5 dev cases, 3 ideas each, ideas on Groq, judge on Gemini, 20 calls): hit rate grounded 3/15
+(0.20), ungrounded 2/14 (0.14), baseline 1/15 (0.07); the judge said carries_out 16 times, code rejected 7 (6 design
+not in the abstract, 1 quote). The counted hits looked right on reading. One known false rejection: a 2019 national
+growth-mindset experiment whose abstract never says "randomised". Too few ideas to call the gaps real.
+Leakage: later papers that are a past paper or cited by one are removed; ideas naming a later year or a later
+paper's author are flagged; the model's training data still covers the "future", so hits are an upper bound.
+Code: `app/services/idea_backtest.py`, `app/evals/ideas_backtest.py`.
+
+## Fixes from a trade-policy topic (9 Dec 2026)
+
+Docker topic 7 ("india nepal trade relationship", 10 papers, ideas job 19) showed what breaks outside the
+experimental sciences: 7 of 10 papers got no claim ("no result of its own reported"), so there were no
+connections and no shared limitations; the gaps were "no effect sizes / no data / no review"; and the ideas
+included a "resolve the disagreement" between two results that agree, a review "pooling" three unrelated
+single-study results, and a prospective cohort ("record who drops out") for the 2015 border blockade.
+
+| change | where | on by default |
+|---|---|---|
+| kind must fit the evidence: resolve_disagreement needs a [C] (else: new question); pooling 2+ [R] items is flagged; a meta-analysis without a [C] becomes a systematic review | `idea_service.kind_check` | yes (a check) |
+| prompt: [R] items can't be pooled with each other; resolve_disagreement only for a [C] | `idea_service.PROMPT` | yes |
+| designs `time_series` and `policy_analysis` with their own guide steps | `domain/ideas.py`, `idea_guide.DESIGNS` | yes |
+| guide steps put the LLM's phrases after a colon or in brackets ("Measure Measurement of ..." is gone); "Duration: 3 months or more in 2 studies"; confounders not sports-only; RoB 2 / ROBINS-I / checklists | `idea_guide.py` | yes |
+| effect sizes, blinding and control group are gaps / checklist items only when most papers have participants (field family "general") | `gap_service.GENERAL_RULES`, `idea_guide.PEOPLE_ONLY` | yes |
+| single-study results of any direction (descriptive "other", null results), directional first | `idea_evidence.build_evidence` | yes |
+| future work also catches recommendations ("we recommend that", "should be amended") | `idea_evidence.FUTURE` | yes |
+| reading asks non-experimental papers for their findings | `READING_DESCRIPTIVE_FINDINGS` | **no** |
+| agree groups become evidence [A] ("N papers agree on: ..."); pooling may cite an [A] or a [C] (Docker topic 8: three agreeing remittance -> consumption estimates, a sound meta-analysis the first kind_check would have downgraded) | `idea_evidence`, `kind_check` | yes |
+
+An 8-topic sweep the same day (HIIT, vitamin D, remittances, AI copyright law, Indus Valley decline, green roofs,
+social media polarisation, GNNs for molecules; Gemini first, both experiment settings on) found more of the same
+kind, fixed in code and re-checked on the stored topics without LLM calls:
+
+| mistake seen | change | where |
+|---|---|---|
+| law topic (9 of 10 doctrinal papers): only gap "No study shares its data or code", then an open-data idea | shared data, tests and effect sizes are not asked of theoretical papers or narrative reviews | `gap_service.NO_DATA_DESIGNS` |
+| green roofs (no participants): "Mostly short studies: 1 single-session ..." counted simulation periods | the short-study gap needs participants in field family "general" | `gap_service.GENERAL_RULES` |
+| a climate model's "urban population" could match "one sex / narrow population" | a "general" topic without participants gets the data themes | `gap_service.themes_for` |
+| green roofs got a randomised and a crossover trial, the Indus Valley a cohort study | a design that recruits people becomes a time series (longer study) or a plain study when most papers have no participants; a note says so | `idea_service.topic_check` |
+| vitamin D and HIIT got "a meta-analysis of ..." while their own papers include meta-analyses | pooling ideas get a note naming the reviews already in the topic | `idea_service.topic_check` |
+| "Meta-Analysis of ..." titled an idea downgraded to a systematic review | the title changes with the design | `idea_service.kind_check` |
+| "Only (Beaudart et al., 2014) tested this ... in 5615 individuals" was a meta-analysis; its n entered the guide's "median n = 2687 (range 302–5072)" | review results are worded as reviews; pooled n left out of the sample-size line | `idea_evidence._claim_text`, `idea_guide.from_papers` |
+
+Per-idea notes (`ResearchIdea.flags`) are now shown on the idea card and in the ideas markdown.
+
+IDEAS_VERSION is now `ideas-2`. Replaying topic 7's stored answer through the new checks flags both bad ideas.
+`python -m app.evals run ideas` (one run, 10 ideas): dropped 0, kinds_per_idea 1.6 -> 2.1, multi_kind 0.6 -> 1.0,
+uses_single_or_future 0.7 -> 0.8 (the evidence list also changed, so not a clean pair).
+`python -m app.evals.findings_eval` (abstracts, 8 non-experimental + 4 experimental papers, 2 runs): papers with
+claims 3 -> 5 and 3 -> 4, every quote found, experiments within noise. Too small to switch on: next, a full-text
+run on topic 7's papers.
+
 ## Open questions
 - The sample size is rarely computable: claims seldom state a d or g (topic 9594: "No study reports effect
   sizes"). Computing d from reported means and SDs would need those numbers extracted per claim.
