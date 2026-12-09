@@ -1,6 +1,10 @@
 """Login endpoints (step 7.3). The session token travels ONLY in an httpOnly cookie, never in a JSON body,
 so the React app never touches it and an XSS bug can't read it.
 
+Emailed codes (9 Dec 2026): with SMTP set up, /login and /register answer 202 + a CodeChallenge instead of a session;
+/verify turns the challenge + the emailed code into the cookie, /resend sends a new code. /password/forgot and
+/password/reset are the "Forgot password?" link. All the rules live in services/auth_service.py.
+
 Log in with Google (9 Dec 2026): /google/start and /google/callback are full-page browser visits, not fetches:
 they answer with redirects (to Google, then back into the web app). See services/google_login_service.py."""
 
@@ -13,7 +17,7 @@ from pydantic import BaseModel, Field
 from app.common.logging import get_logger
 from app.config import get_settings
 from app.dependencies import get_auth_service, get_google_login_service, require_user_id
-from app.domain.schemas import AuthProviders, UserInfo
+from app.domain.schemas import AuthProviders, CodeChallenge, Notice, UserInfo
 from app.services.auth_service import MAX_PASSWORD, AuthService
 from app.services.google_login_service import STATE_SECONDS, GoogleLoginFailed, GoogleLoginService
 
@@ -52,25 +56,86 @@ def client_ip(request: Request) -> str:
     return request.client.host if request.client else "unknown"
 
 
-@router.post("/register", response_model=UserInfo, status_code=status.HTTP_201_CREATED)
+class CodeAnswer(BaseModel):
+    challenge: str = Field(max_length=100)
+    code: str = Field(max_length=12, examples=["123456"])
+
+
+class ChallengeOnly(BaseModel):
+    challenge: str = Field(max_length=100)
+
+
+class ForgotPassword(BaseModel):
+    email: str = Field(max_length=320)
+
+
+class NewPassword(BaseModel):
+    token: str = Field(max_length=200)
+    password: str = Field(max_length=MAX_PASSWORD)
+
+
+def logged_in_or_challenge(result: tuple[str, UserInfo] | CodeChallenge, response: Response,
+                           done_status: int) -> UserInfo | CodeChallenge:
+    """A session (cookie + the user, `done_status`), or step 2: 202 + the challenge, and no cookie yet."""
+    if isinstance(result, CodeChallenge):
+        response.status_code = status.HTTP_202_ACCEPTED
+        return result
+    token, user = result
+    set_session_cookie(response, token)
+    response.status_code = done_status
+    return user
+
+
+@router.post("/register", response_model=UserInfo | CodeChallenge, status_code=status.HTTP_201_CREATED,
+             responses={202: {"model": CodeChallenge, "description": "a code was emailed: POST it to /verify"}})
 async def register(body: Registration, request: Request, response: Response,
-                   auth: AuthService = Depends(get_auth_service)) -> UserInfo:
-    """Create an account and log in (403 if registration is closed, 409 if the email is taken,
-    429 after too many sign-ups from one IP)."""
-    ip = client_ip(request)
-    await auth.register(body.email, body.password, body.display_name, client_ip=ip)
-    token, user = await auth.login(body.email, body.password, ip)
-    set_session_cookie(response, token)
-    return user
+                   auth: AuthService = Depends(get_auth_service)) -> UserInfo | CodeChallenge:
+    """Create an account. With email set up: 202 + a challenge (a code went to the address; the account exists only
+    after /verify), the same for an address that already has an account. Without: 201, the account, logged in
+    (409 if the email is taken). 403 if registration is closed, 429 after too many sign-ups from one IP."""
+    result = await auth.start_signup(body.email, body.password, body.display_name, client_ip(request))
+    return logged_in_or_challenge(result, response, status.HTTP_201_CREATED)
 
 
-@router.post("/login", response_model=UserInfo)
+@router.post("/login", response_model=UserInfo | CodeChallenge,
+             responses={202: {"model": CodeChallenge, "description": "a code was emailed: POST it to /verify"}})
 async def login(body: Credentials, request: Request, response: Response,
-                auth: AuthService = Depends(get_auth_service)) -> UserInfo:
-    """401 'wrong email or password' for every failure; 429 after too many."""
-    token, user = await auth.login(body.email, body.password, client_ip(request))
+                auth: AuthService = Depends(get_auth_service)) -> UserInfo | CodeChallenge:
+    """200 + the session cookie, or (email set up) 202 + a challenge: the code went to the account's address.
+    401 'wrong email or password' for every failure; 429 after too many; 503 if the email could not be sent."""
+    result = await auth.start_login(body.email, body.password, client_ip(request))
+    return logged_in_or_challenge(result, response, status.HTTP_200_OK)
+
+
+@router.post("/verify", response_model=UserInfo)
+async def verify(body: CodeAnswer, response: Response, auth: AuthService = Depends(get_auth_service)) -> UserInfo:
+    """Step 2 of a login or sign-up: the emailed code -> the session cookie. 401 for a wrong code (with the tries
+    left) or an expired one; after too many wrong codes the attempt ends and the login starts again."""
+    token, user = await auth.verify_code(body.challenge, body.code)
     set_session_cookie(response, token)
     return user
+
+
+@router.post("/resend", response_model=CodeChallenge)
+async def resend(body: ChallengeOnly, auth: AuthService = Depends(get_auth_service)) -> CodeChallenge:
+    """A new code for the same attempt (the old one stops working). 429 + Retry-After if asked too soon."""
+    return await auth.resend_code(body.challenge)
+
+
+@router.post("/password/forgot", response_model=Notice, status_code=status.HTTP_202_ACCEPTED)
+async def forgot_password(body: ForgotPassword, request: Request,
+                          auth: AuthService = Depends(get_auth_service)) -> Notice:
+    """Email a reset link. Always the same answer, whether or not the address has an account. 429 after too many
+    requests from one IP; 503 if email isn't set up on this server."""
+    await auth.forgot_password(body.email, client_ip(request))
+    return Notice(detail="If an account uses that address, a link to reset its password is on its way.")
+
+
+@router.post("/password/reset", response_model=Notice)
+async def reset_password(body: NewPassword, auth: AuthService = Depends(get_auth_service)) -> Notice:
+    """The link's token + a new password. Every session ends: log in again. 400 for a used or expired link."""
+    await auth.reset_password(body.token, body.password)
+    return Notice(detail="Your password is changed. Log in with the new one.")
 
 
 @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
@@ -88,9 +153,11 @@ async def me(user_id: int = Depends(require_user_id), auth: AuthService = Depend
 
 
 @router.get("/providers", response_model=AuthProviders)
-async def providers(google: GoogleLoginService = Depends(get_google_login_service)) -> AuthProviders:
+async def providers(google: GoogleLoginService = Depends(get_google_login_service),
+                    auth: AuthService = Depends(get_auth_service)) -> AuthProviders:
     """What the login page may offer (no login needed): the Google button, and sign-up."""
-    return AuthProviders(google=google.enabled, registration_open=get_settings().registration_open)
+    return AuthProviders(google=google.enabled, registration_open=get_settings().registration_open,
+                         password_reset=auth.password_reset)
 
 
 @router.get("/google/start", response_class=RedirectResponse, status_code=status.HTTP_302_FOUND)

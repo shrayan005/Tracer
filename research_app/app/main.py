@@ -22,8 +22,8 @@ from fastapi.responses import JSONResponse
 from app.common.logging import setup_logging
 from app.config import get_settings
 from app.dependencies import close_resources, get_redis
-from app.domain.errors import (AuthError, ConflictError, FileTooLargeError, ForbiddenError, InvalidInputError,
-                               NotFoundError, NotReadyError, TooManyAttemptsError)
+from app.domain.errors import (AuthError, ConflictError, EmailError, FileTooLargeError, ForbiddenError,
+                               InvalidInputError, NotFoundError, NotReadyError, TooManyAttemptsError)
 from app.presentation.api import (ask_controller, auth_controller, connected_apps_controller, documents_controller,
                                   drafts_controller, health_controller, jobs_controller, topics_controller,
                                   uploads_controller)
@@ -76,6 +76,7 @@ def add_error_handlers(app: FastAPI) -> None:
     app.add_exception_handler(ForbiddenError, handler(status.HTTP_403_FORBIDDEN))
     app.add_exception_handler(InvalidInputError, handler(status.HTTP_400_BAD_REQUEST))
     app.add_exception_handler(FileTooLargeError, handler(status.HTTP_413_CONTENT_TOO_LARGE))
+    app.add_exception_handler(EmailError, handler(status.HTTP_503_SERVICE_UNAVAILABLE))
 
     async def too_many(_request: Request, error: TooManyAttemptsError) -> JSONResponse:
         return JSONResponse(status_code=status.HTTP_429_TOO_MANY_REQUESTS, content={"detail": str(error)},

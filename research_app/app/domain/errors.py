@@ -132,6 +132,10 @@ class AuthError(AppError):
     """Not logged in, or wrong email/password. API: 401."""
 
 
+class WrongCodeError(AuthError):
+    """A wrong emailed code with tries left: the same code form again (an expired one is a plain AuthError). 401."""
+
+
 class ForbiddenError(AppError):
     """Logged in (or not), but this is not allowed, e.g. registration is closed. API: 403."""
 
@@ -150,6 +154,10 @@ class TooManyAttemptsError(AppError):
     def __init__(self, message: str, retry_after: int):
         super().__init__(message)
         self.retry_after = retry_after
+
+
+class EmailError(AppError):
+    """An email (login code, reset link) could not be sent, or email is not set up on this server. API: 503."""
 
 
 class QuotaExceededError(TooManyAttemptsError):

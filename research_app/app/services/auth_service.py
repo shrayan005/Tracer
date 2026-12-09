@@ -17,10 +17,23 @@ Login (step 7.3): email + password, sessions in Redis, a cookie in the browser.
     leaks       "wrong email or password" for every failure, and an unknown email still costs one hash
                 check, so neither the message nor the timing says which emails have accounts.
     Google      (9 Dec 2026) login_with_google: same sessions; the OAuth steps are in google_login_service.py.
+
+Emailed codes and password reset (9 Dec 2026), only when an EmailSender is set up (SMTP_HOST):
+    login code   start_login: the right password gives a CodeChallenge, not a session. A 6-digit code goes by email;
+                 verify_code turns challenge + code into the session. code_max_tries wrong codes end the challenge.
+    sign-up code start_signup: nothing is created until the code comes back; the pending sign-up (with the
+                 password's HASH) waits in Redis. An address that already has an account gets the same answer and
+                 an email saying so, so the sign-up page no longer tells strangers which addresses have accounts.
+    codes        only sha256(challenge:code) is stored, compared in constant time; secrets.randbelow, not random.
+    reset        forgot_password always answers the same and emails in the background (the reply's timing says
+                 nothing either); the link's token works once, only its hash is stored, a newer link replaces an
+                 older one, and the new password ends every session. Per-IP limit (429) + per-address limit (silent).
 """
 
 import asyncio
 import hashlib
+import hmac
+import json
 import re
 import secrets
 import time
@@ -29,15 +42,23 @@ from dataclasses import dataclass
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError
 
-from app.domain.errors import (AuthError, ConflictError, ForbiddenError, InvalidInputError,
-                               TooManyAttemptsError)
-from app.domain.schemas import GoogleIdentity, UserInfo
+from app.common.logging import get_logger
+from app.domain.errors import (AuthError, ConflictError, EmailError, ForbiddenError, InvalidInputError,
+                               TooManyAttemptsError, WrongCodeError)
+from app.domain.schemas import CodeChallenge, GoogleIdentity, UserInfo
+from app.integrations.email_sender import EmailSender
 from app.repositories.session import UnitOfWork
 from app.repositories.user_repository import UserRepository
+from app.services import auth_emails
+
+log = get_logger(__name__)
 
 EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 MIN_PASSWORD, MAX_PASSWORD = 10, 128
 WRONG = "wrong email or password"
+EXPIRED_CODE = "this code has expired: start again"
+BAD_RESET_LINK = "this reset link is invalid, already used or expired: ask for a new one"
+_background: set[asyncio.Task] = set()        # emails being sent after the reply (a strong reference until done)
 
 
 @dataclass
@@ -51,10 +72,48 @@ class AuthSettings:
     lock_max_minutes: int = 15
     registration_open: bool = True
     register_max_per_ip: int = 5            # sign-up attempts per IP per hour (0 = no limit)
+    # emailed codes and reset links (only with an EmailSender)
+    login_code: bool = True
+    signup_code: bool = True
+    code_minutes: int = 10
+    code_max_tries: int = 5
+    code_resend_seconds: int = 60
+    code_max_sends: int = 5
+    reset_link_minutes: int = 30
+    reset_max_per_ip: int = 10              # per hour
+    reset_max_per_email: int = 3            # per hour
+    web_base_url: str = "http://localhost:5173"      # reset links point at the web app's /reset-password page
 
 
 def token_key(token: str) -> str:
     return "session:" + hashlib.sha256(token.encode()).hexdigest()
+
+
+def _sha(text: str) -> str:
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def challenge_key(challenge: str) -> str:
+    return "code:" + _sha(challenge)
+
+
+def reset_key(token: str) -> str:
+    return "pwreset:" + _sha(token)
+
+
+def code_hash(challenge: str, code: str) -> str:
+    """The stored form of a code: tied to its challenge, so a code is useless for any other login."""
+    return _sha(f"{challenge}:{code}")
+
+
+def new_code() -> str:
+    return f"{secrets.randbelow(10 ** 6):06d}"
+
+
+def email_hint(email: str) -> str:
+    """'an***@gmail.com': enough to recognise your own address, not enough to read someone else's."""
+    name, _, domain = email.partition("@")
+    return f"{name[:2]}***@{domain}"
 
 
 def revoked_key(user_id: int) -> str:
@@ -63,13 +122,22 @@ def revoked_key(user_id: int) -> str:
 
 class AuthService:
     def __init__(self, unit_of_work: UnitOfWork, redis, settings: AuthSettings | None = None,
-                 hasher: PasswordHasher | None = None, clock=time.time):
+                 hasher: PasswordHasher | None = None, clock=time.time, email: EmailSender | None = None):
         self.unit_of_work = unit_of_work
         self.redis = redis
         self.settings = settings or AuthSettings()
         self.hasher = hasher or PasswordHasher()
         self.clock = clock
+        self.email = email                           # None: no codes, no password reset (no SMTP set up)
         self._dummy_hash: str | None = None          # for unknown emails: same work as a real check
+
+    @property
+    def password_reset(self) -> bool:
+        return self.email is not None
+
+    def _codes(self, purpose: str) -> bool:
+        s = self.settings
+        return self.email is not None and (s.login_code if purpose == "login" else s.signup_code)
 
     # ---------- passwords ----------
 
@@ -142,7 +210,22 @@ class AuthService:
     # ---------- sessions ----------
 
     async def login(self, email: str, password: str, client_ip: str) -> tuple[str, UserInfo]:
-        """(session token, user). Raises AuthError (401) or TooManyAttemptsError (429)."""
+        """(session token, user) from the password ALONE. Raises AuthError (401) or TooManyAttemptsError (429).
+        The web and OAuth login pages use start_login (which adds the emailed code); this is for right after an
+        account was created, and for tests."""
+        info = await self._check_login(email, password, client_ip)
+        return await self._new_session(info.id), info
+
+    async def start_login(self, email: str, password: str, client_ip: str) -> tuple[str, UserInfo] | CodeChallenge:
+        """A login page's first step: the password. With email set up, a code goes to the account's address and
+        the answer is a CodeChallenge (no session until verify_code); without, the session at once."""
+        info = await self._check_login(email, password, client_ip)
+        if not self._codes("login"):
+            return await self._new_session(info.id), info
+        return await self._new_challenge("login", info.email, {"user_id": info.id})
+
+    async def _check_login(self, email: str, password: str, client_ip: str) -> UserInfo:
+        """The password check with the guessing limits; the user, or AuthError / TooManyAttemptsError."""
         email = email.strip().lower()
         await self._check_not_blocked(email, client_ip)
         async with self.unit_of_work() as session:
@@ -154,7 +237,163 @@ class AuthService:
             raise AuthError(WRONG)
         await self.redis.delete(f"login-fail:email:{email}")
         await self.redis.delete(f"login-lock:email:{email}")
+        return info
+
+    # ---------- emailed codes: login step 2, sign-up proof (9 Dec 2026) ----------
+
+    async def start_signup(self, email: str, password: str, display_name: str | None,
+                           client_ip: str) -> tuple[str, UserInfo] | CodeChallenge:
+        """The web sign-up. With email set up: nothing is created yet, a code goes to the address (CodeChallenge).
+        Without: the account at once, and its session (as before)."""
+        if not self._codes("signup"):
+            await self.register(email, password, display_name, client_ip=client_ip)
+            return await self.login(email, password, client_ip)
+        if not self.settings.registration_open:
+            raise ForbiddenError("registration is closed: ask the admin for an account")
+        await self._count_registration(client_ip)
+        email = check_email(email)
+        password_hash = await self.hash_password(password)        # also for a taken address: the same time
+        async with self.unit_of_work() as session:
+            taken = await UserRepository(session).get_by_email(email) is not None
+        if taken:                       # same answer; the owner's inbox gets "you already have an account"
+            return await self._new_challenge("signup", email, {"exists": True})
+        return await self._new_challenge("signup", email, {"password_hash": password_hash,
+                                                           "display_name": display_name})
+
+    async def verify_code(self, challenge: str, code: str) -> tuple[str, UserInfo]:
+        """Step 2: the emailed code -> the session (a login), or the new account + its session (a sign-up)."""
+        key = challenge_key(challenge)
+        state = await self._load_challenge(key)
+        if not hmac.compare_digest(state["code"], code_hash(challenge, code.strip())):
+            state["tries"] += 1
+            left = self.settings.code_max_tries - state["tries"]
+            if left <= 0:
+                await self.redis.delete(key)
+                raise AuthError("too many wrong codes: start again")
+            await self._save_challenge(key, state)
+            raise WrongCodeError(f"wrong code: {left} {'try' if left == 1 else 'tries'} left")
+        await self.redis.delete(key)                               # a code works once
+        if state["purpose"] == "login":
+            info = await self.get_user(state["user_id"])           # still there and active?
+            return await self._new_session(info.id), info
+        if state.get("exists"):                                    # never sent, so never matches: belt and braces
+            raise AuthError(EXPIRED_CODE)
+        async with self.unit_of_work() as session:
+            users = UserRepository(session)
+            if await users.get_by_email(state["email"]) is not None:          # taken while the code was on its way
+                raise ConflictError("an account with this email already exists: log in instead")
+            user = await users.create(state["email"], state["password_hash"], state["display_name"])
+            info = UserInfo(id=user.id, email=user.email, display_name=user.display_name)
         return await self._new_session(info.id), info
+
+    async def resend_code(self, challenge: str) -> CodeChallenge:
+        """A new code for the same login / sign-up, at most every code_resend_seconds, code_max_sends in all."""
+        key = challenge_key(challenge)
+        state = await self._load_challenge(key)
+        s = self.settings
+        wait = int(state["sent_at"] + s.code_resend_seconds - self.clock())
+        if wait > 0:
+            raise TooManyAttemptsError(f"wait {wait} seconds before asking for a new code", retry_after=wait)
+        if state["sends"] >= s.code_max_sends:
+            await self.redis.delete(key)
+            raise AuthError("too many codes sent for this attempt: start again")
+        state["tries"] = 0
+        await self._send_code(challenge, state)
+        return self._challenge_info(challenge, state)
+
+    async def _new_challenge(self, purpose: str, email: str, data: dict) -> CodeChallenge:
+        challenge = secrets.token_urlsafe(24)
+        state = {"purpose": purpose, "email": email, "tries": 0, "sends": 0} | data
+        await self._send_code(challenge, state)
+        return self._challenge_info(challenge, state)
+
+    async def _send_code(self, challenge: str, state: dict) -> None:
+        """A fresh code: stored (hashed) for code_minutes, then emailed. A failed email raises EmailError (503)."""
+        code, minutes = new_code(), self.settings.code_minutes
+        state.update(code=code_hash(challenge, code), sends=state["sends"] + 1, sent_at=self.clock())
+        await self.redis.set(challenge_key(challenge), json.dumps(state), ex=minutes * 60)
+        if state.get("exists"):
+            subject, text = auth_emails.existing_account()
+        elif state["purpose"] == "login":
+            subject, text = auth_emails.login_code(code, minutes)
+        else:
+            subject, text = auth_emails.signup_code(code, minutes)
+        await self.email.send(state["email"], subject, text)
+
+    def _challenge_info(self, challenge: str, state: dict) -> CodeChallenge:
+        s = self.settings
+        return CodeChallenge(challenge=challenge, purpose=state["purpose"], email_hint=email_hint(state["email"]),
+                             expires_in=s.code_minutes * 60, resend_after=s.code_resend_seconds)
+
+    async def _load_challenge(self, key: str) -> dict:
+        raw = await self.redis.get(key)
+        if raw is None:
+            raise AuthError(EXPIRED_CODE)
+        return json.loads(raw)
+
+    async def _save_challenge(self, key: str, state: dict) -> None:
+        """Keeps the code's remaining lifetime (a wrong guess must not extend it)."""
+        await self.redis.set(key, json.dumps(state), ex=max(1, await self._seconds_left(key, 1)))
+
+    # ---------- password reset by email (9 Dec 2026) ----------
+
+    async def forgot_password(self, email: str, client_ip: str) -> None:
+        """Email a one-time reset link if the address has an account. The caller always answers the same, and
+        the email goes out after the reply, so neither the words nor the timing say whether the account exists."""
+        if self.email is None:
+            raise EmailError("password reset is not set up on this server: ask the admin")
+        s = self.settings
+        if await self._hit(f"reset:ip:{client_ip}", 3600) > s.reset_max_per_ip:
+            wait = await self._seconds_left(f"reset:ip:{client_ip}", 3600)
+            raise TooManyAttemptsError(f"too many reset requests from your network: try again in {_minutes(wait)}",
+                                       retry_after=wait)
+        email = check_email(email)
+        if await self._hit(f"reset:email:{email}", 3600) > s.reset_max_per_email:
+            log.info("password reset not sent: too many for this address this hour")
+            return
+        async with self.unit_of_work() as session:
+            user = await UserRepository(session).get_by_email(email)
+            user_id = user.id if user is not None and user.is_active else None
+        if user_id is None:
+            return
+        token, ttl = secrets.token_urlsafe(32), s.reset_link_minutes * 60
+        older = await self.redis.get(f"pwreset-user:{user_id}")
+        if older is not None:                                     # only the newest link works
+            await self.redis.delete(older.decode() if isinstance(older, bytes) else older)
+        await self.redis.set(reset_key(token), str(user_id), ex=ttl)
+        await self.redis.set(f"pwreset-user:{user_id}", reset_key(token), ex=ttl)
+        link = f"{s.web_base_url.rstrip('/')}/reset-password?token={token}"
+        self._send_later(email, *auth_emails.reset_link(link, s.reset_link_minutes))
+
+    async def reset_password(self, token: str, password: str) -> None:
+        """The link's token + a new password: set it, end every session, lift any login lock."""
+        check_password(password)                                  # before the token is used up
+        key = reset_key(token)
+        raw = await self.redis.get(key)
+        if raw is None:
+            raise InvalidInputError(BAD_RESET_LINK)
+        await self.redis.delete(key)
+        password_hash = await self.hash_password(password)
+        async with self.unit_of_work() as session:
+            user = await UserRepository(session).get(int(raw))
+            if user is None or not user.is_active:
+                raise InvalidInputError(BAD_RESET_LINK)
+            user.password_hash = password_hash
+            user_id, email = user.id, user.email
+        await self.redis.delete(f"pwreset-user:{user_id}")
+        await self.end_all_sessions(user_id)
+        await self.redis.delete(f"login-fail:email:{email}")
+        await self.redis.delete(f"login-lock:email:{email}")
+
+    def _send_later(self, to: str, subject: str, text: str) -> None:
+        async def send():
+            try:
+                await self.email.send(to, subject, text)
+            except EmailError:
+                pass                                              # logged by the sender; the reply has gone
+        task = asyncio.create_task(send())
+        _background.add(task)
+        task.add_done_callback(_background.discard)
 
     async def login_with_google(self, google: GoogleIdentity, client_ip: str) -> tuple[str, UserInfo]:
         """(session token, user) for an identity Google vouched for (services/google_login_service.py).
@@ -256,14 +495,19 @@ class AuthService:
         ttl = await self.redis.ttl(key)
         return int(ttl) if ttl and ttl > 0 else default
 
+    async def _hit(self, key: str, window_seconds: int) -> int:
+        """One more event in a fixed window that starts with the first event; the count so far."""
+        count = await self.redis.incr(key)
+        if count == 1:
+            await self.redis.expire(key, window_seconds)
+        return count
+
     async def _count_registration(self, ip: str) -> None:
         limit = self.settings.register_max_per_ip
         if not limit:
             return
         key = f"register:ip:{ip}"
-        count = await self.redis.incr(key)
-        if count == 1:
-            await self.redis.expire(key, 3600)
+        count = await self._hit(key, 3600)
         if count > limit:
             wait = await self._seconds_left(key, 3600)
             raise TooManyAttemptsError(f"too many sign-ups from your network: try again in {_minutes(wait)}",

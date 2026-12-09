@@ -4,6 +4,7 @@ Plain server-made HTML, no React: it must work even when the web UI isn't runnin
 
     GET  /oauth/consent?request=...   logged in (the web app's session cookie) -> "Allow <app>?"; else a login form
     POST /oauth/login                 email + password -> the same session cookie as the web app -> back to the page
+                                      (with email set up: first a "check your email" code form -> POST /oauth/verify)
     POST /oauth/consent               Allow / Deny -> 303 to the app's redirect_uri (with a code, or an error)
 
 Protections:
@@ -27,7 +28,8 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 
 from app.config import get_settings
 from app.dependencies import get_auth_service, get_oauth_provider
-from app.domain.errors import AuthError, NotFoundError, TooManyAttemptsError
+from app.domain.errors import AuthError, EmailError, NotFoundError, TooManyAttemptsError, WrongCodeError
+from app.domain.schemas import CodeChallenge
 from app.presentation.api.auth_controller import client_ip, set_session_cookie
 from app.services.auth_service import AuthService
 from app.services.oauth_provider import PendingAuthorization, TracerOAuthProvider
@@ -142,12 +144,59 @@ async def login(request: Request, request_id: str = Form(..., alias="request", m
     if pending is None:
         return expired()
     try:
-        token, _ = await auth.login(email, password, client_ip(request))
-    except (AuthError, TooManyAttemptsError) as e:
+        result = await auth.start_login(email, password, client_ip(request))
+    except (AuthError, TooManyAttemptsError, EmailError) as e:
         return login_form(pending, str(e))
+    if isinstance(result, CodeChallenge):                # the emailed code first, as on the web login page
+        return code_form(pending, result)
+    token, _ = result
+    return to_consent(request_id, token)
+
+
+@router.post("/verify")
+async def verify(request_id: str = Form(..., alias="request", max_length=100),
+                 challenge: str = Form(..., max_length=100), code: str = Form(..., max_length=12),
+                 action: str = Form("verify", pattern="^(verify|resend)$"),
+                 auth: AuthService = Depends(get_auth_service),
+                 oauth: TracerOAuthProvider = Depends(get_oauth_provider)):
+    """The emailed code (or "send a new code") for the login above."""
+    pending = await oauth.pending(request_id)
+    if pending is None:
+        return expired()
+    try:
+        if action == "resend":
+            return code_form(pending, await auth.resend_code(challenge), notice="A new code is on its way.")
+        token, _ = await auth.verify_code(challenge, code)
+    except (WrongCodeError, TooManyAttemptsError, EmailError) as e:      # tries left / too soon: the same form
+        return code_form(pending, None, error=str(e), challenge=challenge)
+    except AuthError as e:                               # expired or used up: back to the password
+        return login_form(pending, str(e))
+    return to_consent(request_id, token)
+
+
+def to_consent(request_id: str, token: str) -> RedirectResponse:
     response = RedirectResponse(f"/oauth/consent?request={request_id}", status_code=303)
     set_session_cookie(response, token)                  # also logs the browser in to the web app
     return response
+
+
+def code_form(p: PendingAuthorization, sent: CodeChallenge | None, error: str | None = None,
+              notice: str | None = None, challenge: str | None = None) -> HTMLResponse:
+    challenge = sent.challenge if sent is not None else challenge or ""
+    where = f" to <b>{escape(sent.email_hint)}</b>" if sent is not None else ""
+    err = f"<p class=error>{escape(error)}</p>" if error else ""
+    note = f"<p class=muted>{escape(notice)}</p>" if notice else ""
+    return page("Enter the code", f"""
+<h1>Check your email</h1>
+<p class=muted>We sent a 6-digit code{where}. Enter it to finish logging in.</p>{err}{note}
+<form method=post action="/oauth/verify">
+  <input type=hidden name=request value="{escape(p.request_id)}">
+  <input type=hidden name=challenge value="{escape(challenge)}">
+  <label for=code>Code</label>
+  <input id=code name=code inputmode=numeric autocomplete=one-time-code pattern="[0-9 ]*" maxlength=12 autofocus>
+  <div class=row><button type=submit name=action value=resend formnovalidate>Send a new code</button>
+  <button class=primary type=submit name=action value=verify>Continue</button></div>
+</form>""", status=401 if error else 200)
 
 
 @router.post("/consent")

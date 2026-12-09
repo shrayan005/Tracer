@@ -37,6 +37,25 @@ class Settings(BaseSettings):
     # Credentials -> OAuth client ID (Web application), authorized redirect URI: <WEB_BASE_URL>/api/auth/google/callback
     google_client_id: str | None = None
     google_client_secret: str | None = None
+
+    # --- Email: login codes, sign-up codes, password reset (9 Dec 2026) ---
+    # All three need SMTP. Without SMTP_HOST they are off: login and sign-up work as before (password only) and
+    # "Forgot password?" is hidden. Gmail: SMTP_HOST=smtp.gmail.com, SMTP_PORT=587, SMTP_USERNAME=<the address>,
+    # SMTP_PASSWORD=<an App Password: Google account -> Security -> 2-Step Verification -> App passwords>.
+    smtp_host: str | None = None
+    smtp_port: int = 587                         # 587 = STARTTLS; 465 = TLS from the start
+    smtp_username: str | None = None
+    smtp_password: str | None = None
+    smtp_from: str | None = None                 # e.g. "Tracer <you@gmail.com>"; default: SMTP_USERNAME
+    login_code: bool = True                      # with email set up: a 6-digit code after every password login
+    signup_code: bool = True                     # with email set up: sign-up proves the address with a code first
+    code_minutes: int = 10                       # a code works this long ...
+    code_max_tries: int = 5                      # ... for this many wrong guesses, then a new login is needed
+    code_resend_seconds: int = 60                # "send a new code" waits this long between sends
+    code_max_sends: int = 5                      # codes per login / sign-up attempt (the first one included)
+    reset_link_minutes: int = 30                 # a password-reset link works once, for this long
+    reset_max_per_ip_per_hour: int = 10          # reset requests per client IP (429 above it)
+    reset_max_per_email_per_hour: int = 3        # reset emails per address (more are silently not sent)
     web_base_url: str = "http://localhost:5173"  # where the browser opens the web app (Vite dev; Docker: :8080)
 
     # --- MCP over HTTP (3 Dec 2026): POST /mcp on the web server; clients get a token through the OAuth login ---

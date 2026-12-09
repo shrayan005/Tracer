@@ -62,8 +62,9 @@ export interface paths {
         put?: never;
         /**
          * Register
-         * @description Create an account and log in (403 if registration is closed, 409 if the email is taken,
-         *     429 after too many sign-ups from one IP).
+         * @description Create an account. With email set up: 202 + a challenge (a code went to the address; the account exists only
+         *     after /verify), the same for an address that already has an account. Without: 201, the account, logged in
+         *     (409 if the email is taken). 403 if registration is closed, 429 after too many sign-ups from one IP.
          */
         post: operations["register_api_auth_register_post"];
         delete?: never;
@@ -83,9 +84,92 @@ export interface paths {
         put?: never;
         /**
          * Login
-         * @description 401 'wrong email or password' for every failure; 429 after too many.
+         * @description 200 + the session cookie, or (email set up) 202 + a challenge: the code went to the account's address.
+         *     401 'wrong email or password' for every failure; 429 after too many; 503 if the email could not be sent.
          */
         post: operations["login_api_auth_login_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/auth/verify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Verify
+         * @description Step 2 of a login or sign-up: the emailed code -> the session cookie. 401 for a wrong code (with the tries
+         *     left) or an expired one; after too many wrong codes the attempt ends and the login starts again.
+         */
+        post: operations["verify_api_auth_verify_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/auth/resend": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Resend
+         * @description A new code for the same attempt (the old one stops working). 429 + Retry-After if asked too soon.
+         */
+        post: operations["resend_api_auth_resend_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/auth/password/forgot": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Forgot Password
+         * @description Email a reset link. Always the same answer, whether or not the address has an account. 429 after too many
+         *     requests from one IP; 503 if email isn't set up on this server.
+         */
+        post: operations["forgot_password_api_auth_password_forgot_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/auth/password/reset": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reset Password
+         * @description The link's token + a new password. Every session ends: log in again. 400 for a used or expired link.
+         */
+        post: operations["reset_password_api_auth_password_reset_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1099,6 +1183,16 @@ export interface components {
             google: boolean;
             /** Registration Open */
             registration_open: boolean;
+            /**
+             * Password Reset
+             * @default false
+             */
+            password_reset: boolean;
+        };
+        /** ChallengeOnly */
+        ChallengeOnly: {
+            /** Challenge */
+            challenge: string;
         };
         /** ChatInfo */
         ChatInfo: {
@@ -1238,6 +1332,33 @@ export interface components {
              * @description exact passage from the paper that states this result
              */
             quote: string;
+        };
+        /** CodeAnswer */
+        CodeAnswer: {
+            /** Challenge */
+            challenge: string;
+            /** Code */
+            code: string;
+        };
+        /**
+         * CodeChallenge
+         * @description Step 2 of a login or sign-up (9 Dec 2026): a 6-digit code was emailed. Send it back with `challenge`
+         *     (POST /api/auth/verify). No session exists until then.
+         */
+        CodeChallenge: {
+            /** Challenge */
+            challenge: string;
+            /**
+             * Purpose
+             * @enum {string}
+             */
+            purpose: "login" | "signup";
+            /** Email Hint */
+            email_hint: string;
+            /** Expires In */
+            expires_in: number;
+            /** Resend After */
+            resend_after: number;
         };
         /** ComponentHealth */
         ComponentHealth: {
@@ -1652,6 +1773,11 @@ export interface components {
              */
             quote?: string | null;
         };
+        /** ForgotPassword */
+        ForgotPassword: {
+            /** Email */
+            email: string;
+        };
         /**
          * GapWriteUp
          * @description What the LLM writes from the counted facts (it may not add gaps or numbers).
@@ -1857,6 +1983,21 @@ export interface components {
             quote: string;
             /** Passage */
             passage?: string | null;
+        };
+        /** NewPassword */
+        NewPassword: {
+            /** Token */
+            token: string;
+            /** Password */
+            password: string;
+        };
+        /**
+         * Notice
+         * @description A plain answer with nothing else to return (e.g. 'if the account exists, we sent a link').
+         */
+        Notice: {
+            /** Detail */
+            detail: string;
         };
         /**
          * OutlineSection
@@ -2735,7 +2876,16 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["UserInfo"];
+                    "application/json": components["schemas"]["UserInfo"] | components["schemas"]["CodeChallenge"];
+                };
+            };
+            /** @description a code was emailed: POST it to /verify */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CodeChallenge"];
                 };
             };
             /** @description Validation Error */
@@ -2768,7 +2918,148 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
+                    "application/json": components["schemas"]["UserInfo"] | components["schemas"]["CodeChallenge"];
+                };
+            };
+            /** @description a code was emailed: POST it to /verify */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CodeChallenge"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    verify_api_auth_verify_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CodeAnswer"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
                     "application/json": components["schemas"]["UserInfo"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    resend_api_auth_resend_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChallengeOnly"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CodeChallenge"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    forgot_password_api_auth_password_forgot_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ForgotPassword"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Notice"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reset_password_api_auth_password_reset_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewPassword"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Notice"];
                 };
             };
             /** @description Validation Error */

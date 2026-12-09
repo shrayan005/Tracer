@@ -22,7 +22,8 @@ Python and node run **in WSL**, not Windows. The node_modules folder is a WSL in
 - Whole stack: `./start.sh` (in WSL) or `start-tracer.bat`. It starts API :8010, both arq workers and Vite :5173.
   Postgres runs on :5433.
 - Docker alternative: `docker compose up --build` (web :8080). The compose database starts empty.
-- VM deploy (trace.devfagoon.online): `deploy/` (host nginx + certbot, `deploy/up.sh`). See deploy/README.md.
+- VM deploy (trace.devfagoon.online): root `Makefile` (`make up`, `make logs`, ...) + `deploy/` (host nginx +
+  certbot). See deploy/README.md.
 - Migrations: `alembic revision --autogenerate -m "..."`, then `alembic upgrade head`.
 - CLI: `python -m app.cli ...` (health, research, ask, jobs, fulltext, models fetch, llm status|unblock, oauth ...).
 

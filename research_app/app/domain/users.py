@@ -1,6 +1,7 @@
 """Users and their LLM usage."""
 
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel
 
@@ -18,6 +19,22 @@ class AuthProviders(BaseModel):
     """What the login page may offer: the Google button only when Google login is set up (9 Dec 2026)."""
     google: bool
     registration_open: bool
+    password_reset: bool = False      # email is set up: "Forgot password?" works (codes are sent too)
+
+
+class CodeChallenge(BaseModel):
+    """Step 2 of a login or sign-up (9 Dec 2026): a 6-digit code was emailed. Send it back with `challenge`
+    (POST /api/auth/verify). No session exists until then."""
+    challenge: str                    # random id of this attempt (not secret on its own: the code is)
+    purpose: Literal["login", "signup"]
+    email_hint: str                   # where the code went, partly hidden: "an***@gmail.com"
+    expires_in: int                   # seconds the code stays valid
+    resend_after: int                 # seconds until "send a new code" works
+
+
+class Notice(BaseModel):
+    """A plain answer with nothing else to return (e.g. 'if the account exists, we sent a link')."""
+    detail: str
 
 
 class GoogleIdentity(BaseModel):

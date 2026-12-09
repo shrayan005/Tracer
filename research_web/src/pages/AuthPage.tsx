@@ -1,15 +1,16 @@
-import { AlertCircle, Eye, EyeOff, ShieldCheck } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, Navigate, useLocation, useNavigate, useSearchParams } from "react-router-dom";
-import { useAuthProviders, useLogin, useMe, useRegister } from "../api/queries";
-import { Logo } from "../components/Logo";
-import { googleStartUrl, loginErrorMessage, MIN_PASSWORD, passwordHint, safeNext } from "../lib/auth";
-import "../styles/auth.css";
+import { useAuthProviders, useLogin, useMe, useRegister, useResendCode, useVerifyCode } from "../api/queries";
+import type { CodeChallenge } from "../api/types";
+import { AuthAlert, AuthFrame, PasswordField } from "../components/AuthFrame";
+import { CODE_LENGTH, cleanCode, googleStartUrl, isChallenge, loginErrorMessage, MIN_PASSWORD, passwordHint, resendLabel,
+  safeNext } from "../lib/auth";
 
 type Mode = "login" | "signup";
 
 /** /login and /signup (9 Dec 2026): Google, or email + password. After either, back to the page that sent the
- *  person here (AppLayout's `from`, or ?next=). Google errors come back as /login?error=<code>. */
+ *  person here (AppLayout's `from`, or ?next=). Google errors come back as /login?error=<code>.
+ *  When the server sends email codes, the password step answers with a challenge and a code step follows. */
 export function AuthPage({ mode }: { mode: Mode }) {
   const location = useLocation();
   const [params] = useSearchParams();
@@ -22,118 +23,159 @@ export function AuthPage({ mode }: { mode: Mode }) {
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [showPassword, setShowPassword] = useState(false);
+  const [challenge, setChallenge] = useState<CodeChallenge | null>(null);
 
   if (me.data) return <Navigate to={from} replace />; // already logged in
+
+  if (challenge) {
+    return (
+      <AuthFrame>
+        <CodeStep challenge={challenge} onResent={setChallenge} onDone={() => navigate(from, { replace: true })}
+                  onBack={() => { setChallenge(null); setPassword(""); login.reset(); register.reset(); }} />
+      </AuthFrame>
+    );
+  }
 
   const signup = mode === "signup";
   const action = signup ? register : login;
   const closed = signup && providers.data?.registration_open === false;
   const google = providers.data?.google === true;
   const error = action.error?.message ?? loginErrorMessage(params.get("error"));
-  const hint = passwordHint(password);
 
   const submit = (event: React.FormEvent) => {
     event.preventDefault();
-    const done = { onSuccess: () => navigate(from, { replace: true }) };
+    const done = {
+      onSuccess: (result: Parameters<typeof isChallenge>[0]) => {
+        if (isChallenge(result)) setChallenge(result);
+        else navigate(from, { replace: true });
+      },
+    };
     if (signup) register.mutate({ email, password, display_name: name.trim() || undefined }, done);
     else login.mutate({ email, password }, done);
   };
 
   return (
-    <div className="auth">
-      <main className="auth-main">
-        <Link to="/" className="auth-brand" aria-label="Tracer home"><Logo size={22} /></Link>
+    <AuthFrame>
+      <h1>{signup ? "Create your account" : "Log in to Tracer"}</h1>
+      <p className="auth-sub">
+        {signup ? "Research where every claim traces back to its passage." : "Welcome back. Your topics are where you left them."}
+      </p>
 
-        <div className="auth-center">
-          <div className="auth-card">
-            <h1>{signup ? "Create your account" : "Log in to Tracer"}</h1>
-            <p className="auth-sub">
-              {signup ? "Research where every claim traces back to its passage." : "Welcome back. Your topics are where you left them."}
-            </p>
+      <AuthAlert text={error} />
 
-            {error && <p className="auth-alert" role="alert"><AlertCircle size={15} />{error}</p>}
+      {closed ? (
+        <p className="auth-notice">Sign-up is closed on this server. Ask the admin for an account.</p>
+      ) : (
+        <>
+          {google && (
+            <>
+              <a className="auth-google" href={googleStartUrl(from)}>
+                <GoogleMark /> {signup ? "Sign up with Google" : "Continue with Google"}
+              </a>
+              <div className="auth-or"><span>or with email</span></div>
+            </>
+          )}
 
-            {closed ? (
-              <p className="auth-notice">Sign-up is closed on this server. Ask the admin for an account.</p>
-            ) : (
-              <>
-                {google && (
-                  <>
-                    <a className="auth-google" href={googleStartUrl(from)}>
-                      <GoogleMark /> {signup ? "Sign up with Google" : "Continue with Google"}
-                    </a>
-                    <div className="auth-or"><span>or with email</span></div>
-                  </>
-                )}
-
-                <form onSubmit={submit}>
-                  {signup && (
-                    <label className="field">
-                      <span>Name <em>(optional)</em></span>
-                      <input className="input" autoComplete="name" maxLength={200} value={name}
-                             onChange={(e) => setName(e.target.value)} />
-                    </label>
-                  )}
-                  <label className="field">
-                    <span>Email</span>
-                    <input className="input" type="email" autoComplete="email" required autoFocus={!google}
-                           maxLength={320} value={email} onChange={(e) => setEmail(e.target.value)} />
-                  </label>
-                  <div className="field">
-                    <label htmlFor="auth-password">Password</label>
-                    <div className="auth-pw">
-                      <input id="auth-password" className="input" type={showPassword ? "text" : "password"} required
-                             minLength={signup ? MIN_PASSWORD : undefined} maxLength={128}
-                             autoComplete={signup ? "new-password" : "current-password"}
-                             aria-describedby={signup ? "password-hint" : undefined}
-                             value={password} onChange={(e) => setPassword(e.target.value)} />
-                      <button type="button" className="auth-pw-toggle" onClick={() => setShowPassword(!showPassword)}
-                              aria-label={showPassword ? "Hide password" : "Show password"} aria-pressed={showPassword}>
-                        {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
-                      </button>
-                    </div>
-                    {signup && <small id="password-hint" className={hint.ok ? "auth-hint ok" : "auth-hint"}>{hint.text}</small>}
-                  </div>
-                  <button className="button auth-submit" disabled={action.isPending}>
-                    {action.isPending ? (signup ? "Creating account…" : "Logging in…") : signup ? "Create account" : "Log in"}
-                  </button>
-                </form>
-              </>
+          <form onSubmit={submit}>
+            {signup && (
+              <label className="field">
+                <span>Name <em>(optional)</em></span>
+                <input className="input" autoComplete="name" maxLength={200} value={name}
+                       onChange={(e) => setName(e.target.value)} />
+              </label>
             )}
+            <label className="field">
+              <span>Email</span>
+              <input className="input" type="email" autoComplete="email" required autoFocus={!google}
+                     maxLength={320} value={email} onChange={(e) => setEmail(e.target.value)} />
+            </label>
+            <PasswordField id="auth-password" value={password} onChange={setPassword}
+                           autoComplete={signup ? "new-password" : "current-password"}
+                           minLength={signup ? MIN_PASSWORD : undefined}
+                           hint={signup ? passwordHint(password) : undefined} />
+            {!signup && providers.data?.password_reset && (
+              <p className="auth-forgot"><Link to="/forgot-password" state={{ email }}>Forgot password?</Link></p>
+            )}
+            <button className="button auth-submit" disabled={action.isPending}>
+              {action.isPending ? (signup ? "Creating account…" : "Logging in…") : signup ? "Create account" : "Log in"}
+            </button>
+          </form>
+        </>
+      )}
 
-            <p className="auth-switch">
-              {signup ? "Already have an account? " : "New to Tracer? "}
-              <Link to={signup ? "/login" : "/signup"} state={{ from }}>{signup ? "Log in" : "Create an account"}</Link>
-            </p>
-          </div>
-        </div>
-
-        <p className="auth-foot">Your topics, papers and chats are visible to your account only.</p>
-      </main>
-
-      <aside className="auth-aside" aria-hidden="true">
-        <TraceSpecimen />
-      </aside>
-    </div>
+      <p className="auth-switch">
+        {signup ? "Already have an account? " : "New to Tracer? "}
+        <Link to={signup ? "/login" : "/signup"} state={{ from }}>{signup ? "Log in" : "Create an account"}</Link>
+      </p>
+    </AuthFrame>
   );
 }
 
-/** What Tracer does, in one picture: a sentence, the passage behind it, and the code's check. */
-function TraceSpecimen() {
+/** Step 2: the 6-digit code from the email. A new code can be asked for after `resend_after` seconds. */
+function CodeStep({ challenge, onResent, onDone, onBack }: {
+  challenge: CodeChallenge;
+  onResent: (next: CodeChallenge) => void;
+  onDone: () => void;
+  onBack: () => void;
+}) {
+  const verify = useVerifyCode();
+  const resend = useResendCode();
+  const [code, setCode] = useState("");
+  const [wait, setWait] = useState(challenge.resend_after);
+  const [sent, setSent] = useState(false);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setWait((left) => (left > 0 ? left - 1 : left)), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  const signup = challenge.purpose === "signup";
+  const error = verify.error?.message ?? resend.error?.message;
+
+  const submit = (event: React.FormEvent) => {
+    event.preventDefault();
+    verify.mutate({ challenge: challenge.challenge, code }, { onSuccess: onDone });
+  };
+  const again = () => {
+    verify.reset();
+    resend.mutate(challenge.challenge, {
+      onSuccess: (next) => { setCode(""); setSent(true); setWait(next.resend_after); onResent(next); },
+    });
+  };
+
   return (
-    <figure className="auth-specimen">
-      <p className="auth-specimen-label">Every sentence, traced</p>
-      <p className="auth-claim">
-        Creatine with resistance training showed no clear additional benefit for muscle mass<sup>1</sup>.
+    <>
+      <h1>Check your email</h1>
+      <p className="auth-sub">
+        We sent a {CODE_LENGTH}-digit code to <strong>{challenge.email_hint}</strong>.
+        {signup ? " Enter it to create your account." : " Enter it to finish logging in."}
+        {" "}It works for {Math.round(challenge.expires_in / 60)} minutes.
       </p>
-      <div className="auth-thread" />
-      <div className="auth-passage">
-        <div className="auth-passage-meta"><span className="auth-num">1</span> Yao et al., 2026 · discussion</div>
-        <p>… <mark>No clear additional benefits were observed for muscle mass or physical function.</mark> …</p>
-      </div>
-      <figcaption className="auth-check"><ShieldCheck size={14} /> Quote found in the paper</figcaption>
-    </figure>
+
+      <AuthAlert text={error} />
+      {sent && !error && <p className="auth-notice" role="status">A new code is on its way.</p>}
+
+      <form onSubmit={submit}>
+        <label className="field">
+          <span>Code</span>
+          <input className="input auth-code" inputMode="numeric" autoComplete="one-time-code" required autoFocus
+                 pattern={`\\d{${CODE_LENGTH}}`} maxLength={CODE_LENGTH + 4} value={code}
+                 onChange={(e) => setCode(cleanCode(e.target.value))} />
+        </label>
+        <button className="button auth-submit" disabled={verify.isPending || code.length !== CODE_LENGTH}>
+          {verify.isPending ? "Checking…" : signup ? "Create account" : "Log in"}
+        </button>
+      </form>
+
+      <p className="auth-switch auth-code-actions">
+        <button type="button" className="auth-link" onClick={again} disabled={wait > 0 || resend.isPending}>
+          {resend.isPending ? "Sending…" : resendLabel(wait)}
+        </button>
+        <button type="button" className="auth-link" onClick={onBack}>
+          {signup ? "Use another address" : "Use another account"}
+        </button>
+      </p>
+    </>
   );
 }
 

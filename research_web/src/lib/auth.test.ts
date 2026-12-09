@@ -1,5 +1,24 @@
 import { describe, expect, it } from "vitest";
-import { googleStartUrl, loginErrorMessage, passwordHint, safeNext } from "./auth";
+import { cleanCode, googleStartUrl, isChallenge, loginErrorMessage, passwordHint, resendLabel, safeNext } from "./auth";
+
+describe("emailed codes", () => {
+  it("tells a logged-in user from a code step", () => {
+    expect(isChallenge({ id: 1, email: "a@b.co" })).toBe(false);
+    expect(isChallenge({ challenge: "c", purpose: "login", email_hint: "a***@b.co", expires_in: 600, resend_after: 60 }))
+      .toBe(true);
+  });
+
+  it("keeps only the 6 digits of whatever was typed or pasted", () => {
+    expect(cleanCode("123 456")).toBe("123456");
+    expect(cleanCode("Code: 987654321")).toBe("987654");
+    expect(cleanCode("abc")).toBe("");
+  });
+
+  it("counts down before a new code can be sent", () => {
+    expect(resendLabel(42)).toBe("Send a new code in 42 s");
+    expect(resendLabel(0)).toBe("Send a new code");
+  });
+});
 
 describe("safeNext", () => {
   it("keeps paths inside this site", () => {

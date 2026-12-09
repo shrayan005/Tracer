@@ -2,7 +2,25 @@
 // the short codes the Google callback sends back (/login?error=expired). The page shows only OUR sentences,
 // never text from the URL: a crafted link can't put its own words on the login page.
 
+import type { CodeChallenge, UserInfo } from "../api/types";
+
 export const DEFAULT_NEXT = "/app";
+export const CODE_LENGTH = 6;
+
+/** The login / sign-up answer: logged in (the user), or a code was emailed first (the challenge). */
+export function isChallenge(result: UserInfo | CodeChallenge): result is CodeChallenge {
+  return "challenge" in result;
+}
+
+/** What the code box keeps: digits only, at most 6 (pasting "123 456" or "Code: 123456" works). */
+export function cleanCode(raw: string): string {
+  return raw.replace(/\D/g, "").slice(0, CODE_LENGTH);
+}
+
+/** The "send a new code" button's words while it still has to wait. */
+export function resendLabel(secondsLeft: number): string {
+  return secondsLeft > 0 ? `Send a new code in ${secondsLeft} s` : "Send a new code";
+}
 export const MIN_PASSWORD = 10; // the backend's rule (auth_service.py)
 
 /** A path inside this site, else /app. Same rule as the backend's safe_next: never "//evil.example". */

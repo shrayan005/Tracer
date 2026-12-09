@@ -266,7 +266,8 @@ async def start(client, next_path="/app/topics/3") -> str:
 
 
 async def test_the_whole_round_trip_logs_the_browser_in(web):
-    assert (await web.client.get("/api/auth/providers")).json() == {"google": True, "registration_open": True}
+    assert (await web.client.get("/api/auth/providers")).json() == {"google": True, "registration_open": True,
+                                                                       "password_reset": False}
     r = await web.client.get("/api/auth/google/start", params={"next": "/app/topics/3"})
     sent = parse_qs(urlparse(r.headers["location"]).query)
     state, challenge = sent["state"][0], sent["code_challenge"][0]

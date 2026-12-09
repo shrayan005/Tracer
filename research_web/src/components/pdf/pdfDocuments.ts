@@ -5,7 +5,9 @@ import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import { pdfUrl } from "../../api/documents";
 import { Lru } from "../../lib/pdfView";
 
-GlobalWorkerOptions.workerSrc = workerUrl;
+// "?v=2": until 9 Dec 2026 the Docker nginx sent this .mjs as application/octet-stream with "immutable, 1 year";
+// browsers that cached that copy would keep refusing it. A new URL makes them fetch it again (nginx ignores ?v).
+GlobalWorkerOptions.workerSrc = `${workerUrl}?v=2`;
 
 // The last few PDFs opened this session stay loaded: clicking between citations of the same few papers is
 // instant. A document that drops out is destroyed (frees its worker memory).

@@ -1,12 +1,13 @@
 // Every server call the UI makes, as TanStack Query hooks. The query cache makes revisiting a page
 // instant; job lists poll ONLY while something is running (PDFs being read: one stream instead, useUploads).
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { isActive, jobsPollMs, withJob } from "../lib/status";
 import { llmPollMs } from "../lib/llmStatus";
 import { api, post, postStream } from "./client";
-import type { AskResult, AuthProviders, ChatInfo, CitationLinks, ConnectedApp, StreamEvent, JobDetails, JobInfo, JobTimeline, LlmProviderStatus, Readiness, ResearchReport, SearchHit, TopicSummary, UploadInfo,
+import type { AskResult, AuthProviders, ChatInfo, CitationLinks, CodeChallenge, ConnectedApp, StreamEvent, JobDetails, JobInfo, JobTimeline, LlmProviderStatus, Notice, Readiness, ResearchReport, SearchHit, TopicSummary, UploadInfo,
   UsageInfo, UserInfo } from "./types";
+import { isChallenge } from "../lib/auth";
 import type { DraftBrief, DraftInfo, DraftOutline, DraftSummary, ReviseRequest } from "./draftTypes";
 import { isBusy } from "../lib/draft";
 
@@ -182,14 +183,18 @@ export function usePrefetchTopic() {
     client.prefetchQuery({ queryKey: keys.topic(id), queryFn: () => fetchTopic(id), staleTime: 60_000 });
 }
 
+/** Logged in: nothing from a previous user may remain in the cache. */
+function loggedIn(client: QueryClient, user: UserInfo) {
+  client.clear();
+  client.setQueryData(keys.me, user);
+}
+
+/** The password step: the user (logged in), or a CodeChallenge when the server emails a code first. */
 export function useLogin() {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: (body: { email: string; password: string }) => post<UserInfo>("/api/auth/login", body),
-    onSuccess: (user) => {
-      client.clear(); // nothing from a previous user may remain in the cache
-      client.setQueryData(keys.me, user);
-    },
+    mutationFn: (body: { email: string; password: string }) => post<UserInfo | CodeChallenge>("/api/auth/login", body),
+    onSuccess: (result) => { if (!isChallenge(result)) loggedIn(client, result); },
   });
 }
 
@@ -197,11 +202,34 @@ export function useRegister() {
   const client = useQueryClient();
   return useMutation({
     mutationFn: (body: { email: string; password: string; display_name?: string }) =>
-      post<UserInfo>("/api/auth/register", body),
-    onSuccess: (user) => {
-      client.clear();
-      client.setQueryData(keys.me, user);
-    },
+      post<UserInfo | CodeChallenge>("/api/auth/register", body),
+    onSuccess: (result) => { if (!isChallenge(result)) loggedIn(client, result); },
+  });
+}
+
+/** The emailed code -> the session (a login), or the new account + its session (a sign-up). */
+export function useVerifyCode() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (body: { challenge: string; code: string }) => post<UserInfo>("/api/auth/verify", body),
+    onSuccess: (user) => loggedIn(client, user),
+  });
+}
+
+export function useResendCode() {
+  return useMutation({
+    mutationFn: (challenge: string) => post<CodeChallenge>("/api/auth/resend", { challenge }),
+  });
+}
+
+/** "Forgot password?": always the same answer, whether or not the address has an account. */
+export function useForgotPassword() {
+  return useMutation({ mutationFn: (email: string) => post<Notice>("/api/auth/password/forgot", { email }) });
+}
+
+export function useResetPassword() {
+  return useMutation({
+    mutationFn: (body: { token: string; password: string }) => post<Notice>("/api/auth/password/reset", body),
   });
 }
 

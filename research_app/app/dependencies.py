@@ -19,6 +19,7 @@ from app.common.logging import get_logger
 from app.config import get_settings
 from app.domain.errors import AuthError
 from app.domain.schemas import LlmCallRecord
+from app.integrations.email_sender import EmailSender, SmtpEmailSender
 from app.integrations.job_events import JobEvents
 from app.integrations.llm.gateway import LlmGateway
 from app.services.snowball import CitationChaser
@@ -533,6 +534,16 @@ def get_fulltext_refresher() -> FullTextRefresher:
 
 # ---------- login (step 7.3) ----------
 
+@lru_cache
+def get_email_sender() -> EmailSender | None:
+    """SMTP for login codes and reset links (9 Dec 2026); None without SMTP_HOST (those features are then off)."""
+    s = get_settings()
+    if not s.smtp_host:
+        return None
+    return SmtpEmailSender(s.smtp_host, s.smtp_port, s.smtp_username, s.smtp_password,
+                           sender=s.smtp_from or s.smtp_username or "tracer@localhost")
+
+
 def get_auth_service() -> AuthService:
     s = get_settings()
     return AuthService(session_scope, get_redis(), AuthSettings(
@@ -540,7 +551,12 @@ def get_auth_service() -> AuthService:
         max_failures_per_ip=s.login_max_failures_per_ip, failure_window_minutes=s.login_failure_window_minutes,
         registration_open=s.registration_open, session_max_days=s.session_max_days,
         lock_base_seconds=s.login_lock_base_seconds, lock_max_minutes=s.login_lock_max_minutes,
-        register_max_per_ip=s.register_max_per_ip_per_hour))
+        register_max_per_ip=s.register_max_per_ip_per_hour,
+        login_code=s.login_code, signup_code=s.signup_code, code_minutes=s.code_minutes,
+        code_max_tries=s.code_max_tries, code_resend_seconds=s.code_resend_seconds, code_max_sends=s.code_max_sends,
+        reset_link_minutes=s.reset_link_minutes, reset_max_per_ip=s.reset_max_per_ip_per_hour,
+        reset_max_per_email=s.reset_max_per_email_per_hour, web_base_url=s.web_base_url),
+        email=get_email_sender())
 
 
 def get_google_login_service() -> GoogleLoginService:

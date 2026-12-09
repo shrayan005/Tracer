@@ -5,6 +5,9 @@ import type { components } from "./schema";
 type S = components["schemas"];
 export type UserInfo = S["UserInfo"];
 export type AuthProviders = S["AuthProviders"];
+/** Step 2 of a login or sign-up: a 6-digit code was emailed (no session until /api/auth/verify). */
+export type CodeChallenge = S["CodeChallenge"];
+export type Notice = S["Notice"];
 /** An MCP client (Claude Code, claude.ai, ...) that logged in through OAuth and can still act as you. */
 export type ConnectedApp = S["ConnectedApp"];
 export type TopicSummary = S["TopicSummary"];
