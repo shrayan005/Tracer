@@ -72,6 +72,29 @@ Typical flow:
    search_passages(query) to find exact passages across topics.
 Cite answers with the paper labels and quotes Tracer returns; never invent citations."""
 
+# Without the LLM tools (9 Dec 2026, MCP_START_RESEARCH / MCP_ASK off): the agent reads what the user researched in
+# the web app and does the reading itself. None of these tools makes an LLM call, so it can't spend the free tier.
+READ_ONLY_INSTRUCTIONS = """\
+Tracer finds academic papers on a topic and reads them; the user starts research in the Tracer web app.
+Here you read the results. None of these tools uses Tracer's AI.
+
+Typical flow:
+1. list_topics: the topics already researched.
+2. get_report(topic_id): the papers (with labels to cite), their findings, how they connect, the gaps.
+3. search_passages(query, topic_id): exact passages from the papers, to quote and to answer from.
+4. get_research_ideas(topic_id): new studies the papers point to (made in the web app's Ideas tab).
+Cite with the paper labels and the passages Tracer returns; never invent citations or quotes."""
+
+
+def server_instructions(research_tool: bool, ask_tool: bool) -> str:
+    if research_tool and ask_tool:
+        return INSTRUCTIONS
+    if not research_tool and not ask_tool:
+        return READ_ONLY_INSTRUCTIONS
+    on = "start_research(topic) then job_status(job_id, wait_seconds=60)" if research_tool else \
+        "ask(topic_id, question) for an answer whose quotes code checked"
+    return READ_ONLY_INSTRUCTIONS + f"\nAlso available, and it uses Tracer's AI (the user's daily budget): {on}."
+
 
 @dataclass
 class Services:
@@ -111,7 +134,8 @@ def http_services() -> Services:
 
 
 def build_http_app(oauth_provider: object, services: Services | Callable[[], Services] = http_services, *,
-                   base_url: str = "http://localhost:8010") -> tuple[Starlette, MCPServer]:
+                   base_url: str = "http://localhost:8010", research_tool: bool = True,
+                   ask_tool: bool = True) -> tuple[Starlette, MCPServer]:
     """/mcp and the OAuth routes as an ASGI app for app.main to add. Its session manager must run while the web
     server runs: `async with server.session_manager.run():` in the FastAPI lifespan.
 
@@ -119,7 +143,8 @@ def build_http_app(oauth_provider: object, services: Services | Callable[[], Ser
     DNS-rebinding protection: only Host localhost/127.0.0.1 (and the public tunnel's name, when base_url is one)
     is accepted, so a web page in your browser can't reach this server through a domain that points at your
     machine."""
-    server = build_server(services, oauth_provider=oauth_provider, base_url=base_url)
+    server = build_server(services, oauth_provider=oauth_provider, base_url=base_url, research_tool=research_tool,
+                          ask_tool=ask_tool)
     app = server.streamable_http_app(streamable_http_path="/mcp", transport_security=host_check(base_url))
     return app, server
 
@@ -137,10 +162,13 @@ def host_check(base_url: str) -> TransportSecuritySettings:
 
 
 def build_server(services: Services | Callable[[], Services] | None = None, *,
-                 oauth_provider: object | None = None, base_url: str = "http://localhost:8010") -> MCPServer:
+                 oauth_provider: object | None = None, base_url: str = "http://localhost:8010",
+                 research_tool: bool = True, ask_tool: bool = True) -> MCPServer:
     """services: the services themselves (tests), a function that makes them when the server starts (HTTP), or
     None for the real ones as the local user (stdio). oauth_provider: HTTP only, every request needs a token
-    from the OAuth login (TracerOAuthProvider); None for stdio (no auth: the client started this process)."""
+    from the OAuth login (TracerOAuthProvider); None for stdio (no auth: the client started this process).
+    research_tool / ask_tool: offer start_research / ask, the two tools that spend LLM tokens. Off, the tool is
+    not registered at all: the agent never sees it, so it can't call it (settings MCP_START_RESEARCH, MCP_ASK)."""
     state: dict[str, Services] = {}
 
     @asynccontextmanager
@@ -166,8 +194,9 @@ def build_server(services: Services | Callable[[], Services] | None = None, *,
                             revocation_options=RevocationOptions(enabled=True))
     else:
         auth = None
-    server = MCPServer(name="tracer", title="Tracer research", instructions=INSTRUCTIONS, lifespan=lifespan,
-                       auth_server_provider=oauth_provider, auth=auth)
+    server = MCPServer(name="tracer", title="Tracer research", instructions=server_instructions(research_tool, ask_tool),
+                       lifespan=lifespan, auth_server_provider=oauth_provider, auth=auth)
+    llm_tool = ToolAnnotations(read_only_hint=False, open_world_hint=True, idempotent_hint=False)
 
     @asynccontextmanager
     async def as_user() -> AsyncIterator[tuple[Services, int]]:
@@ -195,13 +224,14 @@ def build_server(services: Services | Callable[[], Services] | None = None, *,
         async with as_user() as (s, user_id):
             topics = await s.research.topics(user_id, limit)
         if not topics:
-            return "No topics yet. Start one with start_research(topic)."
+            return ("No topics yet. Start one with start_research(topic)." if research_tool else
+                    "No topics yet. The user starts research in the Tracer web app.")
         lines = [f"topic {t.id}: {t.query} · {t.papers} papers · {t.created_at:%Y-%m-%d}"
                  + ("" if t.has_results else " · no results (still running or failed)")
                  for t in topics]
-        return "\n".join(lines) + "\n\nNext: get_report(topic_id) or ask(topic_id, question)."
+        then = "ask(topic_id, question)" if ask_tool else "search_passages(query, topic_id)"
+        return "\n".join(lines) + f"\n\nNext: get_report(topic_id) or {then}."
 
-    @server.tool(annotations=ToolAnnotations(read_only_hint=False, open_world_hint=True, idempotent_hint=False))
     async def start_research(topic: Annotated[str, Field(min_length=3, max_length=300,
                                                          description="the research question, in plain words")],
                              papers: Literal[5, 10, 15, 20] = 10) -> str:
@@ -212,6 +242,9 @@ def build_server(services: Services | Callable[[], Services] | None = None, *,
             job = await s.jobs.submit("research", {"topic": topic.strip(), "papers": papers}, user_id)
         return (f"Started job {job.id}: researching '{topic.strip()}' ({papers} papers). It takes about 1-4 minutes.\n"
                 f"Next: job_status({job.id}, wait_seconds=60).")
+
+    if research_tool:
+        server.tool(annotations=llm_tool)(start_research)
 
     @server.tool(annotations=read_only)
     async def job_status(job_id: int, ctx: Context,
@@ -252,7 +285,6 @@ def build_server(services: Services | Callable[[], Services] | None = None, *,
             raise ToolError(f"topic {topic_id} has no research ideas yet: make them in Tracer's Ideas tab")
         return cut(render_ideas(report), max_chars)
 
-    @server.tool(annotations=ToolAnnotations(read_only_hint=False, open_world_hint=False))
     async def ask(topic_id: int,
                   question: Annotated[str, Field(min_length=3, max_length=500)],
                   detail: Literal["short", "detailed", "agent"] = "short") -> str:
@@ -267,6 +299,9 @@ def build_server(services: Services | Callable[[], Services] | None = None, *,
                                 "prepared): wait for its research job to finish, then try again")
             result = await s.asking.ask(topic_id, user_id, question, detail=detail)
         return describe_answer(result.answer.answer, result.chat_id)
+
+    if ask_tool:
+        server.tool(annotations=ToolAnnotations(read_only_hint=False, open_world_hint=False))(ask)
 
     @server.tool(annotations=read_only)
     async def search_passages(query: Annotated[str, Field(min_length=2, max_length=300)],
@@ -345,8 +380,9 @@ def describe_answer(answer: Answer | None, chat_id: int) -> str:
 def main() -> None:
     from app.common.logging import setup_logging
     from app.config import get_settings
-    setup_logging(get_settings().log_level)       # basicConfig writes to stderr: stdout is the protocol
-    build_server().run("stdio")
+    settings = get_settings()
+    setup_logging(settings.log_level)             # basicConfig writes to stderr: stdout is the protocol
+    build_server(research_tool=settings.mcp_start_research, ask_tool=settings.mcp_ask).run("stdio")
 
 
 if __name__ == "__main__":

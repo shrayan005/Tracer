@@ -61,6 +61,11 @@ class Settings(BaseSettings):
     # --- MCP over HTTP (3 Dec 2026): POST /mcp on the web server; clients get a token through the OAuth login ---
     mcp_http_enabled: bool = True                # False: no /mcp or OAuth routes (stdio `python -m app.mcp_server` still works)
     public_base_url: str = "http://localhost:8010"   # how clients reach this server: the OAuth issuer, /mcp under it
+    # The two MCP tools that spend LLM tokens (9 Dec 2026): off, the agent doesn't even see them. An agent left to
+    # itself started research runs and ate the free-tier quota; the read tools (list_topics, get_report,
+    # search_passages, get_research_ideas, job_status) make no LLM call. Research is started in the web app.
+    mcp_start_research: bool = False             # start_research: a whole run (~20 LLM requests)
+    mcp_ask: bool = False                        # ask: 1 request ("short") up to several ("agent")
     # Host names served the WHOLE app like localhost (the web API still needs a login), e.g. a deployed domain
     # (deploy/README.md): ["trace.devfagoon.online"]. Empty: other hosts only reach MCP + OAuth (public_gate.py).
     public_hosts: list[str] = []

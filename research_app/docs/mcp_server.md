@@ -127,6 +127,13 @@ spends your LLM budget. Disconnect apps you don't use.
 | `ask(topic_id, question, detail)` | cited answer, each quote checked; `short` / `detailed` / `agent` | LLM tokens |
 | `search_passages(query, topic_id?)` | word + meaning search over the passages | none (1 embedding) |
 
+**The two token tools are off by default (9 Dec 2026).** `start_research` and `ask` are offered only with
+`MCP_START_RESEARCH=true` / `MCP_ASK=true` in `research_app/.env`. Off, they are not registered at all, so the agent
+never sees them, and the server instructions tell it to read the reports and passages instead. The reason: an agent
+left to itself started research runs and spent the free-tier quota. Research is started in the web app; the agent
+reads the results and answers from `search_passages` itself. The settings are read at startup: restart the API
+(`make restart s=api`) and reconnect the client to see the change.
+
 The report is also a **resource**: `tracer://topics/{id}/report`. The difference: a *tool* is something the agent
 decides to call; a *resource* is data the user or client attaches as context.
 

@@ -29,8 +29,9 @@ export function ConnectedAppsPage() {
       <div className="main-body">
         <div className="column column-wide">
           <p className="muted">
-            Apps that use Tracer through MCP after you clicked <b>Allow</b>. They can see your topics and reports,
-            ask questions and start research (this uses your daily LLM budget). Names are chosen by the apps themselves.
+            Apps that use Tracer through MCP after you clicked <b>Allow</b>. They can read your topics, reports,
+            passages and ideas. Starting research and asking Tracer's AI are off unless the server turns them on, so a
+            connected app does not spend your daily LLM budget. Names are chosen by the apps themselves.
           </p>
           {disconnect.error && <ErrorNotice error={disconnect.error} failed="Couldn't disconnect" />}
           {apps.isPending && <SkeletonRows rows={3} columns={4} />}

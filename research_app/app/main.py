@@ -51,7 +51,9 @@ def add_mcp(app: FastAPI) -> None:
     from app.dependencies import get_oauth_provider
     from app.mcp_server import build_http_app
     from app.presentation.api import oauth_controller
-    mcp_app, server = build_http_app(get_oauth_provider(), base_url=get_settings().public_base_url)
+    settings = get_settings()
+    mcp_app, server = build_http_app(get_oauth_provider(), base_url=settings.public_base_url,
+                                     research_tool=settings.mcp_start_research, ask_tool=settings.mcp_ask)
     app.include_router(oauth_controller.router)               # the login + "Allow?" page
     app.state.mcp = server
     # /mcp, /.well-known/..., /authorize, /token, /register, /revoke: each path goes to the SDK's app as a whole

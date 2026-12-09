@@ -105,6 +105,26 @@ async def test_the_agent_sees_seven_tools_with_schemas_and_hints():
     assert annotations.read_only_hint is True
 
 
+async def test_without_the_llm_tools_the_agent_cannot_spend_tokens():
+    s = services()
+    async with Client(build_server(s, research_tool=False, ask_tool=False)) as client:
+        tools = {t.name for t in (await client.list_tools()).tools}
+        assert tools == {"list_topics", "job_status", "get_report", "get_research_ideas", "search_passages"}
+        error, text = await call(client, "start_research", topic="caffeine and cycling")
+        assert error and "start_research" in text                  # unknown tool, nothing submitted
+        _, text = await call(client, "list_topics")
+        assert "ask(" not in text and "search_passages(query, topic_id)" in text
+    assert s.jobs.submitted == []
+
+
+def test_the_instructions_only_name_the_tools_offered():
+    assert "start_research" not in mcp_server.server_instructions(False, False)
+    assert "ask(" not in mcp_server.server_instructions(False, False)
+    only_ask = mcp_server.server_instructions(False, True)
+    assert "ask(topic_id, question)" in only_ask and "start_research" not in only_ask
+    assert mcp_server.server_instructions(True, True) == mcp_server.INSTRUCTIONS
+
+
 async def test_list_topics_and_the_report_with_a_cut():
     async with Client(build_server(services())) as client:
         error, text = await call(client, "list_topics")
