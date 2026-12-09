@@ -22,6 +22,7 @@ Python and node run **in WSL**, not Windows. The node_modules folder is a WSL in
 - Whole stack: `./start.sh` (in WSL) or `start-tracer.bat`. It starts API :8010, both arq workers and Vite :5173.
   Postgres runs on :5433.
 - Docker alternative: `docker compose up --build` (web :8080). The compose database starts empty.
+- VM deploy (trace.devfagoon.online): `deploy/` (host nginx + certbot, `deploy/up.sh`). See deploy/README.md.
 - Migrations: `alembic revision --autogenerate -m "..."`, then `alembic upgrade head`.
 - CLI: `python -m app.cli ...` (health, research, ask, jobs, fulltext, models fetch, llm status|unblock, oauth ...).
 
@@ -31,8 +32,9 @@ Python and node run **in WSL**, not Windows. The node_modules folder is a WSL in
   A plain `pytest` also runs `tests/integration`, which needs real Postgres. `-m live` tests call real APIs.
 - Web: `npm test` (vitest, about 160 tests), `npm run typecheck`, `npm run lint`. Run all of them in WSL.
 - No ruff, mypy or black is configured. Keep lines at about 120 characters and match the surrounding style.
-- After a backend API change, run `npm run gen:api` (regenerates `openapi.json` and `src/api/schema.d.ts`).
-  Prefer generated types over hand-written ones in `api/types.ts`.
+- After a backend API change, first re-export `research_web/openapi.json` from `app.openapi()` (the command is in
+  research_web/README.md), then run `npm run gen:api`. That step only turns `openapi.json` into
+  `src/api/schema.d.ts`. Prefer generated types over hand-written ones in `api/types.ts`.
 
 ## Backend rules (research_app/app)
 
@@ -63,8 +65,8 @@ Python and node run **in WSL**, not Windows. The node_modules folder is a WSL in
   The setting's comment in `config.py` records the dated measurement (e.g. `draft_rerank` off: grounding
   0.98 -> 0.88).
 - **Evals:**
-  - `python -m app.evals run <suite>` (search-recall, ask, ask-retrieval, draft, screening, reading, ideas, ...).
-  - Stand-alone modules: `python -m app.evals.embedding_eval | chunking_eval | colbert_eval | support_eval`.
+  - `python -m app.evals run <suite>` (search-recall, ask, ask-retrieval, draft, screening, reading, ideas, ideas-backtest, ...).
+  - Stand-alone modules: `python -m app.evals.embedding_eval | chunking_eval | colbert_eval | support_eval | flow_timing`.
   - Gold labels: `evals/gold/`. Scorecards: `evals/results/` (tracked in git).
   - Recall cases split into dev and holdout. Never tune on holdout (caffeine_cycling, vitd_depression, flipped_math).
 - **Free-tier limits** (Gemini, Groq, OpenRouter, OpenAlex 429s) are normal. Check `python -m app.cli llm status`

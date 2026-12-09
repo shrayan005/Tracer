@@ -1,0 +1,4 @@
+# These run on the Linux VM: keep Unix line endings even when committed from Windows
+*.sh text eol=lf
+*.conf text eol=lf
+*.yml text eol=lf

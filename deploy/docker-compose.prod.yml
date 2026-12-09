@@ -1,0 +1,18 @@
+# Production settings on top of the root docker-compose.yml (used by deploy/up.sh):
+#   docker compose -f docker-compose.yml -f deploy/docker-compose.prod.yml up -d --build
+# Ports stay as in the root file, on 127.0.0.1 only (the VM's nginx is the only way in):
+#   api 127.0.0.1:8010    web 127.0.0.1:8080
+# These values override research_app/.env (compose `environment` wins over `env_file`).
+
+x-prod: &prod
+  environment:
+    WEB_BASE_URL: https://trace.devfagoon.online          # Google login returns to <this>/api/auth/google/callback
+    PUBLIC_BASE_URL: https://trace.devfagoon.online       # OAuth issuer; MCP at <this>/mcp
+    PUBLIC_HOSTS: '["trace.devfagoon.online"]'            # the domain gets the whole app (public_gate.py)
+    COOKIE_SECURE: "true"                                 # the login cookie only travels over HTTPS
+
+services:
+  migrate: *prod
+  api: *prod
+  worker: *prod
+  uploads: *prod
