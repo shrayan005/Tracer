@@ -43,6 +43,9 @@
 
 .auth-pw { position: relative; display: block; }
 .auth-pw .input { padding-right: 40px; }
+/* Edge adds its own "show password" eye to password inputs: hide it, the field has its own toggle (11 Dec 2026) */
+.auth-pw .input::-ms-reveal,
+.auth-pw .input::-ms-clear { display: none; }
 .auth-pw-toggle {
   position: absolute; top: 50%; right: 6px; transform: translateY(-50%); display: grid; place-items: center;
   width: 30px; height: 30px; border: 0; border-radius: 6px; background: none; color: var(--muted);
