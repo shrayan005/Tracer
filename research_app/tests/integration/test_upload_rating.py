@@ -3,6 +3,7 @@ An uploaded PDF rated like a searched paper (research_service.add_paper) against
 (rolled back): a real PDF through the real upload job, with fake LLM steps (screening, summary, analysis).
 """
 
+import asyncio
 from contextlib import asynccontextmanager
 
 import pytest
@@ -181,3 +182,63 @@ async def test_removing_a_rated_upload_drops_its_connections(session, world):
     synthesis = await TopicRepository(session).get_synthesis(topic.id)
     assert [[m["paper"] for m in c["members"]] for c in synthesis.connections] == [others]
     assert [link.rank for link, _ in await TopicRepository(session).selected(topic.id)] == [1, 2]
+
+
+
+class GatedScreener(FakeScreener):
+    """Holds the n-th call in its (slow, LLM) screening step until the test lets it go: so a second add_paper is
+    already past its start while the first one has not saved its rank yet."""
+
+    def __init__(self, calls: int = 2):
+        super().__init__()
+        self.calls = 0
+        self.arrived = [asyncio.Event() for _ in range(calls)]
+        self.go = [asyncio.Event() for _ in range(calls)]
+
+    async def screen(self, brief, papers, protect=None):
+        n, self.calls = self.calls, self.calls + 1
+        self.arrived[n].set()
+        await self.go[n].wait()
+        return await super().screen(brief, papers, protect)
+
+
+async def add_at_once(service, topic_id, user_id, paper_ids):
+    """Two add_paper calls that both start (read the topic) before either saves. They share the test's one
+    session, so they are let go to save one at a time."""
+    screener = service.screener
+    first = asyncio.create_task(service.add_paper(topic_id, user_id, paper_ids[0]))
+    await screener.arrived[0].wait()
+    second = asyncio.create_task(service.add_paper(topic_id, user_id, paper_ids[1]))
+    await screener.arrived[1].wait()
+    screener.go[0].set()
+    await first
+    screener.go[1].set()
+    await second
+
+
+async def new_paper(session, topic_id, title):
+    paper = await PaperRepository(session).add(Paper(title=title, year=2024, authors=["Ng, C."], abstract="Text."))
+    await TopicRepository(session).link_paper(topic_id, paper.id, [])
+    return paper.id
+
+
+async def test_two_papers_added_at_once_get_different_ranks(session, world):
+    """The race fixed 11 Dec 2026: the rank was read BEFORE the LLM steps, so an upload that started while another
+    was being screened read the same last rank (2) and both were saved as #3."""
+    ana, topic, research, _, _, _ = world
+    a, b = await new_paper(session, topic.id, "Upload A"), await new_paper(session, topic.id, "Upload B")
+    service = research(GatedScreener())
+    await add_at_once(service, topic.id, ana.id, [a, b])
+    ranks = {p.paper_id: p.rank for p in (await service.load(topic.id, ana.id)).papers}
+    assert ranks[a] == 3 and ranks[b] == 4
+
+
+async def test_the_same_paper_added_twice_at_once_is_ranked_once(session, world):
+    """The same PDF uploaded twice into a topic: both runs pass the "already ranked?" check at their start. Now the
+    rank is read at save time, the second would see the first's #3 and re-rank the paper #4 (a gap) without the
+    second check at save time."""
+    ana, topic, research, _, _, _ = world
+    a = await new_paper(session, topic.id, "Upload A")
+    service = research(GatedScreener())
+    await add_at_once(service, topic.id, ana.id, [a, a])
+    assert [p.rank for p in (await service.load(topic.id, ana.id)).papers] == [1, 2, 3]

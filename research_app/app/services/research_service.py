@@ -431,7 +431,6 @@ class ResearchService:
             record = to_record(paper)
             brief = ResearchPlan.model_validate(topic.plan).research_brief
             field = topic.run_stats["field_family"]
-            next_rank = 1 + max([l.rank for l, _ in await topics.selected(topic_id)], default=0)
             documents = DocumentRepository(session)
             usable = [d for d in await documents.for_paper(paper_id) if d.status == "extracted"]
             sections = [(x.kind, x.title, x.text) for x in await documents.sections(usable[0].id)] if usable else []
@@ -454,6 +453,11 @@ class ResearchService:
 
         async with self.unit_of_work() as session:             # saved BEFORE the analysis: it's usable now
             topics = TopicRepository(session)
+            # The rank is picked HERE, under the topic's lock, not before the LLM steps above: two uploads running
+            # at once both read the same last rank there and both became #11 (11 Dec 2026).
+            next_rank = await topics.next_rank(topic_id)
+            if (await session.get(TopicPaper, (topic_id, paper_id))).rank is not None:
+                return warnings                                # the same paper was added meanwhile (uploaded twice)
             await topics.save_screening(topic_id, paper_id, relevance=screening.relevance, reason=screening.reason,
                                         study_type=screening.study_type)
             await topics.save_selection(topic_id, paper_id, rank=next_rank, score=score, score_parts=parts,

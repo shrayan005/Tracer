@@ -82,6 +82,14 @@ class TopicRepository:
         link.rank, link.score, link.score_parts = rank, score, score_parts
         link.trust, link.summary = trust, summary
 
+    async def next_rank(self, topic_id: int) -> int:
+        """The rank for a paper added to the topic now: one after its last. Locks the topic's row until the
+        transaction ends (SELECT ... FOR UPDATE), so two papers added at once (two uploads) can't take the same
+        rank: the second waits, then sees the first one's rank. Call it in the transaction that saves the rank."""
+        await self.session.execute(select(Topic.id).where(Topic.id == topic_id).with_for_update())
+        last = await self.session.scalar(select(func.max(TopicPaper.rank)).where(TopicPaper.topic_id == topic_id))
+        return (last or 0) + 1
+
     async def save_summary(self, topic_id: int, paper_id: int, summary: dict) -> None:
         """Replace ONE selected paper's summary (e.g. after an extraction fix), leaving its rank and score."""
         link = await self._link(topic_id, paper_id)

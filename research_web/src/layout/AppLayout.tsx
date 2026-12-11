@@ -3,6 +3,7 @@ import { Navigate, Outlet, useLocation } from "react-router-dom";
 import { ApiError } from "../api/client";
 import { useMe, useRefreshWhenJobsFinish } from "../api/queries";
 import { TopicTabs } from "../components/TopicTabs";
+import { claimOpenTopics } from "../lib/openTopics";
 import { ErrorBoundary } from "./ErrorBoundary";
 import { Sidebar } from "./Sidebar";
 
@@ -29,6 +30,7 @@ export function AppLayout() {
     return <Navigate to="/login" replace state={{ from: location.pathname + location.search }} />;
   }
   if (me.error) return <div className="empty"><strong>Can't reach the server</strong>{me.error.message}</div>;
+  claimOpenTopics(me.data.id); // another user's saved tabs are dropped before the tab strip renders
 
   return (
     <div className="app">

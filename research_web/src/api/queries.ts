@@ -4,6 +4,7 @@ import { type QueryClient, useMutation, useQuery, useQueryClient } from "@tansta
 import { useEffect, useRef, useState } from "react";
 import { isActive, jobsPollMs, withJob } from "../lib/status";
 import { llmPollMs } from "../lib/llmStatus";
+import { forgetOpenTopics } from "../lib/openTopics";
 import { api, post, postStream } from "./client";
 import type { AdminAction, AdminJob, AdminMe, AdminOverview, AdminUser, AdminUserDetail, AskResult, AuthProviders, ChatInfo, CitationLinks, CodeChallenge, ConnectedApp, StreamEvent, JobDetails, JobInfo, JobTimeline, LlmProviderStatus, Notice, Readiness, ResearchReport, SearchHit, TopicSummary, UploadInfo,
   UsageInfo, UserInfo, DayUsage, PurposeSpend, ActionCosts } from "./types";
@@ -246,7 +247,7 @@ export function useLogout() {
   const client = useQueryClient();
   return useMutation({
     mutationFn: () => post<void>("/api/auth/logout"),
-    onSettled: () => client.clear(),
+    onSettled: () => { client.clear(); forgetOpenTopics(); },
   });
 }
 
