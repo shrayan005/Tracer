@@ -28,7 +28,8 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 
 from app.config import get_settings
 from app.dependencies import get_auth_service, get_oauth_provider
-from app.domain.errors import AuthError, EmailError, NotFoundError, TooManyAttemptsError, WrongCodeError
+from app.domain.errors import (AuthError, EmailError, ForbiddenError, NotFoundError, TooManyAttemptsError,
+                               WrongCodeError)
 from app.domain.schemas import CodeChallenge
 from app.presentation.api.auth_controller import client_ip, set_session_cookie
 from app.services.auth_service import AuthService
@@ -135,7 +136,16 @@ async def consent(request: Request, request_id: str = Query("", alias="request",
     return consent_form(pending, email, consent_csrf(token, request_id))
 
 
-@router.post("/login")
+def not_cross_site(request: Request) -> None:
+    """These pages are plain HTML forms that log the browser in. A form on another site could post the
+    ATTACKER's email + password here and log the victim's browser in as the attacker (login CSRF): the victim's
+    research then lands in the attacker's account. Browsers say where a request came from in Sec-Fetch-Site;
+    a cross-site post is refused. (The JSON login is safe already: a cross-site form can't send JSON.)"""
+    if request.headers.get("sec-fetch-site") == "cross-site":
+        raise ForbiddenError("this form only works from this site's own pages")
+
+
+@router.post("/login", dependencies=[Depends(not_cross_site)])
 async def login(request: Request, request_id: str = Form(..., alias="request", max_length=100),
                 email: str = Form(..., max_length=320), password: str = Form(..., max_length=128),
                 auth: AuthService = Depends(get_auth_service),
@@ -153,7 +163,7 @@ async def login(request: Request, request_id: str = Form(..., alias="request", m
     return to_consent(request_id, token)
 
 
-@router.post("/verify")
+@router.post("/verify", dependencies=[Depends(not_cross_site)])
 async def verify(request_id: str = Form(..., alias="request", max_length=100),
                  challenge: str = Form(..., max_length=100), code: str = Form(..., max_length=12),
                  action: str = Form("verify", pattern="^(verify|resend)$"),

@@ -13,6 +13,11 @@ revise a section, .md/.docx) and **Your PDFs** (add your own PDFs) · **Chats** 
 retry when failed) · **Usage** and AI provider status (sidebar, shown while a provider is out of quota) ·
 **Connected apps** (Workspace menu: MCP clients that logged in through OAuth, disconnect).
 
+**Admin panel** (`/admin`, its own login at `/admin/login`, in the research app's frame: `layout/AdminLayout.tsx`
+and `pages/admin/`): dashboard (providers, budgets, 14-day usage chart, failures, activity), users (search, lock/unlock,
+sign out everywhere, connected apps), every job (filter, retry, timeline), AI & spend, the admin log. Admin accounts
+are separate from research accounts and made on the server: `python -m app.cli admin create <email>`.
+
 ## Run it
 
 Easiest: `../start.sh` (WSL) or `../start-tracer.bat` (Windows) starts the API, both workers and this app

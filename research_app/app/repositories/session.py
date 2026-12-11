@@ -17,10 +17,20 @@ from app.config import get_settings
 UnitOfWork = Callable[[], AbstractAsyncContextManager[AsyncSession]]
 
 
+def connect_args(statement_timeout_ms: int) -> dict:
+    """Postgres startup options, sent once as each pooled connection opens, so every query on it gets them.
+    statement_timeout: Postgres cancels one query running longer (0 = no limit, so nothing is sent)."""
+    if statement_timeout_ms <= 0:
+        return {}
+    return {"options": f"-c statement_timeout={statement_timeout_ms}"}
+
+
 @lru_cache
 def get_engine() -> AsyncEngine:
+    settings = get_settings()
     # pool_pre_ping: checks a pooled connection still works before using it
-    return create_async_engine(get_settings().database_url, pool_pre_ping=True)
+    return create_async_engine(settings.database_url, pool_pre_ping=True,
+                               connect_args=connect_args(settings.db_statement_timeout_ms))
 
 
 @lru_cache

@@ -34,6 +34,13 @@ waiting won't fix soon, across calls and processes, and skips those providers wi
   - still failing after every retry -> blocked for busy_block_s
 If every provider is blocked for longer than max_wait_s, AllProvidersBusy is raised at once, saying when the
 first one is free again: a job then stops with that message instead of retrying for minutes.
+
+Rate limits and budgets (10 Dec 2026, app/integrations/limits/):
+  - every attempt first takes a token of "llm:<provider>" (shared by every process). A wait longer than the
+    call may wait for that provider is treated like a long Retry-After: the next provider is tried first.
+  - before every call: the day's token budgets (global, this user). Used up -> BudgetExceededError: a running
+    job stops here instead of spending on.
+  - a provider whose daily DOLLAR budget is spent (paid keys) is skipped; all of them -> BudgetExceededError.
 """
 
 import asyncio
@@ -50,9 +57,11 @@ from pydantic import BaseModel, ValidationError
 from app.common.logging import get_logger
 from app.common.tracing import annotate, span
 from app.common.tracing import wait as traced_wait
-from app.domain.errors import (AllProvidersBusy, AllProvidersFailed, ProviderError, ProviderRateLimited,
-                               ProviderRejected, StreamInterrupted, StructuredOutputError)
+from app.domain.errors import (AllProvidersBusy, AllProvidersFailed, BudgetExceededError, ProviderError,
+                               ProviderRateLimited, ProviderRejected, StreamInterrupted, StructuredOutputError)
 from app.domain.schemas import LlmCallRecord, LlmResult
+from app.integrations.limits.budget import DailyBudget
+from app.integrations.limits.rate_limiter import RateLimiter
 from app.integrations.llm.health import Block, ProviderHealth
 from app.integrations.llm.providers import ChatProvider, ProviderResponse
 from app.integrations.llm.run_context import current_run_id, current_user_id
@@ -88,8 +97,10 @@ class LlmGateway:
                  wait_for: dict[str, float] | None = None, trace_purposes: set[str] | None = None,
                  trace_max_chars: int = 20000, health: ProviderHealth | None = None,
                  max_wait_s: float | None = None, day_block_s: float = 3600.0, dead_block_s: float = 6 * 3600.0,
-                 busy_block_s: float = 60.0):
+                 busy_block_s: float = 60.0, limiter: RateLimiter | None = None, budget: DailyBudget | None = None):
         self.providers = providers
+        self.limiter = limiter            # None: no rate limits ("llm:<provider>" tokens)
+        self.budget = budget              # None: no daily budgets checked per call
         self.health = health              # None: no circuit breaker (every call starts from zero, as before)
         self.max_wait_s = max_wait_s      # the longest a call waits for a busy provider (None: no limit)
         self.day_block_s = day_block_s    # a daily quota whose reset time the provider didn't say
@@ -208,7 +219,9 @@ class LlmGateway:
         """Providers in order, retries, switch-instead-of-wait, last resorts (rules 1-5 at the top), skipping
         blocked providers (circuit breaker)."""
         purpose = call.purpose
-        order = self.providers_for(purpose)
+        if self.budget is not None:                          # the day's token budgets: stop before spending
+            await self.budget.check(current_user_id())
+        order = await self._within_budget(self.providers_for(purpose))
         deferred: list[tuple[ChatProvider, float]] = []     # (provider, when it is free: monotonic) for a long wait
         most = self._most_wait()
 
@@ -250,6 +263,32 @@ class LlmGateway:
     def _most_wait(self) -> float:
         return float("inf") if self.max_wait_s is None else self.max_wait_s
 
+    async def _within_budget(self, order: list[ChatProvider]) -> list[ChatProvider]:
+        """The providers whose daily dollar budget is not spent (paid keys). None left: BudgetExceededError."""
+        if self.budget is None:
+            return order
+        over = {p.name: why for p in order if (why := await self.budget.provider_over(p.name))}
+        if not over:
+            return order
+        for name, why in over.items():
+            log.warning("skipping %s: %s", name, why)
+            annotate(**{f"skipped_{name}": "daily budget"})
+        left = [p for p in order if p.name not in over]
+        if not left:
+            raise BudgetExceededError("; ".join(over.values()) + ": it resets at midnight UTC",
+                                      retry_after=self.budget.seconds_to_reset())
+        return left
+
+    async def _rate_wait(self, provider: ChatProvider) -> float:
+        """Take a token of this provider's rate limit: 0.0, or the seconds until one is there (nothing taken)."""
+        if self.limiter is None:
+            return 0.0
+        try:
+            return await self.limiter.try_acquire(f"llm:{provider.name}")
+        except Exception:                                  # noqa: BLE001 (a limiter fault must never break a call)
+            log.exception("rate limiter failed")
+            return 0.0
+
     async def _blocked(self, provider: ChatProvider) -> Block | None:
         if self.health is None:
             return None
@@ -290,7 +329,14 @@ class LlmGateway:
         (None, wait) if it asked for a wait longer than `switch_over` (caller may switch),
         or (None, None) if it failed for good.
         """
+        most = switch_over if switch_over is not None else self._most_wait()
         for attempt in range(1, self.max_retries + 2):     # first try + retries
+            # our own rate limit first (every attempt is a request): a short wait here, a long one -> switch
+            while (wait := await self._rate_wait(provider)) > 0:
+                if wait > most:
+                    log.info("%s: rate limit full for %.1fs: trying the next provider first", provider.name, wait)
+                    return None, wait
+                await traced_wait(self._sleep, wait, f"rate limit llm:{provider.name}", provider=provider.name)
             call.attempts += 1
             start = time.perf_counter()
             try:
@@ -319,7 +365,6 @@ class LlmGateway:
                     long = error.retry_after is not None and error.retry_after > self.backoff_max_s
                     if long:
                         delay = error.retry_after
-                    most = switch_over if switch_over is not None else self._most_wait()
                     if long or delay > most:
                         log.warning("%s asks to wait %.1fs (%s): switching to the next provider",
                                     provider.name, delay, type(error).__name__)
@@ -353,6 +398,7 @@ class LlmGateway:
                      call.purpose, provider.name, cached, response.input_tokens)
         await self._record(call.purpose, provider, attempt, start, call.run_id, response=response, cost=cost,
                            messages=call.messages, note=note)
+        self._spent(provider, response.input_tokens + billed_output, cost)
         return LlmResult(
             text=response.text, provider=provider.name, model=provider.model,
             finish_reason=response.finish_reason, input_tokens=response.input_tokens,
@@ -367,9 +413,15 @@ class LlmGateway:
         prompt = sum(len(str(m.get("content", ""))) for m in call.messages)
         estimate = ProviderResponse(text=written, finish_reason="stopped",
                                     input_tokens=prompt // 4, output_tokens=len(written) // 4, thinking_tokens=0)
+        cost = provider.cost(estimate.input_tokens, estimate.output_tokens)
         await self._record(call.purpose, provider, attempt, start, call.run_id, response=estimate,
-                           cost=provider.cost(estimate.input_tokens, estimate.output_tokens),
-                           note="stream stopped early; tokens estimated")
+                           cost=cost, note="stream stopped early; tokens estimated")
+        self._spent(provider, estimate.input_tokens + estimate.output_tokens, cost)
+
+    def _spent(self, provider: ChatProvider, tokens: int, cost: float | None) -> None:
+        """Count a finished call in this process's view of today's budget (llm_calls has it too)."""
+        if self.budget is not None:
+            self.budget.spent(provider.name, current_user_id(), tokens, cost)
 
     # ---------- validated JSON ----------
 

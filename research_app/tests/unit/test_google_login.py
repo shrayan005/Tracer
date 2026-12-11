@@ -19,6 +19,7 @@ from app.main import app
 from app.services import auth_service as auth_module
 from app.services.auth_service import AuthService, AuthSettings
 from app.services.google_login_service import GoogleLoginService, pkce_challenge, safe_next, state_key
+from tests.unit.test_auth import FakeOAuth
 
 FAST = PasswordHasher(time_cost=1, memory_cost=8, parallelism=1)
 GOOD = "correct horse battery"
@@ -41,7 +42,7 @@ class FakeRedis:
         self.data[key] = value.encode() if isinstance(value, str) else value
 
     async def delete(self, key):
-        self.data.pop(key, None)
+        return int(self.data.pop(key, None) is not None)
 
     async def expire(self, key, seconds):
         pass
@@ -86,6 +87,7 @@ async def fake_unit_of_work():
 def fake_users(monkeypatch):
     USERS.clear()
     monkeypatch.setattr(auth_module, "UserRepository", FakeUsers)
+    monkeypatch.setattr(auth_module, "OAuthRepository", FakeOAuth)
 
 
 def auth_service(redis, **settings) -> AuthService:

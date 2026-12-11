@@ -28,7 +28,10 @@ class FakeRedis:
         self.data[key], self.ttls[key] = value.encode() if isinstance(value, str) else value, ex
 
     async def delete(self, key):
-        self.data.pop(key, None)
+        return int(self.data.pop(key, None) is not None)          # like Redis: how many keys were removed
+
+    async def getdel(self, key):
+        return self.data.pop(key, None)
 
     async def expire(self, key, seconds):
         self.ttls[key] = seconds
@@ -74,10 +77,24 @@ async def fake_unit_of_work():
     yield object()
 
 
+class FakeOAuth:
+    """The OAuth token table: which users had every connected app's tokens ended."""
+    revoked: list[int] = []
+
+    def __init__(self, session):
+        pass
+
+    async def revoke_all_for_user(self, user_id, now):
+        FakeOAuth.revoked.append(user_id)
+        return 0
+
+
 @pytest.fixture(autouse=True)
 def fake_users(monkeypatch):
     USERS.clear()
+    FakeOAuth.revoked.clear()
     monkeypatch.setattr(auth_module, "UserRepository", FakeUsers)
+    monkeypatch.setattr(auth_module, "OAuthRepository", FakeOAuth)
 
 
 def service(redis=None, **settings) -> AuthService:
@@ -143,28 +160,44 @@ async def test_an_account_without_a_password_cannot_log_in():
         await service().login("local@localhost", "", "1.2.3.4")
 
 
-async def test_too_many_failures_lock_that_email_for_a_doubling_while_that_always_ends():
+LOCK = "login-lock:email-ip:ana@example.com:6.6.6.6"
+
+
+async def test_too_many_failures_lock_that_email_from_that_ip_for_a_doubling_while_that_always_ends():
     redis = FakeRedis()
     s = service(redis, max_failures_per_email=3, failure_window_minutes=15, lock_base_seconds=30,
                 lock_max_minutes=15)
     await s.register("ana@example.com", GOOD)
     for _ in range(3):
         with pytest.raises(AuthError):
-            await s.login("ana@example.com", "wrong password!!", "1.2.3.4")
-    assert redis.ttls["login-fail:email:ana@example.com"] == 15 * 60
+            await s.login("ana@example.com", "wrong password!!", "6.6.6.6")
+    assert redis.ttls["login-fail:email-ip:ana@example.com:6.6.6.6"] == 15 * 60
     with pytest.raises(TooManyAttemptsError) as blocked:
-        await s.login("ana@example.com", GOOD, "1.2.3.4")         # even the right password, for now
+        await s.login("ana@example.com", GOOD, "6.6.6.6")         # even the right password, for now
     assert blocked.value.retry_after == 30
+    await s.login("ana@example.com", GOOD, "1.2.3.4")             # the owner, from their own IP: not locked out
     locks = []
     for _ in range(7):                                             # each lock runs out, the next try fails
-        await redis.delete("login-lock:email:ana@example.com")    # (FakeRedis: expiry done by hand)
+        await redis.delete(LOCK)                                   # (FakeRedis: expiry done by hand)
         with pytest.raises(AuthError):
-            await s.login("ana@example.com", "wrong password!!", "1.2.3.4")
-        locks.append(redis.ttls["login-lock:email:ana@example.com"])
+            await s.login("ana@example.com", "wrong password!!", "6.6.6.6")
+        locks.append(redis.ttls[LOCK])
     assert locks == [60, 120, 240, 480, 900, 900, 900]             # doubling, capped: never for good
-    await redis.delete("login-lock:email:ana@example.com")
-    await s.login("ana@example.com", GOOD, "1.2.3.4")             # after the lock: the owner gets in
-    assert await redis.get("login-fail:email:ana@example.com") is None
+    await redis.delete(LOCK)
+    await s.login("ana@example.com", GOOD, "6.6.6.6")             # after the lock: in again
+    assert await redis.get("login-fail:email-ip:ana@example.com:6.6.6.6") is None
+
+
+async def test_a_guess_spread_over_many_ips_makes_the_email_wait_out_the_window():
+    redis = FakeRedis()
+    s = service(redis, max_failures_per_email_all_ips=4, max_failures_per_email=3, failure_window_minutes=15)
+    await s.register("ana@example.com", GOOD)
+    for i in range(4):                                             # 4 IPs, one wrong try each: no IP is locked
+        with pytest.raises(AuthError):
+            await s.login("ana@example.com", "wrong password!!", f"10.0.0.{i}")
+    with pytest.raises(TooManyAttemptsError) as blocked:
+        await s.login("ana@example.com", GOOD, "1.2.3.4")
+    assert blocked.value.retry_after == 15 * 60                    # the window's end: it always ends
 
 
 async def test_too_many_failures_from_one_ip_block_that_ip():
@@ -229,7 +262,7 @@ async def test_sign_up_is_limited_per_ip_but_not_for_the_admins_cli():
         await s.register("not-an-email", GOOD, client_ip="5.5.5.5")      # failed tries count too
     with pytest.raises(TooManyAttemptsError) as blocked:
         await s.register("c@example.com", GOOD, client_ip="5.5.5.5")
-    assert blocked.value.retry_after == 3600
+    assert blocked.value.retry_after == 1800                         # token bucket: 2 an hour, one more in 30 min
     await s.register("d@example.com", GOOD, client_ip="7.7.7.7")         # another IP
     await s.register("e@example.com", GOOD)                              # the CLI: no IP, no limit
 
@@ -242,7 +275,7 @@ async def test_a_successful_login_resets_the_email_counter():
         with pytest.raises(AuthError):
             await s.login("ana@example.com", "wrong password!!", "1.2.3.4")
     await s.login("ana@example.com", GOOD, "1.2.3.4")
-    assert await redis.get("login-fail:email:ana@example.com") is None
+    assert await redis.get("login-fail:email-ip:ana@example.com:1.2.3.4") is None
 
 
 # ---------- the HTTP endpoints ----------
@@ -295,8 +328,8 @@ async def test_login_errors_over_http(client):
 
 async def test_sign_up_over_http_is_limited_per_ip(client):
     codes = [(await client.post("/api/auth/register", json={"email": f"u{i}@example.com", "password": GOOD}))
-             .status_code for i in range(6)]
-    assert codes == [201] * 5 + [429]
+             .status_code for i in range(11)]
+    assert codes == [201] * 10 + [429]                                       # default: 10 an hour per IP
 
 
 async def test_a_locked_users_session_stops_working(client):
@@ -304,3 +337,21 @@ async def test_a_locked_users_session_stops_working(client):
     assert (await client.get("/api/auth/me")).status_code == 200
     USERS["ana@example.com"].is_active = False                       # the admin locks the account
     assert (await client.get("/api/topics")).status_code == 401      # every endpoint, not only /me
+
+
+async def test_an_unknown_email_costs_one_verify_not_a_hash_too():
+    """The dummy hash is made once per process: a new service per request must not hash again (the timing would
+    say which emails have accounts)."""
+    calls = []
+
+    class Counting(PasswordHasher):
+        def hash(self, password, **kw):
+            calls.append("hash")
+            return super().hash(password, **kw)
+
+    hasher = Counting(time_cost=2, memory_cost=8, parallelism=1)       # its own cost: its own cached dummy
+    for _ in range(3):                                                  # three requests, three service objects
+        s = AuthService(fake_unit_of_work, FakeRedis(), AuthSettings(), hasher=hasher)
+        with pytest.raises(AuthError):
+            await s.login("nobody@example.com", GOOD, "1.2.3.4")
+    assert calls == ["hash"]

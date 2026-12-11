@@ -6,7 +6,6 @@ import pytest
 
 from app.domain.errors import SourceError
 from app.domain.schemas import PaperRecord
-from app.integrations.sources.ncbi_pmc import NcbiRateLimit
 from app.integrations.sources.pubmed import FETCH_BATCH, PubMedClient, parse_pubmed_xml
 from app.services.abstract_service import AbstractFiller
 from app.services.screening_service import guess_study_type
@@ -69,7 +68,7 @@ def test_publication_types_name_the_design_without_an_llm():
 # ---------- the client ----------
 
 def fake_web(handler) -> PubMedClient:
-    return PubMedClient(httpx.AsyncClient(transport=httpx.MockTransport(handler)), limiter=NcbiRateLimit(0))
+    return PubMedClient(httpx.AsyncClient(transport=httpx.MockTransport(handler)))
 
 
 async def test_efetch_in_batches_of_200():
@@ -94,8 +93,7 @@ async def test_api_key_is_sent_when_set():
     def handler(request):
         seen.append(dict(request.url.params))
         return httpx.Response(200, content=answer())
-    pubmed = PubMedClient(httpx.AsyncClient(transport=httpx.MockTransport(handler)), api_key="k",
-                          limiter=NcbiRateLimit(0))
+    pubmed = PubMedClient(httpx.AsyncClient(transport=httpx.MockTransport(handler)), api_key="k")
     await pubmed.fetch(["1"])
     assert seen[0]["api_key"] == "k"
 

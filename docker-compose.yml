@@ -12,6 +12,9 @@ x-backend: &backend
     DATABASE_URL: postgresql+psycopg://tracer:${POSTGRES_PASSWORD:-tracer}@db:5432/tracer
     REDIS_URL: redis://redis:6379/0
     WEB_BASE_URL: http://localhost:${WEB_PORT:-8080}   # Google login comes back to <this>/api/auth/google/callback
+    # Experiment (9 Dec 2026): both off by default in config.py. On here only, to test them on real runs (topic 8 re-run)
+    READING_DESCRIPTIVE_FINDINGS: "true"
+    READ_ABSTRACT_FALLBACK: "true"
   volumes:
     - ./research_app/data:/app/data          # PDFs (data/files) + local models (data/models): kept outside the image
   restart: unless-stopped

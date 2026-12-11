@@ -5,14 +5,11 @@ Without an API key the shared pool is often overloaded (429), so this source is 
 it is only used when SEMANTIC_SCHOLAR_API_KEY is set (free: semanticscholar.org/product/api).
 
 Rate limit: a key allows about 1 request per second. The discovery service runs up to 6
-searches at once, so this client spaces its own calls with a lock (same idea as arXiv).
-Tested: without the spacing, parallel queries got HTTP 429. Even WITH spacing, the search
+searches at once, so the shared rate limit "src:semantic_scholar" spaces every process's requests
+(limits/http.py). Tested: without spacing, parallel queries got HTTP 429. Even WITH spacing, the search
 endpoint sometimes returns 429 for a few seconds (throttling on their side), so a 429 gets
 one retry. It stays a best-effort source: if it still fails, discovery just skips it.
 """
-
-import asyncio
-import time
 
 import httpx
 
@@ -26,7 +23,6 @@ BATCH_SIZE = 500                  # most ids the batch endpoint takes in one req
 # Semantic Scholar only returns the fields you ask for
 FIELDS = ("title,abstract,year,venue,externalIds,citationCount,influentialCitationCount,"
           "isOpenAccess,openAccessPdf,publicationDate,authors,publicationTypes,journal,tldr,url")
-MIN_SECONDS_BETWEEN_CALLS = 1.1   # keyed limit is ~1 request/second; a little margin
 RETRIES = 1                       # one retry after 2 s (measured: more retries mostly failed anyway
                                   # and made each query take ~13 s)
 
@@ -37,20 +33,13 @@ class SemanticScholarClient:
     def __init__(self, client: httpx.AsyncClient, api_key: str | None = None, timeout: float = 30):
         self.client = client
         self.api_key = api_key
-        self.timeout = timeout
-        self._lock = asyncio.Lock()     # only ONE Semantic Scholar request at a time
-        self._last_call = 0.0           # when the previous request finished
+        self.timeout = timeout          # (the SHARED client's hook spaces the requests)
 
     async def search(self, query: str, limit: int = 15) -> list[PaperRecord]:
         headers = {"x-api-key": self.api_key} if self.api_key else None   # key goes in a HEADER here
-        async with self._lock:          # other searches wait here (without blocking the event loop)
-            wait = MIN_SECONDS_BETWEEN_CALLS - (time.monotonic() - self._last_call)
-            if wait > 0:
-                await asyncio.sleep(wait)
-            response = await http_get(self.client, self.name, BASE_URL, headers=headers,
-                                      timeout=self.timeout, retries=RETRIES,
-                                      params={"query": query, "limit": min(limit, 100), "fields": FIELDS})
-            self._last_call = time.monotonic()
+        response = await http_get(self.client, self.name, BASE_URL, headers=headers,
+                                  timeout=self.timeout, retries=RETRIES,
+                                  params={"query": query, "limit": min(limit, 100), "fields": FIELDS})
         records = [to_record(p, query) for p in response.json().get("data", [])]
         return [r for r in records if r is not None]
 
@@ -63,17 +52,10 @@ class SemanticScholarClient:
         found: dict[str, str | None] = {}
         for start in range(0, len(wanted), BATCH_SIZE):
             batch = wanted[start:start + BATCH_SIZE]
-            async with self._lock:
-                wait = MIN_SECONDS_BETWEEN_CALLS - (time.monotonic() - self._last_call)
-                if wait > 0:
-                    await asyncio.sleep(wait)
-                try:
-                    response = await http_post(self.client, self.name, BATCH_URL, headers=headers,
-                                               timeout=self.timeout, retries=RETRIES,
-                                               params={"fields": "externalIds,abstract"},
-                                               json={"ids": [f"DOI:{d}" for d in batch]})
-                finally:
-                    self._last_call = time.monotonic()
+            response = await http_post(self.client, self.name, BATCH_URL, headers=headers,
+                                       timeout=self.timeout, retries=RETRIES,
+                                       params={"fields": "externalIds,abstract"},
+                                       json={"ids": [f"DOI:{d}" for d in batch]})
             try:
                 rows = response.json()
             except ValueError as e:

@@ -79,6 +79,18 @@ class LlmCallRepository:
                    LlmCall.purpose != "embed"))).one()
         return int(row[0]), float(row[1])
 
+    async def spend_since(self, since) -> list[tuple]:
+        """Every successful call since a moment (midnight UTC), grouped: (user_id, provider, is_embed, tokens,
+        cost). The daily budgets (limits/budget.py) read this every few seconds: one small GROUP BY."""
+        is_embed = LlmCall.purpose == "embed"
+        tokens = LlmCall.input_tokens + LlmCall.output_tokens + LlmCall.thinking_tokens
+        rows = (await self.session.execute(
+            select(LlmCall.user_id, LlmCall.provider, is_embed,
+                   func.coalesce(func.sum(tokens), 0), func.coalesce(func.sum(LlmCall.cost_usd), 0))
+            .where(LlmCall.status == "ok", LlmCall.created_at >= since)
+            .group_by(LlmCall.user_id, LlmCall.provider, is_embed))).all()
+        return [tuple(r) for r in rows]
+
     async def user_providers_since(self, user_id: int, since) -> list[dict]:
         """Per provider, a user's calls since a moment: {provider, ok_calls, failed_calls, tokens, last_error,
         last_error_at}. Tokens leave out embeddings (same rule as the budget, so they add up to it); the call

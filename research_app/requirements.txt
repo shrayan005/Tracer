@@ -26,3 +26,4 @@ fastembed==0.9.1   # local embeddings + reranking on the CPU (app/integrations/e
 jiter              # partial JSON while an answer streams (app/services/answer_stream.py)
 numpy              # vectors in the evals (also comes with fastembed)
 httpx2             # HTTP client the MCP SDK uses; tests drive /mcp with it
+boto3              # S3-compatible file storage (STORAGE_BACKEND=s3: Backblaze B2, R2, MinIO, AWS)

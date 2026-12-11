@@ -173,7 +173,7 @@ function ViewerContent({ target, close, onDetails, scroller, titleId }: {
             <>
               <a className="icon-button" href={`${pdfUrl(documentId)}#page=${page}`} target="_blank" rel="noreferrer"
                  title="Open in a new tab" aria-label="Open the PDF in a new tab"><ExternalLink size={16} /></a>
-              <a className="icon-button" href={pdfUrl(documentId)} download={fileName} title="Download" aria-label="Download the PDF">
+              <a className="icon-button" href={`${pdfUrl(documentId)}?download=1`} download={fileName} title="Download" aria-label="Download the PDF">
                 <Download size={16} />
               </a>
             </>

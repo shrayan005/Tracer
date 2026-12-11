@@ -51,6 +51,15 @@ The PDF bytes.
   Several ranges in one request, or an `If-Range` that doesn't match the ETag: the whole file (200).
 - The file is read ONLY from the key built from the document's stored sha256; nothing from the request
   ever becomes a path.
+- Order: access check, then 304 (no file read at all), then a direct link, then the bytes.
+- `?download=1`: `Content-Disposition: attachment; ...` (the Download button). After a redirect to another
+  origin the browser ignores `<a download>`, so the header is what makes it save the file.
+- Direct links (`STORAGE_BACKEND=s3` and `PDF_DIRECT_LINK_SECONDS` > 0): after the access check the answer is
+  **307** to a presigned bucket GET valid that many seconds, with `Cache-Control: private, no-store` and
+  `Referrer-Policy: no-referrer`. The bucket then answers the browser itself, ranges included; the link carries
+  our `Content-Type` and `Content-Disposition` as `response-*` overrides. Anyone holding a link can fetch that
+  file until it expires. The bucket needs a CORS rule for the site's origin (`python -m app.cli storage cors
+  --set`). If signing fails, the API serves the bytes as above.
 
 ## 3. `POST /api/documents/{document_id}/locate`
 

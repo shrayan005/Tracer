@@ -55,6 +55,13 @@ class OAuthRepository:
                                      OAuthToken.revoked_at.is_(None)).values(revoked_at=now))
         return result.rowcount
 
+    async def revoke_all_for_user(self, user_id: int, now: datetime) -> int:
+        """Every still-valid token of every app the user connected stops now (a password reset, a lock)."""
+        result = await self.session.execute(
+            update(OAuthToken).where(OAuthToken.user_id == user_id, OAuthToken.revoked_at.is_(None))
+            .values(revoked_at=now))
+        return result.rowcount or 0
+
     async def connected_clients(self, user_id: int, now: datetime) -> list[tuple[str, str | None, datetime, datetime]]:
         """(client id, name, first login, last token issued) for clients the user has a refresh token for that
         still works: the apps that can still act as the user."""

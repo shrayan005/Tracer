@@ -9,7 +9,8 @@ import httpx
 import pytest
 
 from app.domain.errors import ProviderRejected
-from app.integrations.embeddings.gemini import GeminiEmbedder, MinuteBudget, retry_delay
+from app.integrations.embeddings.gemini import GeminiEmbedder, retry_delay
+from app.integrations.limits.rate_limiter import MemoryStore, RateLimiter, parse_rate
 from app.integrations.llm.run_context import run_scope, user_scope
 from app.services import index_service as ix
 from app.services.chunking import MAX, TARGET, chunk_paper, sentences, split_text, with_header
@@ -74,14 +75,23 @@ async def no_sleep(_s):
     pass
 
 
+def fake_time_limiter(rate: str):
+    """The app's rate limiter for "embed:gemini" in memory, on a fake clock that sleeping moves forward."""
+    clock = [0.0]
+
+    async def fake_sleep(seconds):
+        clock[0] += seconds
+    limiter = RateLimiter({"embed:gemini": parse_rate(rate)}, MemoryStore(clock=lambda: clock[0]), sleep=fake_sleep)
+    return limiter, clock
+
+
 async def test_embedder_batches_normalises_and_sends_the_task_type():
     client, seen = fake_gemini([])
     records = []
 
     async def sink(r):
         records.append(r)
-    embedder = GeminiEmbedder(client, "KEY", dimensions=8, usage_sink=sink, sleep=no_sleep,
-                              per_minute=100, budget=MinuteBudget(10_000))      # own budget: no real waiting
+    embedder = GeminiEmbedder(client, "KEY", dimensions=8, usage_sink=sink, sleep=no_sleep)   # no limiter: no pacing
     with run_scope(42), user_scope(7):
         vectors = await embedder.embed([f"passage {i}" for i in range(230)], "document")
     assert len(vectors) == 230 and len(seen) == 3                    # batches of 100
@@ -94,72 +104,62 @@ async def test_embedder_batches_normalises_and_sends_the_task_type():
     assert json.loads(seen[-1].content)["requests"][0]["taskType"] == "RETRIEVAL_QUERY"
 
 
-async def test_the_minute_budget_waits_before_the_free_tier_limit():
-    clock = [0.0]
-    waits = []
-
-    async def fake_sleep(seconds):                  # waiting moves the fake clock forward
-        waits.append(round(seconds, 1))
-        clock[0] += seconds
-    budget = MinuteBudget(90, clock=lambda: clock[0])
-    await budget.take(90, fake_sleep)               # the first 90 go at once
-    clock[0] = 10
-    await budget.take(40, fake_sleep)               # 90 + 40 > 90 in the same minute: wait until it frees up
-    assert waits == [50.5]
-
-
-async def test_the_minute_budget_sends_what_fits_now_instead_of_waiting_for_a_whole_batch():
-    """Job timeline, 1 Dec 2026: 1 query text + a batch of 90 = 91 > 90 slept a whole minute; 89 could go at once."""
-    clock = [0.0]
-    waits, announced = [], []
-
-    async def fake_sleep(seconds):
-        waits.append(round(seconds, 1))
-        clock[0] += seconds
-
-    async def on_wait(pause, used):
-        announced.append((round(pause, 1), used))
-    budget = MinuteBudget(90, clock=lambda: clock[0])
-    assert await budget.take_up_to(1, fake_sleep) == 1
-    assert await budget.take_up_to(90, fake_sleep) == 89          # what is left this minute, without waiting
-    assert waits == [] and budget.used() == 90
-    clock[0] = 5
-    assert await budget.take_up_to(1, fake_sleep, on_wait) == 1   # nothing left: wait for the oldest to expire
-    assert waits == [55.5] and announced == [(55.5, 90)]
-
-
-async def test_the_embedder_splits_a_batch_to_use_the_rest_of_the_minute():
+async def test_the_embedder_sends_what_fits_now_and_waits_only_for_the_rest():
+    """Job timeline, 1 Dec 2026: 1 query text + a batch of 90 = 91 > 90 slept a whole minute; 89 could go at once.
+    With the token bucket: 89 go at once, the last one waits for one token to drip in (90/min = 1.5 a second)."""
     client, seen = fake_gemini([])
-    clock = [0.0]
-
-    async def fake_sleep(seconds):
-        clock[0] += seconds
-    budget = MinuteBudget(90, clock=lambda: clock[0])
-    embedder = GeminiEmbedder(client, "KEY", dimensions=8, sleep=fake_sleep, per_minute=90, budget=budget)
+    limiter, clock = fake_time_limiter("90/min burst 90")
+    embedder = GeminiEmbedder(client, "KEY", dimensions=8, sleep=no_sleep, limiter=limiter)
     await embedder.embed(["the question"], "query")
     vectors = await embedder.embed([f"paper {i}" for i in range(90)], "document")
     assert len(vectors) == 90
     assert [len(json.loads(r.content)["requests"]) for r in seen] == [1, 89, 1]
-    assert clock[0] == 60.5                                       # one wait, for the last text only
+    assert clock[0] == pytest.approx(1 / 1.5)                     # one short wait, for the last text only
+
+
+async def test_a_batch_is_never_bigger_than_the_rate_limits_burst():
+    client, seen = fake_gemini([])
+    limiter, _ = fake_time_limiter("60/min burst 30")
+    await GeminiEmbedder(client, "KEY", dimensions=8, sleep=no_sleep, limiter=limiter).embed(["x"] * 70, "document")
+    assert max(len(json.loads(r.content)["requests"]) for r in seen) <= 30
 
 
 async def test_a_long_pacing_wait_is_announced_in_the_jobs_progress():
     from app.common.progress import progress_scope
     client, _ = fake_gemini([])
-    clock = [0.0]
+    limiter, _ = fake_time_limiter("2/min burst 2")
     said = []
-
-    async def fake_sleep(seconds):
-        clock[0] += seconds
 
     async def say(message):
         said.append(message)
-    budget = MinuteBudget(2, clock=lambda: clock[0])
-    embedder = GeminiEmbedder(client, "KEY", dimensions=8, sleep=fake_sleep, per_minute=2, budget=budget)
+    embedder = GeminiEmbedder(client, "KEY", dimensions=8, sleep=no_sleep, limiter=limiter)
     await embedder.embed(["a", "b"], "document")                   # outside a job: nobody to tell
     with progress_scope(say):
         await embedder.embed(["c"], "document")
-    assert said == ["waiting 60s for the free embedding quota (2 of 2 texts this minute already used)"]
+    assert said == ["waiting 30s: rate limit embed:gemini"]
+
+
+async def test_the_paid_embedder_records_its_cost_and_stops_at_geminis_dollar_budget():
+    from app.domain.errors import BudgetExceededError
+    from app.integrations.limits.budget import DailyBudget, DaySpend
+    client, seen = fake_gemini([])
+    records = []
+
+    async def sink(r):
+        records.append(r)
+    spent = DaySpend()
+
+    async def source(_since):
+        return spent
+    budget = DailyBudget(source, provider_usd={"gemini": 1.0}, cache_s=0)
+    embedder = GeminiEmbedder(client, "KEY", dimensions=8, usage_sink=sink, sleep=no_sleep, budget=budget,
+                              price_per_m=0.15)
+    await embedder.embed(["x" * 4000], "document")                 # ~1000 tokens
+    assert records[0].cost_usd == pytest.approx(1000 / 1e6 * 0.15)
+    spent.provider_usd["gemini"] = 1.0                             # today's dollars are spent
+    with pytest.raises(BudgetExceededError):
+        await embedder.embed(["more"], "document")
+    assert len(seen) == 1                                          # nothing sent once the budget is spent
 
 
 def test_googles_wait_time_is_read_from_the_error_body():
@@ -171,13 +171,11 @@ def test_googles_wait_time_is_read_from_the_error_body():
 
 async def test_embedder_retries_rate_limits_but_not_bad_requests():
     client, seen = fake_gemini([429, 503, "ok"])
-    vectors = await GeminiEmbedder(client, "KEY", dimensions=8, sleep=no_sleep,
-                                   budget=MinuteBudget(10_000)).embed(["a"], "document")
+    vectors = await GeminiEmbedder(client, "KEY", dimensions=8, sleep=no_sleep).embed(["a"], "document")
     assert len(vectors) == 1 and len(seen) == 3
     client, seen = fake_gemini([400])
     with pytest.raises(ProviderRejected):
-        await GeminiEmbedder(client, "KEY", dimensions=8, sleep=no_sleep,
-                             budget=MinuteBudget(10_000)).embed(["a"], "document")
+        await GeminiEmbedder(client, "KEY", dimensions=8, sleep=no_sleep).embed(["a"], "document")
     assert len(seen) == 1                                             # a bad request is not retried
 
 
@@ -286,7 +284,7 @@ async def test_a_long_wait_from_google_fails_fast_instead_of_hanging():
     async def record_sleep(s):
         slept.append(s)
     embedder = GeminiEmbedder(httpx.AsyncClient(transport=httpx.MockTransport(handler)), "KEY", dimensions=8,
-                              sleep=record_sleep, budget=MinuteBudget(10_000))
+                              sleep=record_sleep)
     with pytest.raises(Exception, match="asks to wait 3601s"):
         await embedder.embed(["a"], "query")
     assert slept == []                                                # it never slept for an hour

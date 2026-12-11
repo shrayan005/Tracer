@@ -16,7 +16,7 @@ Code lives here on Windows; everything **runs in WSL (Ubuntu)**.
 | Python venv | `~/.venvs/research_app` (inside WSL) |
 | Postgres 18 + pgvector 0.8 | WSL, **port 5433** (Windows Postgres uses 5432); password in `~/.pgpass` |
 | Redis | WSL, port 6379: job queue, login sessions, failed-login counters, "no full text" memory |
-| Downloaded full texts | `data/files/<aa>/<bb>/<sha256>.pdf\|xml` (git-ignored, named by fingerprint) |
+| Downloaded full texts + uploads | `STORAGE_BACKEND=local`: `data/files/<aa>/<bb>/<sha256>.pdf\|xml` (git-ignored, named by fingerprint) · `STORAGE_BACKEND=s3`: the same keys in a private S3-compatible bucket (Backblaze B2 `shrayantracer`; `S3_*` settings in `.env`) |
 | Reports | `reports/<topic id>-<topic>.md` (git-ignored) |
 | API server | **port 8010** (8000 is taken by another app) · web app (dev): port 5173 |
 
@@ -79,10 +79,17 @@ python -m app.cli oauth list · oauth revoke <client id> · oauth cleanup   # ap
 python -m app.cli models fetch && python -m app.cli reindex   # local models (embeddings, reranker, drafts' support
                                                               # check): download once; embed papers again (docs/local_models.md)
 python -m app.cli users add you@example.com --name You · users set-password <email>
+python -m app.cli users list             # every research account
+python -m app.cli admin create you@example.com   # an ADMIN account: separate from research accounts, made only here;
+                                                 # signs in at /admin/login · admin set-password|disable|enable <email>
+                                                 # · admin list. Every admin change is kept in the admin log
 python -m app.cli usage                  # recent LLM calls + total cost
 python -m app.cli llm status             # LLM providers: ok, or blocked (daily / per-minute limit, bad key or
                                          # removed model) and until when; GET /api/llm/status, sidebar warning
 python -m app.cli llm unblock [groq]     # forget a block now (a new API key or model is never blocked anyway)
+python -m app.cli storage check          # save, read back and delete a test file where the originals live
+python -m app.cli storage copy [--dry-run]   # copy data/files into the S3 bucket (skips files already there),
+                                             # then set STORAGE_BACKEND=s3 and restart the API + workers
 
 python -m app.evals run <suite>          # evaluation (see app/evals/__main__.py): smoke, stability, grounding,
                                          #   judge-check, appraisal, screening, search-recall, connections, ask,
@@ -149,6 +156,8 @@ reused by every topic and user.
 | `GET /api/jobs/{id}/details` · `/timeline` | LLM calls and where a job spent its time |
 | `GET /api/llm/status` | each LLM provider: ok, or blocked (circuit breaker) and until when |
 | `GET /api/connected-apps` · `DELETE /api/connected-apps/{client id}` | apps connected through OAuth (MCP) |
+| `/api/admin/auth/login` · `/logout` · `/me` | the admin panel's own login: admin accounts only, cookie `rpa_admin` (path `/api/admin`, SameSite=strict), ends after 60 min unused or 12 h; 10 tries/h per IP, 5 per email |
+| `/api/admin/overview` · `/usage` · `/spend` · `/users` (`GET …/{id}`, `PATCH`, `POST …/logout`, `DELETE …/apps/{client}`) · `/jobs` (`…/timeline`, `POST …/retry`) · `POST /llm/unblock` · `/actions` | admin session only (a research login gets 401): users, jobs and costs of everyone, lock/unlock, sign out, disconnect apps, retry, unblock, the admin log |
 | `/mcp` + `/.well-known/oauth-*`, `/authorize`, `/token`, `/register`, `/revoke`, `/oauth/*` | MCP over HTTP with its own OAuth login (docs/mcp_server.md) |
 
 Errors are the same everywhere: 401 not logged in · 404 missing **or another user's** (indistinguishable) ·
@@ -175,15 +184,17 @@ Errors are the same everywhere: 401 not logged in · 404 missing **or another us
 | `RERANK_ENABLED` / `DYNAMIC_K` / `NEIGHBOR_PASSAGES` | true / true / 1 | Ask: cross-encoder reranking, as many passages as it finds relevant (3–12), neighbouring passages joined (docs/retrieval_experiments.md) |
 | `DRAFT_RERANK` / `DRAFT_MAX_REFILLS` / `SUPPORT_CHECK` | false / 0 / flag | drafts: reranked searches and extra refill calls (both measured worse, off); local NLI check (`off` · `flag` · `strict`) |
 | `MCP_HTTP_ENABLED` / `PUBLIC_BASE_URL` | true / http://localhost:8010 | /mcp + OAuth; behind ngrok set its https address (only MCP + login are public) |
-| `DAILY_TOKEN_BUDGET` | 250000 | LLM tokens per user per UTC day (embeddings not counted); 0 = no limit |
+| `DAILY_TOKEN_BUDGET` | 250000 | LLM tokens per user per UTC day (embeddings not counted); 0 = no limit. Checked before every call: a running job stops when it runs out |
 | `GLOBAL_DAILY_TOKEN_BUDGET` | 2000000 | the same, for ALL users together (the keys are shared); 0 = no limit |
+| `LLM_DAILY_USD_BUDGETS` | {"gemini": 1.0} | US dollars per provider per UTC day, chat + embeddings (paid keys); a spent provider is skipped, none left stops the job. Needs its prices: `GEMINI_PRICE_INPUT_PER_M` / `GEMINI_PRICE_OUTPUT_PER_M` / `GEMINI_EMBED_PRICE_PER_M` (0.30 / 2.50 / 0.15, check Google's pricing page) |
+| `RATE_LIMITS` | {} | overrides of `DEFAULT_RATE_LIMITS` in config.py, the one table of every rate limit (`llm:<provider>`, `embed:gemini`, `src:<source>`): `"N/s\|min\|h burst B"` or `"off"`. One token bucket per name, shared by every process through Redis (app/integrations/limits/) |
 | `MAX_ACTIVE_UPLOADS_PER_USER` | 2 | uploaded PDFs queued or being read at once per user (409 above it) |
 | `WORKER_MAX_JOBS` / `JOB_TIMEOUT_MINUTES` | 2 / 15 | the main worker (the time limit is per job, both queues) |
 | `UPLOAD_WORKER_MAX_JOBS` / `UPLOAD_QUEUE_NAME` | 2 / arq:queue:uploads | the uploads worker (PDF reading + OCR) |
 | `PDF_PARSE_TIMEOUT_SECONDS` / `PDF_PARSE_MEMORY_MB` | 120 / 2048 | each PDF parse runs in a child process, killed above these (a malformed PDF fails its job, the worker carries on) |
 | `REGISTRATION_OPEN` / `COOKIE_SECURE` / `SESSION_DAYS` / `SESSION_MAX_DAYS` | true / false / 14 / 30 | login (public: `REGISTRATION_OPEN=false`, `COOKIE_SECURE=true` behind HTTPS) |
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` / `WEB_BASE_URL` | unset / unset / `http://localhost:5173` | log in with Google; Google's redirect URI is `<WEB_BASE_URL>/api/auth/google/callback` |
-| `REGISTER_MAX_PER_IP_PER_HOUR` | 5 | sign-up attempts per client IP per hour |
+| `REGISTER_MAX_PER_IP_PER_HOUR` | 10 | sign-up attempts per client IP per hour (a token bucket: 10 at once, then one every 6 min) |
 | `LOGIN_MAX_FAILURES_PER_EMAIL` / `LOGIN_LOCK_BASE_SECONDS` / `LOGIN_LOCK_MAX_MINUTES` | 5 / 30 / 15 | then the email is locked 30 s, 60 s, ... up to 15 min; the lock always expires |
 
 `ANALYSIS_VERSION` (analysis_service.py) is a hash of the reading prompt, schema and budget, so editing them needs

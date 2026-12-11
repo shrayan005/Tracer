@@ -132,9 +132,10 @@ async def forgot_password(body: ForgotPassword, request: Request,
 
 
 @router.post("/password/reset", response_model=Notice)
-async def reset_password(body: NewPassword, auth: AuthService = Depends(get_auth_service)) -> Notice:
+async def reset_password(body: NewPassword, request: Request,
+                         auth: AuthService = Depends(get_auth_service)) -> Notice:
     """The link's token + a new password. Every session ends: log in again. 400 for a used or expired link."""
-    await auth.reset_password(body.token, body.password)
+    await auth.reset_password(body.token, body.password, client_ip(request))
     return Notice(detail="Your password is changed. Log in with the new one.")
 
 

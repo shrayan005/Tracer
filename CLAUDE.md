@@ -25,7 +25,10 @@ Python and node run **in WSL**, not Windows. The node_modules folder is a WSL in
 - VM deploy (trace.devfagoon.online): root `Makefile` (`make up`, `make logs`, ...) + `deploy/` (host nginx +
   certbot). See deploy/README.md.
 - Migrations: `alembic revision --autogenerate -m "..."`, then `alembic upgrade head`.
-- CLI: `python -m app.cli ...` (health, research, ask, jobs, fulltext, models fetch, llm status|unblock, oauth ...).
+- CLI: `python -m app.cli ...` (health, research, ask, jobs, fulltext, models fetch, llm status|unblock, oauth,
+  users add|list, admin create|set-password|disable|enable|list ...).
+- Admin panel: separate admin accounts (`admin_accounts`, made only with the CLI), own login at `/admin/login`,
+  own cookie (`rpa_admin`, path `/api/admin`). A research account is never an admin.
 
 ## Tests and checks
 
@@ -52,6 +55,9 @@ Python and node run **in WSL**, not Windows. The node_modules folder is a WSL in
 - **Async everywhere.** The CLI and evals wrap work in `asyncio.run`.
 - **LLM calls:** every call goes through `LlmGateway` with a `purpose=`. Routes are keyed by purpose, every call
   is logged in `llm_calls`, and the circuit breaker lives in `integrations/llm/health.py`.
+- **Limits:** one kind of each, in `integrations/limits/`. Rate (how fast) = a Redis token bucket per name, table
+  `DEFAULT_RATE_LIMITS` in `config.py`; outgoing source HTTP is limited by the shared client's hook, never in a
+  client. Budget (how much per day) = `DailyBudget`, counted from `llm_calls`, checked before every LLM call.
 - **The LLM extracts, code checks.** Quotes and numbers are verified in code, and failed checks are shown to the
   user, never hidden.
 - **Multi-user:** user-owned rows are scoped by owner. Another user's resource raises `NotFoundError`.

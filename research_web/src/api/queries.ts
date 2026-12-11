@@ -5,8 +5,8 @@ import { useEffect, useRef, useState } from "react";
 import { isActive, jobsPollMs, withJob } from "../lib/status";
 import { llmPollMs } from "../lib/llmStatus";
 import { api, post, postStream } from "./client";
-import type { AskResult, AuthProviders, ChatInfo, CitationLinks, CodeChallenge, ConnectedApp, StreamEvent, JobDetails, JobInfo, JobTimeline, LlmProviderStatus, Notice, Readiness, ResearchReport, SearchHit, TopicSummary, UploadInfo,
-  UsageInfo, UserInfo } from "./types";
+import type { AdminAction, AdminJob, AdminMe, AdminOverview, AdminUser, AdminUserDetail, AskResult, AuthProviders, ChatInfo, CitationLinks, CodeChallenge, ConnectedApp, StreamEvent, JobDetails, JobInfo, JobTimeline, LlmProviderStatus, Notice, Readiness, ResearchReport, SearchHit, TopicSummary, UploadInfo,
+  UsageInfo, UserInfo, DayUsage, PurposeSpend, ActionCosts } from "./types";
 import { isChallenge } from "../lib/auth";
 import type { DraftBrief, DraftInfo, DraftOutline, DraftSummary, ReviseRequest } from "./draftTypes";
 import { isBusy } from "../lib/draft";
@@ -521,4 +521,144 @@ export function useDisconnectApp() {
     mutationFn: (clientId: string) => api<void>(`/api/connected-apps/${encodeURIComponent(clientId)}`, { method: "DELETE" }),
     onSettled: () => client.invalidateQueries({ queryKey: ["connected-apps"] }),
   });
+}
+
+// ---------- the admin panel (/admin): separate admin accounts, their own cookie (sent only to /api/admin) ----------
+// Every key starts with "admin": the panel's layout sends the admin back to /admin/login when any of them gets a 401
+// (the session ended: 60 minutes unused, or 12 hours after the login), and logging out forgets them all.
+
+/** Which jobs the admin's job list shows. */
+export type AdminJobFilter = "all" | "failed" | "running" | "queued" | "done";
+
+export function useAdminMe() {
+  return useQuery({ queryKey: ["admin", "me"], queryFn: () => api<AdminMe>("/api/admin/auth/me"), retry: false,
+                    refetchInterval: 5 * 60_000 });
+}
+
+export function useAdminLogin() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (body: { email: string; password: string }) => post<AdminMe>("/api/admin/auth/login", body),
+    onSuccess: (me) => client.setQueryData(["admin", "me"], me),
+  });
+}
+
+export function useAdminLogout() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: () => post<void>("/api/admin/auth/logout"),
+    onSettled: () => client.removeQueries({ queryKey: ["admin"] }),
+  });
+}
+
+/** Providers, budgets and today's spend: every 30 s while the page is open (Redis + one day of llm_calls). */
+export function useAdminOverview() {
+  return useQuery({ queryKey: ["admin", "overview"], queryFn: () => api<AdminOverview>("/api/admin/overview"),
+                    refetchInterval: 30_000 });
+}
+
+/** Calls, tokens and dollars per UTC day and provider (the dashboard's chart). */
+export function useAdminUsage(days: number) {
+  return useQuery({ queryKey: ["admin", "usage", days],
+                    queryFn: () => api<DayUsage[]>(`/api/admin/usage?days=${days}`),
+                    placeholderData: (previous) => previous });
+}
+
+/** Spend per purpose and provider over the last `days` UTC days (1 = today). */
+export function useAdminSpend(days: number) {
+  return useQuery({ queryKey: ["admin", "spend", days],
+                    queryFn: () => api<PurposeSpend[]>(`/api/admin/spend?days=${days}`),
+                    placeholderData: (previous) => previous });
+}
+
+/** What one action (a research run, an Ask question, ...) typically costs in tokens over the last `days` days. */
+export function useAdminCosts(days: number) {
+  return useQuery({ queryKey: ["admin", "costs", days],
+                    queryFn: () => api<ActionCosts>(`/api/admin/costs?days=${days}`),
+                    placeholderData: (previous) => previous, staleTime: 60_000 });
+}
+
+export function useAdminUsers() {
+  return useQuery({ queryKey: ["admin", "users"], queryFn: () => api<AdminUser[]>("/api/admin/users") });
+}
+
+export function useAdminUser(id: number) {
+  return useQuery({ queryKey: ["admin", "user", id], queryFn: () => api<AdminUserDetail>(`/api/admin/users/${id}`),
+                    enabled: Number.isFinite(id) });
+}
+
+/** Lock (false) or unlock (true) an account. Then everything about users and the log is read again. */
+export function useSetUserActive() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, active }: { id: number; active: boolean }) =>
+      api<AdminUser>(`/api/admin/users/${id}`, { method: "PATCH", body: JSON.stringify({ is_active: active }) }),
+    onSettled: () => client.invalidateQueries({ queryKey: ["admin"] }),
+  });
+}
+
+/** Sign a user out of every browser (their MCP apps keep working). */
+export function useEndUserSessions() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (id: number) => post<void>(`/api/admin/users/${id}/logout`),
+    onSettled: () => client.invalidateQueries({ queryKey: ["admin", "actions"] }),
+  });
+}
+
+/** Disconnect one of a user's MCP apps: every token it holds stops at once. */
+export function useAdminDisconnectApp() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({ userId, clientId }: { userId: number; clientId: string }) =>
+      api<void>(`/api/admin/users/${userId}/apps/${encodeURIComponent(clientId)}`, { method: "DELETE" }),
+    onSettled: (_data, _error, { userId }) => {
+      client.invalidateQueries({ queryKey: ["admin", "user", userId] });
+      client.invalidateQueries({ queryKey: ["admin", "actions"] });
+    },
+  });
+}
+
+export function useAdminJobs(filter: AdminJobFilter, userId: number | null = null) {
+  const params = new URLSearchParams({ limit: "100" });
+  if (filter !== "all") params.set("status", filter);
+  if (userId !== null) params.set("user_id", String(userId));
+  return useQuery({ queryKey: ["admin", "jobs", filter, userId],
+                    queryFn: () => api<AdminJob[]>(`/api/admin/jobs?${params}`),
+                    refetchInterval: 15_000, placeholderData: (previous) => previous });
+}
+
+/** Start a failed job again, as its OWNER (their budget applies). */
+export function useAdminRetryJob() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (id: number) => post<AdminJob>(`/api/admin/jobs/${id}/retry`),
+    onSettled: () => client.invalidateQueries({ queryKey: ["admin"] }),
+  });
+}
+
+export function useAdminJobTimeline(id: number, enabled: boolean) {
+  return useQuery({
+    queryKey: ["admin", "job", id, "timeline"],
+    queryFn: () => api<JobTimeline>(`/api/admin/jobs/${id}/timeline`),
+    enabled,
+    staleTime: Infinity,
+  });
+}
+
+/** Forget the circuit breaker's block of one provider (null = all). */
+export function useAdminUnblock() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (provider: string | null) => post<LlmProviderStatus[]>("/api/admin/llm/unblock", { provider }),
+    onSettled: () => {
+      client.invalidateQueries({ queryKey: ["admin"] });
+      client.invalidateQueries({ queryKey: ["llm-status"] });
+    },
+  });
+}
+
+export function useAdminActions(limit = 100) {
+  return useQuery({ queryKey: ["admin", "actions", limit],
+                    queryFn: () => api<AdminAction[]>(`/api/admin/actions?limit=${limit}`) });
 }

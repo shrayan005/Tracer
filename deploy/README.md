@@ -72,7 +72,15 @@ Then open https://trace.devfagoon.online, sign up, and check https://trace.devfa
 Also worth setting in `research_app/.env` for a public server:
 - `REGISTRATION_OPEN=false` stops anyone on the internet creating accounts. You then add users with
   `bash deploy/up.sh exec api python -m app.cli users add ...`.
+- Make an admin account for the admin panel (`/admin/login`: users, jobs, costs, unblock). It is separate from your
+  research account: `bash deploy/up.sh exec api python -m app.cli admin create you@example.com` (it asks for a
+  password; run it after `make update`, whose migrations add `admin_accounts`).
 - `DAILY_TOKEN_BUDGET` and `GLOBAL_DAILY_TOKEN_BUDGET` limit how much of the shared free-tier API keys users can spend.
+- With `STORAGE_BACKEND=s3`: `PDF_DIRECT_LINK_SECONDS=300` lets browsers load PDFs straight from the bucket (signed
+  links valid 5 minutes) instead of through the API. The bucket must allow the site's origin. `storage cors --set`
+  REPLACES the rule, so list every origin that uses the bucket (local dev, local Docker, this site):
+  `python -m app.cli storage cors --set --origin https://trace.devfagoon.online --origin http://localhost:8080`
+  (WEB_BASE_URL is added by itself). `storage cors` alone shows the current rule.
 
 ## Google login (optional)
 
@@ -111,7 +119,11 @@ Two layers:
   Over the limit nginx answers 429 without touching the app.
 - **The app**: failed logins lock the email (30 s, 60 s, ... up to 15 min) and the IP; sign-ups, reset links and
   MCP client registrations per IP per hour; 5 tries and 5 sends per code; LLM tokens per user per day
-  (`DAILY_TOKEN_BUDGET`) and for everyone (`GLOBAL_DAILY_TOKEN_BUDGET`); 2 uploads being read at once and 50 in all per user.
+  (`DAILY_TOKEN_BUDGET`) and for everyone (`GLOBAL_DAILY_TOKEN_BUDGET`), and dollars per paid provider
+  (`LLM_DAILY_USD_BUDGETS`), checked before every LLM call; 2 uploads being read at once and 50 in all per user.
+  Outgoing calls (LLM providers, embeddings, every paper source) wait for the app's own rate limits, one token
+  bucket per name shared by every process through Redis (`DEFAULT_RATE_LIMITS` in config.py; `cli llm status`
+  shows them and today's budgets).
 
 After the nginx file changes (a `git pull`), install it again with `make nginx EMAIL=you@example.com`. The
 certificate exists, so the script only copies the file to `/etc/nginx/sites-available/trace.devfagoon.online.conf`,

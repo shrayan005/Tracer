@@ -1,5 +1,13 @@
 import { Navigate, Route, Routes, useLocation } from "react-router-dom";
+import { AdminLayout } from "./layout/AdminLayout";
 import { AppLayout } from "./layout/AppLayout";
+import { ActivityPage } from "./pages/admin/ActivityPage";
+import { AdminLoginPage } from "./pages/admin/AdminLoginPage";
+import { AiPage } from "./pages/admin/AiPage";
+import { DashboardPage } from "./pages/admin/DashboardPage";
+import { JobsPage } from "./pages/admin/JobsPage";
+import { UserDetailPage } from "./pages/admin/UserDetailPage";
+import { UsersPage } from "./pages/admin/UsersPage";
 import { AuthPage } from "./pages/AuthPage";
 import { ConnectedAppsPage } from "./pages/ConnectedAppsPage";
 import { LandingPage } from "./pages/LandingPage";
@@ -27,6 +35,17 @@ export function App() {
         <Route path="topics/:topicId/papers/:rank" element={<TopicPage />} />
         <Route path="topics/:topicId/uploads/:paperId" element={<TopicPage />} />
         <Route path="*" element={<NotFoundPage />} />
+      </Route>
+      {/* the admin panel: separate admin accounts, its own login and layout (never inside the research app) */}
+      <Route path="/admin/login" element={<AdminLoginPage />} />
+      <Route path="/admin" element={<AdminLayout />}>
+        <Route index element={<DashboardPage />} />
+        <Route path="users" element={<UsersPage />} />
+        <Route path="users/:userId" element={<UserDetailPage />} />
+        <Route path="jobs" element={<JobsPage />} />
+        <Route path="ai" element={<AiPage />} />
+        <Route path="activity" element={<ActivityPage />} />
+        <Route path="*" element={<Navigate to="/admin" replace />} />
       </Route>
       {/* links from before the landing page (7.8): /topics/12 -> /app/topics/12 */}
       <Route path="/topics/*" element={<ToApp />} />

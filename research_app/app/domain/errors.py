@@ -164,6 +164,11 @@ class QuotaExceededError(TooManyAttemptsError):
     """A user's daily LLM budget is used up (step 7.4). API: 429 with Retry-After = seconds to midnight UTC."""
 
 
+class BudgetExceededError(QuotaExceededError):
+    """A daily budget ran out DURING work (10 Dec 2026, limits/budget.py: checked before every LLM call), so a
+    running job stops here instead of spending on. Its message is written for the user."""
+
+
 class ExtractionError(AppError):
     """A stored file could not be turned into text (scanned PDF, broken file, no article body...)."""
 

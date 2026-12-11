@@ -104,3 +104,24 @@ async def test_another_users_topic_looks_like_it_does_not_exist(session):
     stranger = await UserRepository(session).get_or_create("stranger@example.com")
     with pytest.raises(NotFoundError, match="does not exist"):          # same message as a missing topic
         await service.load(topic.id, stranger.id)
+
+
+async def test_load_links_makes_the_saves_need_no_query_each(session):
+    """11 Dec 2026: saving a run's results was one SELECT per screened + picked paper (100-200). After load_links
+    the saves find each link in the session's identity map: one SELECT in all."""
+    from sqlalchemy import event
+    topic, a, b, c = await make_topic_with_papers(session)
+    await session.flush()
+    session.expunge_all()                                       # a fresh unit of work: nothing loaded yet
+    selects = []
+    engine = session.bind.sync_engine if hasattr(session.bind, "sync_engine") else session.bind
+    listener = lambda conn, cursor, statement, *rest: selects.append(statement)  # noqa: E731
+    event.listen(engine, "before_cursor_execute", listener)
+    try:
+        topics = TopicRepository(session)
+        assert await topics.load_links(topic.id) == 3
+        for p in (a, b, c):
+            await topics.save_screening(topic.id, p.id, relevance=4, reason="r", study_type="rct")
+    finally:
+        event.remove(engine, "before_cursor_execute", listener)
+    assert len([s for s in selects if s.lstrip().upper().startswith("SELECT")]) == 1

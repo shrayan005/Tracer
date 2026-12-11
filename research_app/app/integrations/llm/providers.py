@@ -268,7 +268,8 @@ _PROVIDER_TEMPLATES = {
                  extra={"reasoning_effort": "low"}),         # measured: ~60% fewer thinking tokens
     # gpt-oss-120b on Groq
     "gemini": dict(base_url="https://generativelanguage.googleapis.com/v1beta/openai/",
-                   key="gemini_api_key", model="gemini_model", price_in=None, price_out=None,
+                   key="gemini_api_key", model="gemini_model",
+                   price_settings=("gemini_price_input_per_m", "gemini_price_output_per_m"),   # PAID: config.py
                    extra={"reasoning_effort": "low"}),      # stops thinking from eating max_tokens
     "openrouter": dict(base_url="https://openrouter.ai/api/v1", key="openrouter_api_key",
                        model="openrouter_model", price_in=0.0, price_out=0.0),   # ":free" model
@@ -283,10 +284,14 @@ def build_providers(settings: Settings) -> list[OpenAICompatibleProvider]:
         api_key = getattr(settings, template["key"]) if template else None
         if not template or not api_key:
             continue
+        if "price_settings" in template:                 # a paid key: its prices are settings, not guesses here
+            price_in, price_out = (getattr(settings, field) for field in template["price_settings"])
+        else:
+            price_in, price_out = template["price_in"], template["price_out"]
         config = ProviderConfig(
             name=name, base_url=template["base_url"], api_key=api_key,
             model=getattr(settings, template["model"]),
-            price_input_per_m=template["price_in"], price_output_per_m=template["price_out"],
+            price_input_per_m=price_in, price_output_per_m=price_out,
             extra_params=template.get("extra", {}),
         )
         providers.append(OpenAICompatibleProvider(config, settings.llm_timeout_seconds))

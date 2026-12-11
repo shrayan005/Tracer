@@ -286,7 +286,7 @@ async def test_a_reset_lifts_the_login_lock():
             await auth.login("ana@example.com", "wrong password!!", "ip")
     await auth.forgot_password("ana@example.com", "ip")
     await emails_sent()
-    await auth.reset_password(email.last_link_token(), NEW)
+    await auth.reset_password(email.last_link_token(), NEW, "ip")
     await auth.login("ana@example.com", NEW, "ip")                        # not locked any more
 
 
@@ -364,3 +364,83 @@ async def test_the_mcp_login_page_asks_for_the_code_too(web):
     r = await c.post("/oauth/verify", data={"request": "r1", "challenge": challenge, "code": web.email.last_code()})
     assert r.status_code == 303 and r.headers["location"] == "/oauth/consent?request=r1"
     assert "rpa_session=" in r.headers["set-cookie"]
+
+
+async def test_a_cross_site_form_cannot_log_the_browser_in(web):
+    """Login CSRF: another site's form posting the attacker's own email + password to the MCP login page."""
+    app.dependency_overrides[get_oauth_provider] = lambda: PendingOAuth()
+    await web.auth.register("ana@example.com", GOOD)
+    form = {"request": "r1", "email": "ana@example.com", "password": GOOD}
+    r = await web.client.post("/oauth/login", data=form, headers={"Sec-Fetch-Site": "cross-site"})
+    assert r.status_code == 403 and "set-cookie" not in r.headers
+    r = await web.client.post("/oauth/login", data=form, headers={"Sec-Fetch-Site": "same-origin"})
+    assert r.status_code == 200 and "Check your email" in r.text
+
+
+# ---------- 11 Dec 2026: guesses sent at once, codes used twice at once, connected apps after a reset ----------
+
+class YieldingRedis(FakeRedis):
+    """Like a real Redis client: every call gives the event loop a turn, so requests sent at once interleave.
+    (Plain FakeRedis never yields, which would run "at once" requests one after another and hide a race.)"""
+
+    def __getattribute__(self, name):
+        method = super().__getattribute__(name)
+        if name.startswith("_") or not callable(method):
+            return method
+
+        async def call(*args, **kwargs):
+            await asyncio.sleep(0)
+            return await method(*args, **kwargs)
+        return call
+
+
+async def test_guesses_sent_at_once_still_get_only_code_max_tries():
+    """The try count is ONE Redis INCR before the compare: 20 guesses at the same moment can't all be checked."""
+    email = FakeEmail()
+    auth = service(email, YieldingRedis(), code_max_tries=5)
+    await account(auth)
+    step = await auth.start_login("ana@example.com", GOOD, "ip")
+    right = email.last_code()
+    guesses = [f"{n:06d}" for n in range(21) if f"{n:06d}" != right][:20]
+    results = await asyncio.gather(*(auth.verify_code(step.challenge, g) for g in guesses), return_exceptions=True)
+    assert sum(isinstance(r, WrongCodeError) for r in results) == 4      # tries 1-4: "n tries left"
+    assert all(isinstance(r, AuthError) for r in results)                 # the rest: over the limit, not compared
+    with pytest.raises(AuthError, match="expired"):                       # and the challenge is gone
+        await auth.verify_code(step.challenge, right)
+
+
+async def test_the_right_code_sent_twice_at_once_gives_one_session():
+    email = FakeEmail()
+    auth = service(email, YieldingRedis())
+    await account(auth)
+    step = await auth.start_login("ana@example.com", GOOD, "ip")
+    code = email.last_code()
+    results = await asyncio.gather(auth.verify_code(step.challenge, code), auth.verify_code(step.challenge, code),
+                                   return_exceptions=True)
+    assert sum(isinstance(r, tuple) for r in results) == 1
+    assert sum(isinstance(r, AuthError) for r in results) == 1
+
+
+async def test_a_new_code_gets_its_own_tries():
+    email, clock = FakeEmail(), Clock()
+    auth = service(email, clock=clock, code_max_tries=2)
+    await account(auth)
+    step = await auth.start_login("ana@example.com", GOOD, "ip")
+    with pytest.raises(WrongCodeError, match="1 try left"):
+        await auth.verify_code(step.challenge, "12345x")
+    clock.now += 61
+    await auth.resend_code(step.challenge)
+    with pytest.raises(WrongCodeError, match="1 try left"):               # counted afresh
+        await auth.verify_code(step.challenge, "12345x")
+    await auth.verify_code(step.challenge, email.last_code())
+
+
+async def test_a_reset_also_ends_the_apps_connected_over_mcp():
+    from tests.unit.test_auth import FakeOAuth
+    email = FakeEmail()
+    auth = service(email)
+    await account(auth)
+    await auth.forgot_password("ana@example.com", "ip")
+    await emails_sent()
+    await auth.reset_password(email.last_link_token(), NEW)
+    assert FakeOAuth.revoked == [USERS["ana@example.com"].id]

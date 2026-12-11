@@ -7,13 +7,18 @@ Login (step 7.3): email + password, sessions in Redis, a cookie in the browser.
                 can't steal it. Redis stores only the token's SHA-256 (-> "user id:created at"), so a Redis
                 leak gives no usable tokens. Sessions slide: each use extends them, but never past
                 session_max_days after the login; logout deletes them; a password reset ends them all.
-    guessing    failed logins are counted per email and per IP in Redis. Per IP: too many in the window ->
-                429 until the window ends. Per email: after max_failures_per_email, each further failure
-                locks the email for a while that doubles (lock_base_seconds, 2x, 4x, ...) up to
-                lock_max_minutes, and the lock EXPIRES by itself, so a stranger can slow a victim's login
-                down but never lock it for good. The client IP is only real behind a proxy if uvicorn runs
-                with --proxy-headers --forwarded-allow-ips=<the proxy's IP> (README).
-    sign-up     at most register_max_per_ip attempts per IP per hour (the LLM keys are shared).
+    guessing    failed logins are counted in Redis. Per IP: too many in the window -> 429 until the window
+                ends. Per email FROM ONE IP: after max_failures_per_email, each further failure locks that
+                email for that IP for a while that doubles (lock_base_seconds, 2x, 4x, ...) up to
+                lock_max_minutes. Until 11 Dec 2026 that lock was per email alone, so a stranger sending 4
+                wrong passwords an hour kept the owner locked out for good; now the stranger only locks
+                themselves out. Per email from ALL IPs: max_failures_per_email_all_ips in the window (a
+                spread-out guess) -> 429 for everyone until the window ends: costly to trigger, and it ends.
+                The client IP is only real behind a proxy if uvicorn runs with --proxy-headers
+                --forwarded-allow-ips=<the proxy's IP> (README).
+    sign-up     at most register_max_per_ip attempts per IP per hour (the LLM keys are shared). Sign-up and reset
+                requests use the app's ONE rate limiter (10 Dec 2026, limits/rate_limiter.py): a token bucket of
+                N an hour, N at once, then one more every 60/N minutes (not a whole new window at once).
     leaks       "wrong email or password" for every failure, and an unknown email still costs one hash
                 check, so neither the message nor the timing says which emails have accounts.
     Google      (9 Dec 2026) login_with_google: same sessions; the OAuth steps are in google_login_service.py.
@@ -38,6 +43,7 @@ import re
 import secrets
 import time
 from dataclasses import dataclass
+from datetime import datetime, timezone
 
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError
@@ -47,6 +53,8 @@ from app.domain.errors import (AuthError, ConflictError, EmailError, ForbiddenEr
                                TooManyAttemptsError, WrongCodeError)
 from app.domain.schemas import CodeChallenge, GoogleIdentity, UserInfo
 from app.integrations.email_sender import EmailSender
+from app.integrations.limits.rate_limiter import Rate, RateLimiter, retry_after
+from app.repositories.oauth_repository import OAuthRepository
 from app.repositories.session import UnitOfWork
 from app.repositories.user_repository import UserRepository
 from app.services import auth_emails
@@ -65,13 +73,14 @@ _background: set[asyncio.Task] = set()        # emails being sent after the repl
 class AuthSettings:
     session_days: int = 14                  # sliding: this long after the LAST use ...
     session_max_days: int = 30              # ... but never longer than this after the login
-    max_failures_per_email: int = 5         # then the email's lock starts (and doubles per further failure)
+    max_failures_per_email: int = 5         # from one IP: then that IP's lock on the email starts (and doubles)
+    max_failures_per_email_all_ips: int = 50  # from all IPs together, in the window: then the email waits it out
     max_failures_per_ip: int = 20
     failure_window_minutes: int = 15
     lock_base_seconds: int = 30             # the email's first lock; then 60, 120, ... up to lock_max_minutes
     lock_max_minutes: int = 15
     registration_open: bool = True
-    register_max_per_ip: int = 5            # sign-up attempts per IP per hour (0 = no limit)
+    register_max_per_ip: int = 10           # sign-up attempts per IP per hour (0 = no limit)
     # emailed codes and reset links (only with an EmailSender)
     login_code: bool = True
     signup_code: bool = True
@@ -97,6 +106,10 @@ def challenge_key(challenge: str) -> str:
     return "code:" + _sha(challenge)
 
 
+def tries_key(challenge: str) -> str:
+    return "code-tries:" + _sha(challenge)
+
+
 def reset_key(token: str) -> str:
     return "pwreset:" + _sha(token)
 
@@ -116,20 +129,39 @@ def email_hint(email: str) -> str:
     return f"{name[:2]}***@{domain}"
 
 
+def user_info(user) -> UserInfo:
+    """What the web app may know about a user row (never the password hash)."""
+    return UserInfo(id=user.id, email=user.email, display_name=user.display_name)
+
+
+_dummy_hashes: dict[tuple, str] = {}
+
+
+async def dummy_hash(hasher: PasswordHasher) -> str:
+    """A hash of nothing, made ONCE per process (per hasher cost): an unknown email must cost one verify, like a
+    known one. Cached on the service object it was made on every request (dependencies build a new service per
+    request), so an unknown email cost a hash AND a verify, about twice the time: the timing told which emails exist."""
+    key = (hasher.time_cost, hasher.memory_cost, hasher.parallelism)
+    if key not in _dummy_hashes:
+        _dummy_hashes[key] = await asyncio.to_thread(hasher.hash, "not-a-real-password")
+    return _dummy_hashes[key]
+
+
 def revoked_key(user_id: int) -> str:
     return f"sessions-revoked:{user_id}"     # sessions created before this moment are no longer valid
 
 
 class AuthService:
     def __init__(self, unit_of_work: UnitOfWork, redis, settings: AuthSettings | None = None,
-                 hasher: PasswordHasher | None = None, clock=time.time, email: EmailSender | None = None):
+                 hasher: PasswordHasher | None = None, clock=time.time, email: EmailSender | None = None,
+                 limiter: RateLimiter | None = None):
         self.unit_of_work = unit_of_work
+        self.limiter = limiter or RateLimiter({})   # the app passes its shared one; alone: this object's memory
         self.redis = redis
         self.settings = settings or AuthSettings()
         self.hasher = hasher or PasswordHasher()
         self.clock = clock
         self.email = email                           # None: no codes, no password reset (no SMTP set up)
-        self._dummy_hash: str | None = None          # for unknown emails: same work as a real check
 
     @property
     def password_reset(self) -> bool:
@@ -147,9 +179,7 @@ class AuthService:
 
     async def _verify(self, password_hash: str | None, password: str) -> bool:
         if password_hash is None:                    # unknown email, or an account without a password
-            self._dummy_hash = self._dummy_hash or await asyncio.to_thread(self.hasher.hash, "not-a-real-password")
-            password_hash = self._dummy_hash
-            await asyncio.to_thread(self._safe_verify, password_hash, password)
+            await asyncio.to_thread(self._safe_verify, await dummy_hash(self.hasher), password)
             return False
         return await asyncio.to_thread(self._safe_verify, password_hash, password)
 
@@ -181,7 +211,7 @@ class AuthService:
                 # limit above keeps probing slow. With email verification, answer the same in both cases.
                 raise ConflictError("an account with this email already exists")
             user = await users.create(email, password_hash, display_name)
-            return UserInfo(id=user.id, email=user.email, display_name=user.display_name)
+            return user_info(user)
 
     async def set_password(self, email: str, password: str) -> UserInfo:
         """Admin/CLI: give an existing user (e.g. the local CLI user) a password, or reset it.
@@ -192,20 +222,26 @@ class AuthService:
             if user is None:
                 raise InvalidInputError(f"no user with email {email!r}")
             user.password_hash = password_hash
-            info = UserInfo(id=user.id, email=user.email, display_name=user.display_name)
+            info = user_info(user)
         await self.end_all_sessions(info.id)
         return info
 
     async def end_all_sessions(self, user_id: int) -> None:
-        """Every session of the user created before now stops working (no list of sessions needed)."""
+        """Every session of the user created before now stops working (no list of sessions needed), and so does
+        every app connected over MCP (its OAuth tokens live in the database, not in Redis: until 11 Dec 2026 a
+        password reset left a thief's connected app working on its 30-day refresh token)."""
         await self.redis.set(revoked_key(user_id), repr(self.clock()), ex=self.settings.session_max_days * 86400)
+        async with self.unit_of_work() as session:
+            revoked = await OAuthRepository(session).revoke_all_for_user(user_id, datetime.now(timezone.utc))
+        if revoked:
+            log.info("ended %s OAuth tokens of user %s", revoked, user_id)
 
     async def get_user(self, user_id: int) -> UserInfo:
         async with self.unit_of_work() as session:
             user = await UserRepository(session).get(user_id)
             if user is None or not user.is_active:
                 raise AuthError("not logged in")
-            return UserInfo(id=user.id, email=user.email, display_name=user.display_name)
+            return user_info(user)
 
     # ---------- sessions ----------
 
@@ -231,12 +267,11 @@ class AuthService:
         async with self.unit_of_work() as session:
             user = await UserRepository(session).get_by_email(email)
             password_hash = user.password_hash if user is not None and user.is_active else None
-            info = UserInfo(id=user.id, email=user.email, display_name=user.display_name) if user else None
+            info = user_info(user) if user else None
         if not await self._verify(password_hash, password):
             await self._count_failure(email, client_ip)
             raise AuthError(WRONG)
-        await self.redis.delete(f"login-fail:email:{email}")
-        await self.redis.delete(f"login-lock:email:{email}")
+        await self._clear_failures(email, client_ip)
         return info
 
     # ---------- emailed codes: login step 2, sign-up proof (9 Dec 2026) ----------
@@ -261,18 +296,28 @@ class AuthService:
                                                            "display_name": display_name})
 
     async def verify_code(self, challenge: str, code: str) -> tuple[str, UserInfo]:
-        """Step 2: the emailed code -> the session (a login), or the new account + its session (a sign-up)."""
+        """Step 2: the emailed code -> the session (a login), or the new account + its session (a sign-up).
+
+        Every guess is counted with ONE Redis INCR before the code is compared (11 Dec 2026). Before, the count
+        was read, compared, then written back: many guesses sent at once all read "0 tries", so the limit only
+        held for guesses sent one after another. And a right code is used up by deleting the challenge: only
+        the request whose delete removed it goes on (two at once can't both log in or both create the account)."""
         key = challenge_key(challenge)
         state = await self._load_challenge(key)
+        tries = await self.redis.incr(tries_key(challenge))
+        if tries == 1:                                             # dies with the code, never later
+            await self.redis.expire(tries_key(challenge), max(1, await self._seconds_left(key, 1)))
+        left = self.settings.code_max_tries - tries
+        if left < 0:                                               # this guess is over the limit: not even compared
+            await self._end_challenge(challenge)
+            raise AuthError("too many wrong codes: start again")
         if not hmac.compare_digest(state["code"], code_hash(challenge, code.strip())):
-            state["tries"] += 1
-            left = self.settings.code_max_tries - state["tries"]
-            if left <= 0:
-                await self.redis.delete(key)
+            if left == 0:
+                await self._end_challenge(challenge)
                 raise AuthError("too many wrong codes: start again")
-            await self._save_challenge(key, state)
             raise WrongCodeError(f"wrong code: {left} {'try' if left == 1 else 'tries'} left")
-        await self.redis.delete(key)                               # a code works once
+        if not await self._end_challenge(challenge):               # a code works once: someone else used it
+            raise AuthError(EXPIRED_CODE)
         if state["purpose"] == "login":
             info = await self.get_user(state["user_id"])           # still there and active?
             return await self._new_session(info.id), info
@@ -283,7 +328,7 @@ class AuthService:
             if await users.get_by_email(state["email"]) is not None:          # taken while the code was on its way
                 raise ConflictError("an account with this email already exists: log in instead")
             user = await users.create(state["email"], state["password_hash"], state["display_name"])
-            info = UserInfo(id=user.id, email=user.email, display_name=user.display_name)
+            info = user_info(user)
         return await self._new_session(info.id), info
 
     async def resend_code(self, challenge: str) -> CodeChallenge:
@@ -295,15 +340,15 @@ class AuthService:
         if wait > 0:
             raise TooManyAttemptsError(f"wait {wait} seconds before asking for a new code", retry_after=wait)
         if state["sends"] >= s.code_max_sends:
-            await self.redis.delete(key)
+            await self._end_challenge(challenge)
             raise AuthError("too many codes sent for this attempt: start again")
-        state["tries"] = 0
+        await self.redis.delete(tries_key(challenge))             # a new code: its own code_max_tries
         await self._send_code(challenge, state)
         return self._challenge_info(challenge, state)
 
     async def _new_challenge(self, purpose: str, email: str, data: dict) -> CodeChallenge:
         challenge = secrets.token_urlsafe(24)
-        state = {"purpose": purpose, "email": email, "tries": 0, "sends": 0} | data
+        state = {"purpose": purpose, "email": email, "sends": 0} | data
         await self._send_code(challenge, state)
         return self._challenge_info(challenge, state)
 
@@ -331,9 +376,11 @@ class AuthService:
             raise AuthError(EXPIRED_CODE)
         return json.loads(raw)
 
-    async def _save_challenge(self, key: str, state: dict) -> None:
-        """Keeps the code's remaining lifetime (a wrong guess must not extend it)."""
-        await self.redis.set(key, json.dumps(state), ex=max(1, await self._seconds_left(key, 1)))
+    async def _end_challenge(self, challenge: str) -> bool:
+        """Remove the challenge and its try count. True only for the caller whose delete removed it."""
+        removed = await self.redis.delete(challenge_key(challenge))
+        await self.redis.delete(tries_key(challenge))
+        return bool(removed)
 
     # ---------- password reset by email (9 Dec 2026) ----------
 
@@ -343,12 +390,11 @@ class AuthService:
         if self.email is None:
             raise EmailError("password reset is not set up on this server: ask the admin")
         s = self.settings
-        if await self._hit(f"reset:ip:{client_ip}", 3600) > s.reset_max_per_ip:
-            wait = await self._seconds_left(f"reset:ip:{client_ip}", 3600)
+        if wait := await self._limited("reset_ip", client_ip, s.reset_max_per_ip):
             raise TooManyAttemptsError(f"too many reset requests from your network: try again in {_minutes(wait)}",
                                        retry_after=wait)
         email = check_email(email)
-        if await self._hit(f"reset:email:{email}", 3600) > s.reset_max_per_email:
+        if await self._limited("reset_email", email, s.reset_max_per_email):
             log.info("password reset not sent: too many for this address this hour")
             return
         async with self.unit_of_work() as session:
@@ -365,14 +411,13 @@ class AuthService:
         link = f"{s.web_base_url.rstrip('/')}/reset-password?token={token}"
         self._send_later(email, *auth_emails.reset_link(link, s.reset_link_minutes))
 
-    async def reset_password(self, token: str, password: str) -> None:
-        """The link's token + a new password: set it, end every session, lift any login lock."""
+    async def reset_password(self, token: str, password: str, client_ip: str | None = None) -> None:
+        """The link's token + a new password: set it, end every session, lift the login locks (the spread-out
+        count, and the lock of the IP the reset came from: the owner's own failed tries)."""
         check_password(password)                                  # before the token is used up
-        key = reset_key(token)
-        raw = await self.redis.get(key)
-        if raw is None:
+        raw = await self.redis.getdel(reset_key(token))          # read + use up in ONE step: two at once can't
+        if raw is None:                                           # both pass
             raise InvalidInputError(BAD_RESET_LINK)
-        await self.redis.delete(key)
         password_hash = await self.hash_password(password)
         async with self.unit_of_work() as session:
             user = await UserRepository(session).get(int(raw))
@@ -383,7 +428,8 @@ class AuthService:
         await self.redis.delete(f"pwreset-user:{user_id}")
         await self.end_all_sessions(user_id)
         await self.redis.delete(f"login-fail:email:{email}")
-        await self.redis.delete(f"login-lock:email:{email}")
+        if client_ip is not None:
+            await self._clear_failures(email, client_ip)
 
     def _send_later(self, to: str, subject: str, text: str) -> None:
         async def send():
@@ -424,7 +470,7 @@ class AuthService:
                     user = await users.create(email, None, (google.name or "")[:200] or None, google_sub=google.sub)
             if not user.is_active:
                 raise AuthError("this account is disabled")
-            info = UserInfo(id=user.id, email=user.email, display_name=user.display_name)
+            info = user_info(user)
         if linked:
             await self.end_all_sessions(info.id)
         return await self._new_session(info.id), info
@@ -472,9 +518,14 @@ class AuthService:
         if int(await self.redis.get(ip_key) or 0) >= s.max_failures_per_ip:
             wait = await self._seconds_left(ip_key, s.failure_window_minutes * 60)
             raise TooManyAttemptsError(f"too many failed logins: try again in {_minutes(wait)}", retry_after=wait)
-        lock_key = f"login-lock:email:{email}"
+        lock_key = f"login-lock:email-ip:{email}:{ip}"
         if await self.redis.get(lock_key) is not None:
             wait = await self._seconds_left(lock_key, s.lock_base_seconds)
+            raise TooManyAttemptsError(f"too many failed logins for this account: try again in {_minutes(wait)}",
+                                       retry_after=wait)
+        all_key, all_max = f"login-fail:email:{email}", s.max_failures_per_email_all_ips
+        if all_max and int(await self.redis.get(all_key) or 0) >= all_max:
+            wait = await self._seconds_left(all_key, s.failure_window_minutes * 60)
             raise TooManyAttemptsError(f"too many failed logins for this account: try again in {_minutes(wait)}",
                                        retry_after=wait)
 
@@ -483,33 +534,36 @@ class AuthService:
         ip_key = f"login-fail:ip:{ip}"
         if await self.redis.incr(ip_key) == 1:            # the first failure starts the IP's window
             await self.redis.expire(ip_key, s.failure_window_minutes * 60)
-        email_key = f"login-fail:email:{email}"
+        all_key = f"login-fail:email:{email}"                  # every IP: a fixed window, like the IP's
+        if await self.redis.incr(all_key) == 1:
+            await self.redis.expire(all_key, s.failure_window_minutes * 60)
+        email_key = f"login-fail:email-ip:{email}:{ip}"
         failures = await self.redis.incr(email_key)
         # the count is forgotten once nobody has failed for a while (window, or the longest lock if longer)
         await self.redis.expire(email_key, max(s.failure_window_minutes, s.lock_max_minutes) * 60)
         if failures >= s.max_failures_per_email:
             lock = lock_seconds(failures - s.max_failures_per_email, s.lock_base_seconds, s.lock_max_minutes * 60)
-            await self.redis.set(f"login-lock:email:{email}", "1", ex=lock)
+            await self.redis.set(f"login-lock:email-ip:{email}:{ip}", "1", ex=lock)
+
+    async def _clear_failures(self, email: str, ip: str) -> None:
+        """The right password from this IP: its count and lock on the email go. The all-IP count stays: a
+        guesser spreading tries over many IPs must not get a fresh window each time the owner logs in."""
+        await self.redis.delete(f"login-fail:email-ip:{email}:{ip}")
+        await self.redis.delete(f"login-lock:email-ip:{email}:{ip}")
 
     async def _seconds_left(self, key: str, default: int) -> int:
         ttl = await self.redis.ttl(key)
         return int(ttl) if ttl and ttl > 0 else default
 
-    async def _hit(self, key: str, window_seconds: int) -> int:
-        """One more event in a fixed window that starts with the first event; the count so far."""
-        count = await self.redis.incr(key)
-        if count == 1:
-            await self.redis.expire(key, window_seconds)
-        return count
+    async def _limited(self, name: str, subject: str, per_hour: int) -> int:
+        """One more attempt against `per_hour` (0 = no limit): 0 if allowed, else whole seconds to wait."""
+        if not per_hour:
+            return 0
+        wait = await self.limiter.try_acquire(name, subject, rate=Rate(per_hour / 3600, per_hour, f"{per_hour}/h"))
+        return retry_after(wait) if wait else 0
 
     async def _count_registration(self, ip: str) -> None:
-        limit = self.settings.register_max_per_ip
-        if not limit:
-            return
-        key = f"register:ip:{ip}"
-        count = await self._hit(key, 3600)
-        if count > limit:
-            wait = await self._seconds_left(key, 3600)
+        if wait := await self._limited("signup", ip, self.settings.register_max_per_ip):
             raise TooManyAttemptsError(f"too many sign-ups from your network: try again in {_minutes(wait)}",
                                        retry_after=wait)
 

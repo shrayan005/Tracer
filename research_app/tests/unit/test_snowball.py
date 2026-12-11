@@ -4,7 +4,6 @@ import httpx
 
 from app.domain.errors import SourceError
 from app.domain.schemas import Candidate, FoundBy, PaperRecord, ResearchPlan
-from app.integrations.sources.ncbi_pmc import NcbiRateLimit
 from app.integrations.sources.pubmed import PubMedClient, parse_pubmed_xml
 from app.services.dedupe import merge_records
 from app.services.discovery_service import DiscoveryService
@@ -126,7 +125,7 @@ async def test_pubmed_search_is_esearch_then_efetch_in_relevance_order():
         return httpx.Response(200, content=f"<PubmedArticleSet>{body}</PubmedArticleSet>".encode())
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
-        client = PubMedClient(http, limiter=NcbiRateLimit(0))
+        client = PubMedClient(http)
         records = await client.search("creatine older adults", 5)
     assert [r.pmid for r in records] == ["2", "1"] and client.requests == 2
     assert records[0].source == "pubmed" and records[0].found_by_query == "creatine older adults"
@@ -226,7 +225,7 @@ async def test_pubmed_similar_sends_every_pmid_in_one_elink_request():
             {"ids": ["1"], "linksetdbs": [{"linkname": "pubmed_pubmed", "links": ["1", "8"]}]}]})
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
-        client = PubMedClient(http, limiter=NcbiRateLimit(0))
+        client = PubMedClient(http)
         assert await client.similar(["1", "2", "x"], top=10) == {"1": ["8"]}
         assert await client.similar([]) == {}
     assert len(seen) == 1 and seen[0].params.get_list("id") == ["1", "2"]

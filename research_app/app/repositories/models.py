@@ -38,6 +38,35 @@ class User(TimestampMixin, Base):
     is_active: Mapped[bool] = mapped_column(default=True, server_default="true")   # False = locked out
 
 
+class AdminAccount(Base):
+    """
+    An admin of the app (11 Dec 2026): a SEPARATE account from the research users. It logs in only at /admin/login
+    (its own cookie, sent only to /api/admin), can't use the research app, and no user account can become one.
+    Created only on the server: `python -m app.cli admin create EMAIL`. No Google login, no sign-up.
+    """
+    __tablename__ = "admin_accounts"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    email: Mapped[str] = mapped_column(String(320), unique=True)
+    password_hash: Mapped[str] = mapped_column(String(255))          # argon2
+    is_active: Mapped[bool] = mapped_column(default=True, server_default="true")   # False = can't log in
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class AdminAction(Base):
+    """What an admin changed (11 Dec 2026): one row per action from the admin panel or the admin's CLI, so every
+    lock, unblock or retry leaves a record of who did it, to whom, and when. Never updated or deleted by the app."""
+    __tablename__ = "admin_actions"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), index=True)
+    admin_id: Mapped[int | None] = mapped_column(ForeignKey("admin_accounts.id", ondelete="SET NULL"))  # None = CLI
+    action: Mapped[str] = mapped_column(String(40))          # lock / unlock / make_admin / remove_admin / ...
+    target: Mapped[str] = mapped_column(String(320))         # an email, "job 412", "gemini", "all providers"
+    detail: Mapped[str | None] = mapped_column(Text)
+
+
 class OAuthClient(Base):
     """
     A program registered through OAuth dynamic client registration (3 Dec 2026): Claude Code, the MCP Inspector...

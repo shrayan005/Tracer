@@ -16,11 +16,10 @@ an abstract, screening judges from the title alone and the study type falls back
              (best first): citation chasing's similar step (snowball.py)
 
 Same rules as ncbi_pmc.py: no key needed (NCBI_API_KEY raises the limit from 3 to 10 requests a second), the tool
-is named, the shared NcbiRateLimit spaces requests out, and a bad answer is a SourceError. The XML comes from
+is named, the shared rate limit "src:ncbi" spaces requests out (limits/http.py), and a bad answer is a SourceError. The XML comes from
 outside, so it is parsed with defusedxml.
 """
 
-import time
 from dataclasses import dataclass, field
 from xml.etree.ElementTree import Element, ParseError
 
@@ -28,11 +27,10 @@ import defusedxml.ElementTree as ET
 import httpx
 from defusedxml import DefusedXmlException
 
-from app.common.tracing import SHOW_QUEUE_AFTER_MS, record_past
 from app.domain.errors import SourceError
 from app.domain.schemas import PaperRecord
 from app.integrations.sources.base import http_get, normalize_doi
-from app.integrations.sources.ncbi_pmc import TOOL, NcbiRateLimit, json_object
+from app.integrations.sources.ncbi_pmc import TOOL, json_object
 
 EFETCH_URL = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi"
 ESEARCH_URL = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi"
@@ -58,12 +56,10 @@ class PubMedEntry:
 class PubMedClient:
     name = "pubmed"
 
-    def __init__(self, client: httpx.AsyncClient, timeout: float = 30, api_key: str | None = None,
-                 limiter: NcbiRateLimit | None = None):
-        self.client = client                          # the SHARED async HTTP client
+    def __init__(self, client: httpx.AsyncClient, timeout: float = 30, api_key: str | None = None):
+        self.client = client                          # the SHARED async HTTP client (its hook paces NCBI)
         self.timeout = timeout
         self.api_key = api_key
-        self.limiter = limiter or NcbiRateLimit()
         self.requests = 0                             # requests sent (the eval reports the cost)
 
     async def fetch(self, pmids: list[str]) -> dict[str, PubMedEntry]:
@@ -125,10 +121,6 @@ class PubMedClient:
         params = {**params, "tool": TOOL}
         if self.api_key:
             params["api_key"] = self.api_key
-        paced_from = time.time_ns()
-        await self.limiter.wait()                       # NCBI: at most 3 (10 with a key) requests a second
-        if time.time_ns() - paced_from >= SHOW_QUEUE_AFTER_MS * 1_000_000:
-            record_past("wait: pubmed rate pacing", "wait", paced_from)
         self.requests += 1
         return await http_get(self.client, self.name, url, params=params, timeout=self.timeout, retries=1)
 

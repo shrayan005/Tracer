@@ -205,6 +205,56 @@ async def test_etag_gives_304_and_ranges_give_206(client, world):
     assert r.status_code == 200 and r.content == whole                  # several ranges: the whole file
 
 
+class CountingStorage(LocalFileStorage):
+    """The local folder, counting reads; a bucket-like direct link when `link` is set."""
+    def __init__(self, root, link: bool):
+        super().__init__(root)
+        self.reads, self.link, self.signed = 0, link, []
+
+    async def read(self, key):
+        self.reads += 1
+        return await super().read(key)
+
+    async def direct_url(self, key, *, expires_s, content_type, content_disposition):
+        self._path(key)
+        if not self.link:
+            return None
+        self.signed.append((key, expires_s, content_type, content_disposition))
+        return f"https://bucket.example/{key}?X-Amz-Expires={expires_s}&X-Amz-Signature=abc"
+
+
+async def test_a_304_never_reads_the_file(client, world):
+    world.viewer.storage = storage = CountingStorage(world.tmp, link=False)
+    r = await client.get(f"/api/documents/{world.q_pdf.id}/pdf", headers={"If-None-Match": f'"{world.q_pdf.sha256}"'})
+    assert r.status_code == 304 and storage.reads == 0
+
+
+async def test_direct_links_redirect_to_the_bucket_after_the_access_check(client, world):
+    world.viewer.storage = storage = CountingStorage(world.tmp, link=True)
+    world.viewer.direct_link_seconds = 300
+    r = await client.get(f"/api/documents/{world.q_pdf.id}/pdf", headers={"Range": "bytes=0-99"})
+    assert r.status_code == 307 and r.content == b""
+    key = make_key(world.q_pdf.sha256, "pdf")
+    assert r.headers["location"] == f"https://bucket.example/{key}?X-Amz-Expires=300&X-Amz-Signature=abc"
+    assert r.headers["cache-control"] == "private, no-store"            # an expired link is never reused
+    assert storage.reads == 0                                            # the API didn't download it
+    assert storage.signed[0][1:3] == (300, "application/pdf")
+    assert storage.signed[0][3].startswith(f'inline; filename="paper-{world.q.id}.pdf"')
+    await client.get(f"/api/documents/{world.q_pdf.id}/pdf?download=1")
+    assert storage.signed[1][3].startswith(f'attachment; filename="paper-{world.q.id}.pdf"')
+    assert (await client.get(f"/api/documents/{world.upload.id}/pdf")).status_code == 404   # Ben's: no link
+    assert len(storage.signed) == 2
+
+
+async def test_direct_links_off_or_local_storage_serve_the_bytes(client, world):
+    world.viewer.storage = storage = CountingStorage(world.tmp, link=True)
+    r = await client.get(f"/api/documents/{world.q_pdf.id}/pdf")                # direct_link_seconds = 0: off
+    assert r.status_code == 200 and r.content.startswith(b"%PDF") and storage.signed == []
+    world.viewer.storage, world.viewer.direct_link_seconds = CountingStorage(world.tmp, link=False), 300
+    r = await client.get(f"/api/documents/{world.q_pdf.id}/pdf?download=1")    # local storage: no link to give
+    assert r.status_code == 200 and r.headers["content-disposition"].startswith("attachment; ")
+
+
 # ---------- locate ----------
 
 async def test_locate_finds_the_quote_and_caches_it_by_file(client, world):

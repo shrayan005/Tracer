@@ -5,7 +5,10 @@ import { Logo } from "./Logo";
 import "../styles/auth.css";
 
 /** The page around every login, sign-up and password form: the brand, the card, and the specimen on the right. */
-export function AuthFrame({ children }: { children: React.ReactNode }) {
+export function AuthFrame({ children, foot = "Your topics, papers and chats are visible to your account only." }: {
+  children: React.ReactNode;
+  foot?: string;                     // the line at the bottom (the admin login says what admin accounts are)
+}) {
   return (
     <div className="auth">
       <main className="auth-main">
@@ -13,7 +16,7 @@ export function AuthFrame({ children }: { children: React.ReactNode }) {
         <div className="auth-center">
           <div className="auth-card">{children}</div>
         </div>
-        <p className="auth-foot">Your topics, papers and chats are visible to your account only.</p>
+        <p className="auth-foot">{foot}</p>
       </main>
       <aside className="auth-aside" aria-hidden="true">
         <TraceSpecimen />

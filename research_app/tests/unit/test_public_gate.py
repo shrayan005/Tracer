@@ -11,6 +11,7 @@ from app.dependencies import get_oauth_provider, require_user_id
 from app.domain.errors import NotFoundError
 from app.main import app as web_app
 from app.mcp_server import build_http_app, host_check
+from app.integrations.limits.rate_limiter import RateLimiter
 from app.presentation.public_gate import REGISTRATIONS_PER_HOUR, PublicGate, host_name, is_public_path
 from tests.unit.test_mcp_http import FakeOAuth, SeenResearch, make_services
 
@@ -60,23 +61,11 @@ async def test_a_deployed_domain_in_public_hosts_gets_the_whole_app():
         assert (await h.get("/docs")).status_code == 404                # any other name: still only MCP + OAuth
 
 
-class FakeRedis:
-    def __init__(self):
-        self.counts: dict[str, int] = {}
-
-    async def incr(self, key):
-        self.counts[key] = self.counts.get(key, 0) + 1
-        return self.counts[key]
-
-    async def expire(self, key, seconds):
-        pass
-
-
 async def test_public_app_registrations_are_limited_per_ip():
     async def ok(scope, receive, send):
         await PlainTextResponse("registered", status_code=201)(scope, receive, send)
-    redis = FakeRedis()
-    gate = PublicGate(ok, redis_factory=lambda: redis)
+    limiter = RateLimiter({})                        # the app's limiter, in memory
+    gate = PublicGate(ok, limiter_factory=lambda: limiter)
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=gate), base_url=PUBLIC) as h:
         codes = [(await h.post("/register", json={})).status_code for _ in range(REGISTRATIONS_PER_HOUR + 1)]
     assert codes == [201] * REGISTRATIONS_PER_HOUR + [429]

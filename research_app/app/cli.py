@@ -23,6 +23,9 @@ Command line (presentation layer, like the HTTP controllers).
     python -m app.cli users set-password local@localhost  # let the CLI's user log in to the web app
     python -m app.cli users add you@example.com --name You
     python -m app.cli oauth list | oauth revoke <client id> | oauth cleanup   # apps connected through OAuth
+    python -m app.cli storage check                      # save, read back and delete a test file in the storage
+    python -m app.cli storage copy [--dry-run]           # copy data/files into the S3 bucket (before STORAGE_BACKEND=s3)
+    python -m app.cli storage cors [--set [--origin URL]]  # bucket CORS rule for direct PDF links
 
 The app is async, so main() starts ONE event loop with asyncio.run() and everything
 inside run() can await.
@@ -33,21 +36,23 @@ import asyncio
 import getpass
 import json
 import sys
+import uuid
 from pathlib import Path
 
 from app.common.logging import setup_logging
 from app.common.progress import printer
 from app.integrations.llm.run_context import user_scope
 from app.config import get_settings
-from app.dependencies import (close_resources, get_auth_service, get_current_user_id,
-                              get_discovery_service, get_oauth_provider,
+from app.dependencies import (close_resources, get_admin_auth_service, get_admin_service, get_auth_service,
+                              get_current_user_id, get_daily_budget, get_discovery_service, get_oauth_provider, get_rate_limiter,
                               get_extraction_service, get_fulltext_fetcher, get_fulltext_refresher,
-                              get_health_service, get_job_service,
-                              get_index_service, get_llm_gateway, get_research_service)
+                              get_file_storage, get_health_service, get_job_service, get_local_file_storage,
+                              get_index_service, get_llm_gateway, get_research_service, get_s3_client)
 from app.domain.errors import (ConflictError, ForbiddenError, InvalidInputError, NotFoundError,
                                QuotaExceededError)
 from app.domain.schemas import (DiscoveryResult, EvidenceGaps, ExtractionResult, FetchResult, JobInfo,
                                 PaperDetail, ResearchReport)
+from app.integrations.storage.file_storage import S3FileStorage, copy_files, make_key, pdf_cors_rule, sha256_of
 from app.presentation.paper_markdown import render_paper
 from app.services.fulltext_refresh import RefreshReport
 from app.presentation.report_markdown import render, slugify
@@ -137,6 +142,16 @@ def main() -> None:
     up = usub.add_parser("set-password", help="set or reset a password (e.g. for local@localhost, who owns "
                                               "the topics made with the CLI)")
     up.add_argument("email")
+    usub.add_parser("list", help="every account: locked, login methods, jobs, tokens today")
+    ad = sub.add_parser("admin", help="admin accounts for the admin panel (/admin/login): SEPARATE from the users")
+    adsub = ad.add_subparsers(dest="admin_command", required=True)
+    adc = adsub.add_parser("create", help="a new admin account (asks for the password)")
+    adp = adsub.add_parser("set-password", help="a new password for an admin (ends their admin sessions)")
+    add = adsub.add_parser("disable", help="an admin can no longer log in (their sessions end at once)")
+    ade = adsub.add_parser("enable", help="let a disabled admin log in again")
+    for p in (adc, adp, add, ade):
+        p.add_argument("email")
+    adsub.add_parser("list", help="every admin account")
     o = sub.add_parser("oauth", help="apps connected through the OAuth login (MCP clients like Claude Code)")
     osub = o.add_subparsers(dest="oauth_command", required=True)
     ol = osub.add_parser("list", help="apps that can still act as you (a valid refresh token)")
@@ -147,10 +162,22 @@ def main() -> None:
         p.add_argument("--email", default=None, help="another user (default: the local user)")
     lm = sub.add_parser("llm", help="LLM providers and the circuit breaker (blocked providers)")
     lsub = lm.add_subparsers(dest="llm_command", required=True)
-    lsub.add_parser("status", help="each provider: ok, or blocked (which limit, until when)")
+    lsub.add_parser("status", help="each provider: ok, or blocked (which limit, until when); rate limits; budgets")
     lu = lsub.add_parser("unblock", help="forget a block now (e.g. after raising a limit; a NEW key or model "
                                          "is never blocked by the old one anyway)")
     lu.add_argument("provider", nargs="?", default=None, help="one provider (default: all)")
+    st = sub.add_parser("storage", help="where original PDFs/XML live (STORAGE_BACKEND=local or s3)")
+    stsub = st.add_subparsers(dest="storage_command", required=True)
+    stsub.add_parser("check", help="save, read back and delete a small test file in the current storage")
+    sc = stsub.add_parser("copy", help="copy the local files (FILES_DIR) into the S3 bucket; files already there "
+                                       "are skipped, nothing is deleted locally")
+    sc.add_argument("--dry-run", action="store_true", help="only count what would be copied")
+    scors = stsub.add_parser("cors", help="show the bucket's CORS rules; --set lets the web app's pages load PDFs "
+                                          "straight from the bucket (needed for PDF_DIRECT_LINK_SECONDS)")
+    scors.add_argument("--set", action="store_true", help="REPLACE the bucket's CORS rules with one read-only rule "
+                                                          "for WEB_BASE_URL plus every --origin")
+    scors.add_argument("--origin", action="append", default=[], help="another site origin, e.g. "
+                                                                       "https://trace.example.org (repeat for more)")
     args = parser.parse_args()
 
     asyncio.run(run(args))     # start the event loop, run the command, then stop the loop
@@ -158,7 +185,7 @@ def main() -> None:
 
 async def run(args: argparse.Namespace) -> None:
     try:
-        with user_scope(None if args.command in ("health", "users", "oauth", "llm")
+        with user_scope(None if args.command in ("health", "users", "admin", "oauth", "llm", "storage")
                         else await get_current_user_id()):
             await dispatch(args)        # LLM calls made here count toward the local user's budget (7.4)
     finally:
@@ -179,8 +206,16 @@ async def dispatch(args: argparse.Namespace) -> None:
                 if args.provider in (None, p.name):
                     await gateway.health.clear(p)
                     print(f"{p.name}: unblocked")
+            await get_admin_service().log_cli("unblock", args.provider or "all providers", "from the CLI")
         for row in await get_health_service().providers():
             print(f"{row.provider:<11} {row.model:<38} {row.state:<8} {row.message}")
+        if args.llm_command == "status":
+            print("\nrate limits (config.DEFAULT_RATE_LIMITS + RATE_LIMITS; shared by every process):")
+            for name, rate in sorted(get_rate_limiter().rates.items()):
+                print(f"  {name:<22} {rate.text:<18} (at most {rate.per_minute_at_most:.0f} in any minute)")
+            print("\nbudgets today (UTC, from llm_calls; checked before every call):")
+            for line in await get_daily_budget().status():
+                print(f"  {line}")
     elif args.command == "ask":
         result = await get_llm_gateway().complete(
             [{"role": "user", "content": " ".join(args.question)}], purpose="cli_ask")
@@ -292,8 +327,82 @@ async def dispatch(args: argparse.Namespace) -> None:
         await run_jobs(args, await get_current_user_id())
     elif args.command == "users":
         await run_users(args)
+    elif args.command == "admin":
+        await run_admin(args)
     elif args.command == "oauth":
         await run_oauth(args)
+    elif args.command == "storage":
+        await run_storage(args)
+
+
+async def run_storage(args: argparse.Namespace) -> None:
+    settings = get_settings()
+    if args.storage_command == "check":
+        where = (f"s3 bucket {settings.s3_bucket} at {settings.s3_endpoint_url or 'AWS'}"
+                 if settings.storage_backend == "s3" else f"local folder {settings.files_dir}")
+        print(f"storage: {where}")
+        data = f"tracer storage check {uuid.uuid4()}".encode()
+        key = make_key(sha256_of(data), "txt")      # a unique key: never one of the real files
+        try:
+            storage = get_file_storage()            # RuntimeError if an S3_* setting is missing
+            await storage.save(key, data)
+            same = await storage.read(key) == data
+            await storage.delete(key)
+            gone = not await storage.exists(key)
+        except (OSError, RuntimeError) as e:
+            sys.exit(f"FAILED: {e}")
+        print(f"save ok · read back {'same bytes' if same else 'DIFFERENT bytes'} · delete "
+              f"{'ok' if gone else 'FAILED (still there)'}")
+        if not (same and gone):
+            sys.exit(1)
+    elif args.storage_command == "copy":
+        if not settings.s3_bucket:
+            sys.exit("error: set S3_BUCKET (and the other S3_* settings) in .env first")
+        source = get_local_file_storage()
+        try:
+            target = S3FileStorage(get_s3_client(), settings.s3_bucket)
+        except RuntimeError as e:
+            sys.exit(f"error: {e}")
+        print(f"copying {source.root} -> bucket {settings.s3_bucket}{' (dry run)' if args.dry_run else ''}")
+        report = await copy_files(source, target, dry_run=args.dry_run)
+        verb = "would copy" if args.dry_run else "copied"
+        print(f"{verb} {len(report.copied)} files ({report.copied_bytes / 1e6:.1f} MB) · "
+              f"{report.already_there} already in the bucket · {len(report.failed)} failed")
+        for key, error in report.failed[:20]:
+            print(f"  failed {key}: {error[:160]}")
+        if report.failed:
+            sys.exit("some files were not copied: run the command again (it only copies what is missing)")
+        if not args.dry_run and settings.storage_backend != "s3":
+            print("all files are in the bucket: set STORAGE_BACKEND=s3 in .env and restart the API and workers")
+    elif args.storage_command == "cors":
+        await run_storage_cors(args, settings)
+
+
+async def run_storage_cors(args: argparse.Namespace, settings) -> None:
+    """Show the bucket's CORS rules, or (--set) replace them with the one rule direct PDF links need."""
+    if not settings.s3_bucket:
+        sys.exit("error: set S3_BUCKET (and the other S3_* settings) in .env first")
+    try:
+        client = get_s3_client()
+        if args.set:
+            rule = pdf_cors_rule([settings.web_base_url, *args.origin])
+            await asyncio.to_thread(client.put_bucket_cors, Bucket=settings.s3_bucket,
+                                    CORSConfiguration={"CORSRules": [rule]})
+            print(f"set: pages on {', '.join(rule['AllowedOrigins'])} may read files of {settings.s3_bucket}")
+        rules = (await asyncio.to_thread(client.get_bucket_cors, Bucket=settings.s3_bucket)).get("CORSRules", [])
+    except ValueError as e:
+        sys.exit(f"error: {e}")
+    except Exception as e:                            # botocore errors: no such rules, no permission, network
+        code = str(getattr(e, "response", {}).get("Error", {}).get("Code", ""))
+        if code.lower() == "nosuchcorsconfiguration":          # AWS: ...CORS...; Backblaze B2: ...Cors...
+            rules = []
+        else:
+            sys.exit(f"FAILED: {type(e).__name__}: {e}")
+    if not rules:
+        print(f"bucket {settings.s3_bucket}: no CORS rules (browsers can't load its files directly)")
+    for rule in rules:
+        print(f"origins {rule.get('AllowedOrigins')} · methods {rule.get('AllowedMethods')} · "
+              f"headers {rule.get('AllowedHeaders', [])} · exposed {rule.get('ExposeHeaders', [])}")
 
 
 async def run_reindex() -> None:
@@ -380,6 +489,12 @@ async def run_jobs(args: argparse.Namespace, user_id: int) -> None:
 
 
 async def run_users(args: argparse.Namespace) -> None:
+    if args.users_command == "list":
+        for u in await get_admin_service().users():
+            flags = ", ".join(f for f, on in (("LOCKED", not u.is_active), ("password", u.has_password),
+                                             ("google", u.has_google)) if on)
+            print(f"{u.id:>4}  {u.email:<40} {flags or '-':<24} {u.jobs:>4} jobs  {u.tokens_today:>9,} tokens today")
+        return
     auth = get_auth_service()
     if args.users_command == "set-password":
         await get_current_user_id()                       # makes sure the default local user exists
@@ -394,6 +509,35 @@ async def run_users(args: argparse.Namespace) -> None:
             user = await auth.set_password(args.email, password)     # also ends all the user's sessions
             print(f"password set for user {user.id} <{user.email}>; their existing sessions were logged out")
     except (ConflictError, ForbiddenError, InvalidInputError) as e:
+        sys.exit(f"error: {e}")
+
+
+async def run_admin(args: argparse.Namespace) -> None:
+    """Admin accounts (11 Dec 2026): separate from the research users, made only here. They log in at /admin/login."""
+    auth, log = get_admin_auth_service(), get_admin_service().log_cli
+    try:
+        if args.admin_command == "list":
+            for me, active in await auth.list():
+                last = f"last login {me.last_login_at:%Y-%m-%d %H:%M} UTC" if me.last_login_at else "never logged in"
+                print(f"{me.id:>4}  {me.email:<40} {'active' if active else 'DISABLED':<9} {last}")
+            return
+        if args.admin_command in ("disable", "enable"):
+            me = await auth.set_active(args.email, args.admin_command == "enable")
+            await log(f"admin_{args.admin_command}", me.email, "from the CLI")
+            print(f"admin <{me.email}> {args.admin_command}d")
+            return
+        password = getpass.getpass("admin password (10+ characters): ")
+        if getpass.getpass("again: ") != password:
+            sys.exit("error: the passwords differ")
+        if args.admin_command == "create":
+            me = await auth.create(args.email, password)
+            await log("admin_create", me.email, "from the CLI")
+            print(f"admin <{me.email}> created: log in at /admin/login")
+        else:
+            me = await auth.set_password(args.email, password)
+            await log("admin_set_password", me.email, "from the CLI")
+            print(f"password set for admin <{me.email}>; their admin sessions were logged out")
+    except (ConflictError, InvalidInputError, NotFoundError) as e:
         sys.exit(f"error: {e}")
 
 

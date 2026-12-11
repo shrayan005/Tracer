@@ -2271,6 +2271,7 @@
      "documents"
     ],
     "summary": "Get Pdf",
+    "description": "Access is checked first; the file itself is touched only when needed, cheapest answer first:\n304 (the browser has these bytes: the ETag is the sha256) -> 307 to a signed bucket link -> the bytes.",
     "operationId": "get_pdf_api_documents__document_id__pdf_get",
     "parameters": [
      {
@@ -2283,6 +2284,18 @@
        "minimum": 1,
        "title": "Document Id"
       }
+     },
+     {
+      "name": "download",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "boolean",
+       "description": "save it as a file instead of showing it",
+       "default": false,
+       "title": "Download"
+      },
+      "description": "save it as a file instead of showing it"
      }
     ],
     "responses": {
@@ -2302,6 +2315,9 @@
      },
      "304": {
       "description": "not modified (If-None-Match matched the ETag)"
+     },
+     "307": {
+      "description": "fetch it from Location: a short-lived signed link to the file in the bucket"
      },
      "404": {
       "description": "no such document, not a PDF, or not yours to open"
@@ -2502,10 +2518,1244 @@
      }
     }
    }
+  },
+  "/api/admin/auth/login": {
+   "post": {
+    "tags": [
+     "admin"
+    ],
+    "summary": "Login",
+    "description": "401 \"wrong email or password\" for every failure; 429 + Retry-After after too many attempts.",
+    "operationId": "login_api_admin_auth_login_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/AdminCredentials"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/AdminMe"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/admin/auth/logout": {
+   "post": {
+    "tags": [
+     "admin"
+    ],
+    "summary": "Logout",
+    "operationId": "logout_api_admin_auth_logout_post",
+    "responses": {
+     "204": {
+      "description": "Successful Response"
+     }
+    }
+   }
+  },
+  "/api/admin/auth/me": {
+   "get": {
+    "tags": [
+     "admin"
+    ],
+    "summary": "Me",
+    "operationId": "me_api_admin_auth_me_get",
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/AdminMe"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/admin/overview": {
+   "get": {
+    "tags": [
+     "admin"
+    ],
+    "summary": "Overview",
+    "description": "Today (UTC): each LLM provider (ok or blocked), the daily budgets, spend per purpose, users and jobs.\nReads Redis and llm_calls only: no LLM call.",
+    "operationId": "overview_api_admin_overview_get",
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/AdminOverview"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/admin/usage": {
+   "get": {
+    "tags": [
+     "admin"
+    ],
+    "summary": "Usage",
+    "operationId": "usage_api_admin_usage_get",
+    "parameters": [
+     {
+      "name": "days",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "maximum": 90,
+       "minimum": 1,
+       "default": 14,
+       "title": "Days"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "array",
+         "items": {
+          "$ref": "#/components/schemas/DayUsage"
+         },
+         "title": "Response Usage Api Admin Usage Get"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/admin/spend": {
+   "get": {
+    "tags": [
+     "admin"
+    ],
+    "summary": "Spend",
+    "operationId": "spend_api_admin_spend_get",
+    "parameters": [
+     {
+      "name": "days",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "maximum": 90,
+       "minimum": 1,
+       "default": 1,
+       "title": "Days"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "array",
+         "items": {
+          "$ref": "#/components/schemas/PurposeSpend"
+         },
+         "title": "Response Spend Api Admin Spend Get"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/admin/costs": {
+   "get": {
+    "tags": [
+     "admin"
+    ],
+    "summary": "Costs",
+    "description": "What one action (a research run, a draft stage, an Ask question, ...) typically costs in tokens over the\nlast `days` UTC days, and where a research run's tokens go. Reads llm_calls and jobs only.",
+    "operationId": "costs_api_admin_costs_get",
+    "parameters": [
+     {
+      "name": "days",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "maximum": 90,
+       "minimum": 1,
+       "default": 30,
+       "title": "Days"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ActionCosts"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/admin/llm/unblock": {
+   "post": {
+    "tags": [
+     "admin"
+    ],
+    "summary": "Unblock",
+    "description": "409 if the circuit breaker is off; 404 for an unknown provider. Answers with every provider's new state.",
+    "operationId": "unblock_api_admin_llm_unblock_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/UnblockRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/ProviderStatus"
+         },
+         "type": "array",
+         "title": "Response Unblock Api Admin Llm Unblock Post"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/admin/users": {
+   "get": {
+    "tags": [
+     "admin"
+    ],
+    "summary": "Users",
+    "operationId": "users_api_admin_users_get",
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/AdminUser"
+         },
+         "type": "array",
+         "title": "Response Users Api Admin Users Get"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/admin/users/{user_id}": {
+   "get": {
+    "tags": [
+     "admin"
+    ],
+    "summary": "User Detail",
+    "operationId": "user_detail_api_admin_users__user_id__get",
+    "parameters": [
+     {
+      "name": "user_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "title": "User Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/AdminUserDetail"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   },
+   "patch": {
+    "tags": [
+     "admin"
+    ],
+    "summary": "Update User",
+    "description": "Locking stops the user's sessions, API calls and MCP apps at once.",
+    "operationId": "update_user_api_admin_users__user_id__patch",
+    "parameters": [
+     {
+      "name": "user_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "title": "User Id"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/AdminUserUpdate"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/AdminUser"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/admin/users/{user_id}/logout": {
+   "post": {
+    "tags": [
+     "admin"
+    ],
+    "summary": "End Sessions",
+    "operationId": "end_sessions_api_admin_users__user_id__logout_post",
+    "parameters": [
+     {
+      "name": "user_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "title": "User Id"
+      }
+     }
+    ],
+    "responses": {
+     "204": {
+      "description": "Successful Response"
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/admin/users/{user_id}/apps/{client_id}": {
+   "delete": {
+    "tags": [
+     "admin"
+    ],
+    "summary": "Disconnect App",
+    "description": "404 if that app isn't connected to this user.",
+    "operationId": "disconnect_app_api_admin_users__user_id__apps__client_id__delete",
+    "parameters": [
+     {
+      "name": "user_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "title": "User Id"
+      }
+     },
+     {
+      "name": "client_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "maxLength": 64,
+       "title": "Client Id"
+      }
+     }
+    ],
+    "responses": {
+     "204": {
+      "description": "Successful Response"
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/admin/jobs": {
+   "get": {
+    "tags": [
+     "admin"
+    ],
+    "summary": "Jobs",
+    "operationId": "jobs_api_admin_jobs_get",
+    "parameters": [
+     {
+      "name": "status",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "enum": [
+          "queued",
+          "running",
+          "done",
+          "failed"
+         ],
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Status"
+      }
+     },
+     {
+      "name": "user_id",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "User Id"
+      }
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "maximum": 200,
+       "minimum": 1,
+       "default": 50,
+       "title": "Limit"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "array",
+         "items": {
+          "$ref": "#/components/schemas/AdminJob"
+         },
+         "title": "Response Jobs Api Admin Jobs Get"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/admin/jobs/{job_id}/timeline": {
+   "get": {
+    "tags": [
+     "admin"
+    ],
+    "summary": "Job Timeline",
+    "operationId": "job_timeline_api_admin_jobs__job_id__timeline_get",
+    "parameters": [
+     {
+      "name": "job_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "title": "Job Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/JobTimeline"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/admin/jobs/{job_id}/retry": {
+   "post": {
+    "tags": [
+     "admin"
+    ],
+    "summary": "Retry Job",
+    "description": "409 unless the job failed (or the owner already has a research running); 429 if the owner's budget is used.",
+    "operationId": "retry_job_api_admin_jobs__job_id__retry_post",
+    "parameters": [
+     {
+      "name": "job_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "title": "Job Id"
+      }
+     }
+    ],
+    "responses": {
+     "202": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/AdminJob"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/admin/actions": {
+   "get": {
+    "tags": [
+     "admin"
+    ],
+    "summary": "Actions",
+    "operationId": "actions_api_admin_actions_get",
+    "parameters": [
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "maximum": 500,
+       "minimum": 1,
+       "default": 100,
+       "title": "Limit"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "array",
+         "items": {
+          "$ref": "#/components/schemas/AdminActionInfo"
+         },
+         "title": "Response Actions Api Admin Actions Get"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
   }
  },
  "components": {
   "schemas": {
+   "ActionCost": {
+    "properties": {
+     "action": {
+      "type": "string",
+      "title": "Action"
+     },
+     "label": {
+      "type": "string",
+      "title": "Label"
+     },
+     "count": {
+      "type": "integer",
+      "title": "Count"
+     },
+     "median_tokens": {
+      "type": "integer",
+      "title": "Median Tokens"
+     },
+     "low_tokens": {
+      "type": "integer",
+      "title": "Low Tokens"
+     },
+     "high_tokens": {
+      "type": "integer",
+      "title": "High Tokens"
+     },
+     "median_calls": {
+      "type": "number",
+      "title": "Median Calls"
+     },
+     "failed_share": {
+      "type": "number",
+      "title": "Failed Share"
+     },
+     "estimated": {
+      "type": "boolean",
+      "title": "Estimated",
+      "default": false
+     }
+    },
+    "type": "object",
+    "required": [
+     "action",
+     "label",
+     "count",
+     "median_tokens",
+     "low_tokens",
+     "high_tokens",
+     "median_calls",
+     "failed_share"
+    ],
+    "title": "ActionCost",
+    "description": "What ONE action typically costs in LLM tokens over a period: a research run, a draft stage, an Ask question.\nTypical = the median (one huge run doesn't move it); low/high = the 10th and 90th percentile."
+   },
+   "ActionCosts": {
+    "properties": {
+     "days": {
+      "type": "integer",
+      "title": "Days"
+     },
+     "actions": {
+      "items": {
+       "$ref": "#/components/schemas/ActionCost"
+      },
+      "type": "array",
+      "title": "Actions"
+     },
+     "research_runs": {
+      "type": "integer",
+      "title": "Research Runs"
+     },
+     "research_steps": {
+      "items": {
+       "$ref": "#/components/schemas/StepShare"
+      },
+      "type": "array",
+      "title": "Research Steps"
+     }
+    },
+    "type": "object",
+    "required": [
+     "days",
+     "actions",
+     "research_runs",
+     "research_steps"
+    ],
+    "title": "ActionCosts",
+    "description": "The admin's \"what does one action cost\" view (11 Dec 2026): for a feel of what users' work spends."
+   },
+   "AdminActionInfo": {
+    "properties": {
+     "id": {
+      "type": "integer",
+      "title": "Id"
+     },
+     "created_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Created At"
+     },
+     "admin_email": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Admin Email"
+     },
+     "action": {
+      "type": "string",
+      "title": "Action"
+     },
+     "target": {
+      "type": "string",
+      "title": "Target"
+     },
+     "detail": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Detail"
+     }
+    },
+    "type": "object",
+    "required": [
+     "id",
+     "created_at",
+     "action",
+     "target"
+    ],
+    "title": "AdminActionInfo",
+    "description": "One line of the admin log."
+   },
+   "AdminCredentials": {
+    "properties": {
+     "email": {
+      "type": "string",
+      "maxLength": 320,
+      "title": "Email"
+     },
+     "password": {
+      "type": "string",
+      "maxLength": 128,
+      "title": "Password"
+     }
+    },
+    "type": "object",
+    "required": [
+     "email",
+     "password"
+    ],
+    "title": "AdminCredentials"
+   },
+   "AdminJob": {
+    "properties": {
+     "id": {
+      "type": "integer",
+      "title": "Id"
+     },
+     "kind": {
+      "type": "string",
+      "enum": [
+       "research",
+       "analyze",
+       "index",
+       "upload",
+       "draft",
+       "ideas"
+      ],
+      "title": "Kind"
+     },
+     "params": {
+      "additionalProperties": true,
+      "type": "object",
+      "title": "Params"
+     },
+     "status": {
+      "type": "string",
+      "enum": [
+       "queued",
+       "running",
+       "done",
+       "failed"
+      ],
+      "title": "Status"
+     },
+     "progress": {
+      "items": {
+       "$ref": "#/components/schemas/JobProgress"
+      },
+      "type": "array",
+      "title": "Progress"
+     },
+     "topic_id": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Topic Id"
+     },
+     "error": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Error"
+     },
+     "retry_of": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Retry Of"
+     },
+     "created_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Created At"
+     },
+     "started_at": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "date-time"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Started At"
+     },
+     "finished_at": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "date-time"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Finished At"
+     },
+     "tokens": {
+      "type": "integer",
+      "title": "Tokens",
+      "default": 0
+     },
+     "cost_usd": {
+      "type": "number",
+      "title": "Cost Usd",
+      "default": 0.0
+     },
+     "user_id": {
+      "type": "integer",
+      "title": "User Id"
+     },
+     "user_email": {
+      "type": "string",
+      "title": "User Email"
+     }
+    },
+    "type": "object",
+    "required": [
+     "id",
+     "kind",
+     "params",
+     "status",
+     "created_at",
+     "user_id",
+     "user_email"
+    ],
+    "title": "AdminJob",
+    "description": "A job of any user: a JobInfo plus whose it is."
+   },
+   "AdminMe": {
+    "properties": {
+     "id": {
+      "type": "integer",
+      "title": "Id"
+     },
+     "email": {
+      "type": "string",
+      "title": "Email"
+     },
+     "created_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Created At"
+     },
+     "last_login_at": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "date-time"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Last Login At"
+     }
+    },
+    "type": "object",
+    "required": [
+     "id",
+     "email",
+     "created_at"
+    ],
+    "title": "AdminMe",
+    "description": "The logged-in admin (an admin account, never a research user)."
+   },
+   "AdminOverview": {
+    "properties": {
+     "providers": {
+      "items": {
+       "$ref": "#/components/schemas/ProviderStatus"
+      },
+      "type": "array",
+      "title": "Providers"
+     },
+     "budgets": {
+      "items": {
+       "$ref": "#/components/schemas/Budget"
+      },
+      "type": "array",
+      "title": "Budgets"
+     },
+     "spend": {
+      "items": {
+       "$ref": "#/components/schemas/PurposeSpend"
+      },
+      "type": "array",
+      "title": "Spend"
+     },
+     "resets_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Resets At"
+     },
+     "users": {
+      "type": "integer",
+      "title": "Users"
+     },
+     "active_jobs": {
+      "type": "integer",
+      "title": "Active Jobs"
+     },
+     "failed_jobs_today": {
+      "type": "integer",
+      "title": "Failed Jobs Today"
+     },
+     "registration_open": {
+      "type": "boolean",
+      "title": "Registration Open"
+     }
+    },
+    "type": "object",
+    "required": [
+     "providers",
+     "budgets",
+     "spend",
+     "resets_at",
+     "users",
+     "active_jobs",
+     "failed_jobs_today",
+     "registration_open"
+    ],
+    "title": "AdminOverview",
+    "description": "The LLM side of the whole app, today (UTC): providers, budgets, spend per purpose, and how many users and\njobs. Reads Redis and one day of llm_calls: no LLM call."
+   },
+   "AdminUser": {
+    "properties": {
+     "id": {
+      "type": "integer",
+      "title": "Id"
+     },
+     "email": {
+      "type": "string",
+      "title": "Email"
+     },
+     "display_name": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Display Name"
+     },
+     "created_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Created At"
+     },
+     "is_active": {
+      "type": "boolean",
+      "title": "Is Active"
+     },
+     "has_password": {
+      "type": "boolean",
+      "title": "Has Password"
+     },
+     "has_google": {
+      "type": "boolean",
+      "title": "Has Google"
+     },
+     "tokens_today": {
+      "type": "integer",
+      "title": "Tokens Today"
+     },
+     "cost_today_usd": {
+      "type": "number",
+      "title": "Cost Today Usd"
+     },
+     "jobs": {
+      "type": "integer",
+      "title": "Jobs"
+     },
+     "last_job_at": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "date-time"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Last Job At"
+     }
+    },
+    "type": "object",
+    "required": [
+     "id",
+     "email",
+     "created_at",
+     "is_active",
+     "has_password",
+     "has_google",
+     "tokens_today",
+     "cost_today_usd",
+     "jobs"
+    ],
+    "title": "AdminUser",
+    "description": "One account, with what it used today (UTC). Never the password hash: only whether there is one."
+   },
+   "AdminUserDetail": {
+    "properties": {
+     "user": {
+      "$ref": "#/components/schemas/AdminUser"
+     },
+     "jobs": {
+      "items": {
+       "$ref": "#/components/schemas/AdminJob"
+      },
+      "type": "array",
+      "title": "Jobs"
+     },
+     "apps": {
+      "items": {
+       "$ref": "#/components/schemas/ConnectedApp"
+      },
+      "type": "array",
+      "title": "Apps"
+     },
+     "providers": {
+      "items": {
+       "$ref": "#/components/schemas/ProviderUsage"
+      },
+      "type": "array",
+      "title": "Providers"
+     },
+     "daily_budget": {
+      "type": "integer",
+      "title": "Daily Budget"
+     }
+    },
+    "type": "object",
+    "required": [
+     "user",
+     "jobs",
+     "apps",
+     "providers",
+     "daily_budget"
+    ],
+    "title": "AdminUserDetail",
+    "description": "One user's page: the account, their latest jobs, the MCP apps that can act as them, and today's providers."
+   },
+   "AdminUserUpdate": {
+    "properties": {
+     "is_active": {
+      "type": "boolean",
+      "title": "Is Active"
+     }
+    },
+    "type": "object",
+    "required": [
+     "is_active"
+    ],
+    "title": "AdminUserUpdate",
+    "description": "PATCH /api/admin/users/{id}: lock (false) or unlock (true) the account."
+   },
    "AgentStepInfo": {
     "properties": {
      "n": {
@@ -2859,6 +4109,47 @@
     ],
     "title": "AuthProviders",
     "description": "What the login page may offer: the Google button only when Google login is set up (9 Dec 2026)."
+   },
+   "Budget": {
+    "properties": {
+     "name": {
+      "type": "string",
+      "title": "Name"
+     },
+     "unit": {
+      "type": "string",
+      "title": "Unit"
+     },
+     "used": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Used"
+     },
+     "limit": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Limit"
+     }
+    },
+    "type": "object",
+    "required": [
+     "name",
+     "unit"
+    ],
+    "title": "Budget",
+    "description": "One daily budget (UTC day, counted from llm_calls): what is used, and the limit (None = no limit)."
    },
    "ChallengeOnly": {
     "properties": {
@@ -3370,6 +4661,46 @@
      "password"
     ],
     "title": "Credentials"
+   },
+   "DayUsage": {
+    "properties": {
+     "day": {
+      "type": "string",
+      "format": "date",
+      "title": "Day"
+     },
+     "provider": {
+      "type": "string",
+      "title": "Provider"
+     },
+     "calls": {
+      "type": "integer",
+      "title": "Calls"
+     },
+     "failed": {
+      "type": "integer",
+      "title": "Failed"
+     },
+     "tokens": {
+      "type": "integer",
+      "title": "Tokens"
+     },
+     "cost_usd": {
+      "type": "number",
+      "title": "Cost Usd"
+     }
+    },
+    "type": "object",
+    "required": [
+     "day",
+     "provider",
+     "calls",
+     "failed",
+     "tokens",
+     "cost_usd"
+    ],
+    "title": "DayUsage",
+    "description": "One UTC day of LLM calls on one provider: for the usage chart."
    },
    "DocumentInfo": {
     "properties": {
@@ -5324,6 +6655,45 @@
     "title": "ProviderUsage",
     "description": "One LLM provider's share of a user's calls today: which provider did the work, and which one fails."
    },
+   "PurposeSpend": {
+    "properties": {
+     "purpose": {
+      "type": "string",
+      "title": "Purpose"
+     },
+     "provider": {
+      "type": "string",
+      "title": "Provider"
+     },
+     "calls": {
+      "type": "integer",
+      "title": "Calls"
+     },
+     "failed": {
+      "type": "integer",
+      "title": "Failed"
+     },
+     "tokens": {
+      "type": "integer",
+      "title": "Tokens"
+     },
+     "cost_usd": {
+      "type": "number",
+      "title": "Cost Usd"
+     }
+    },
+    "type": "object",
+    "required": [
+     "purpose",
+     "provider",
+     "calls",
+     "failed",
+     "tokens",
+     "cost_usd"
+    ],
+    "title": "PurposeSpend",
+    "description": "Today's calls of one purpose on one provider (plan, screen, ask, embed, ...)."
+   },
    "Readiness": {
     "properties": {
      "papers": {
@@ -6089,6 +7459,35 @@
     "title": "SimilarWork",
     "description": "A published paper that looks like the proposed study (found by search, scored by a local cross-encoder)."
    },
+   "StepShare": {
+    "properties": {
+     "step": {
+      "type": "string",
+      "title": "Step"
+     },
+     "tokens": {
+      "type": "integer",
+      "title": "Tokens"
+     },
+     "calls": {
+      "type": "number",
+      "title": "Calls"
+     },
+     "share": {
+      "type": "number",
+      "title": "Share"
+     }
+    },
+    "type": "object",
+    "required": [
+     "step",
+     "tokens",
+     "calls",
+     "share"
+    ],
+    "title": "StepShare",
+    "description": "One step of an average research run (plan, screen, read, ...): its tokens and calls per run."
+   },
    "SummarizedPaper": {
     "properties": {
      "summary": {
@@ -6421,6 +7820,23 @@
     ],
     "title": "TrustAssessment",
     "description": "How much to trust a paper as evidence: a level, a label, and the reasons (never a mystery number)."
+   },
+   "UnblockRequest": {
+    "properties": {
+     "provider": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Provider"
+     }
+    },
+    "type": "object",
+    "title": "UnblockRequest"
    },
    "UploadInfo": {
     "properties": {

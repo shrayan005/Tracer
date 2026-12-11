@@ -275,6 +275,7 @@ class ResearchService:
             with span("save results", kind="stage"):
                 async with self.unit_of_work() as session:        # all results saved together, or nothing
                     topics = TopicRepository(session)
+                    await topics.load_links(found.topic_id)       # one query; the saves below then need none
                     for i, s in screenings.items():
                         await topics.save_screening(found.topic_id, paper_ids[i], relevance=s.relevance,
                                                     reason=s.reason, study_type=s.study_type)

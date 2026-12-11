@@ -32,7 +32,7 @@ from app.integrations.sources.base import SourceClient
 from app.integrations.sources.core import CoreClient
 from app.integrations.sources.core import auth_headers as core_auth_headers
 from app.integrations.sources.europepmc import EuropePmcClient
-from app.integrations.sources.ncbi_pmc import MIN_INTERVAL_S, MIN_INTERVAL_WITH_KEY_S, NcbiPmcClient, NcbiRateLimit
+from app.integrations.sources.ncbi_pmc import NcbiPmcClient
 from app.integrations.sources.pubmed import PubMedClient
 from app.integrations.sources.openalex import OpenAlexClient
 from app.integrations.sources.semantic_scholar import SemanticScholarClient
@@ -43,14 +43,19 @@ from app.integrations.embeddings.cached import CachedEmbedder, shared_memory
 from app.integrations.embeddings.gemini import Embedder, GeminiEmbedder
 from app.integrations.embeddings.local import LocalEmbedder, LocalReranker
 from app.integrations.llm.health import ProviderHealth
+from app.integrations.limits.budget import DailyBudget, DaySpend
+from app.integrations.limits.http import source_rate_hook
+from app.integrations.limits.rate_limiter import RateLimiter, RedisStore, parse_rates
 from app.integrations.extraction.ocr import OcrMyPdf, find_ocr
 from app.integrations.locate_cache import LocateCache
 from app.integrations.miss_cache import MissCache
-from app.integrations.storage.file_storage import FileStorage, LocalFileStorage
+from app.integrations.storage.file_storage import FileStorage, LocalFileStorage, S3FileStorage
 from app.repositories.llm_call_repository import LlmCallRepository
 from app.repositories.models import EMBEDDING_DIMENSIONS
 from app.repositories.session import get_engine, get_session_factory, session_scope
 from app.repositories.user_repository import UserRepository
+from app.services.admin_auth import AdminAuthService, AdminAuthSettings
+from app.services.admin_service import AdminService
 from app.services.abstract_service import NO_ABSTRACT_KEY, NO_EXTRA_KEY, NO_PMID_KEY, AbstractFiller
 from app.services.analysis_service import AnalysisService
 from app.services.ask_service import AskPassages, AskService
@@ -106,6 +111,27 @@ def get_events_redis() -> aioredis.Redis:
     return aioredis.Redis.from_url(get_settings().redis_url, socket_connect_timeout=3, health_check_interval=30)
 
 
+@lru_cache
+def get_rate_limiter() -> RateLimiter:
+    """Every rate limit of the app (limits/rate_limiter.py): one token bucket per name, in Redis so the API and both
+    workers share one count; this process's memory while Redis is down. The table: config.DEFAULT_RATE_LIMITS."""
+    return RateLimiter(parse_rates(get_settings().rate_table()), RedisStore(get_redis()))
+
+
+async def spend_today(since) -> DaySpend:
+    async with session_scope() as session:
+        return DaySpend.from_rows(await LlmCallRepository(session).spend_since(since))
+
+
+@lru_cache
+def get_daily_budget() -> DailyBudget:
+    """The daily budgets (limits/budget.py), checked before every LLM call: tokens (global, per user) and dollars
+    per provider (paid keys)."""
+    s = get_settings()
+    return DailyBudget(spend_today, global_tokens=s.global_daily_token_budget, user_tokens=s.daily_token_budget,
+                       provider_usd=s.llm_daily_usd_budgets, cache_s=s.budget_cache_seconds)
+
+
 async def save_llm_call(record: LlmCallRecord) -> None:
     """Usage sink: every LLM attempt goes into llm_calls, in its own short transaction."""
     async with session_scope() as session:
@@ -133,6 +159,7 @@ def get_judge_gateway() -> LlmGateway:
     # the judge waits for its one provider (no max wait), but a daily limit or a dead key still fails it at once
     return LlmGateway(providers, usage_sink=save_llm_call, max_retries=settings.judge_max_retries,
                       backoff_base_s=settings.llm_backoff_base_seconds, backoff_max_s=settings.llm_backoff_max_seconds,
+                      limiter=get_rate_limiter(), budget=get_daily_budget(),
                       **breaker_settings(settings, max_wait=False))
 
 
@@ -160,6 +187,7 @@ def get_llm_gateway() -> LlmGateway:
         routes=settings.llm_routes, switch_after_s=settings.llm_switch_after_seconds,
         wait_for=settings.llm_wait_for,
         trace_purposes=set(settings.llm_trace_purposes), trace_max_chars=settings.llm_trace_max_chars,
+        limiter=get_rate_limiter(), budget=get_daily_budget(),
         **breaker_settings(settings),
     )
 
@@ -172,8 +200,10 @@ def get_health_service() -> HealthService:
 
 @lru_cache
 def get_http_client() -> httpx.AsyncClient:
-    """ONE shared HTTP connection pool for all academic sources (closed in close_resources)."""
-    return httpx.AsyncClient(follow_redirects=True, limits=httpx.Limits(max_connections=20))
+    """ONE shared HTTP connection pool for all academic sources (closed in close_resources). Its request hook waits
+    for each source's rate limit (limits/http.py): every source client is limited here, none limits itself."""
+    return httpx.AsyncClient(follow_redirects=True, limits=httpx.Limits(max_connections=20),
+                             event_hooks={"request": [source_rate_hook(get_rate_limiter())]})
 
 
 KNOWN_SOURCES = ("openalex", "europepmc", "arxiv", "semantic_scholar", "pubmed")
@@ -200,7 +230,7 @@ def get_source_clients() -> dict[str, SourceClient]:
     if "europepmc" in enabled:
         clients["europepmc"] = EuropePmcClient(http, timeout=timeout)
     if "pubmed" in enabled:                  # off by default: measured, it did not help (config.py, snowball)
-        clients["pubmed"] = PubMedClient(http, timeout=timeout, api_key=settings.ncbi_api_key, limiter=get_ncbi_limit())
+        clients["pubmed"] = PubMedClient(http, timeout=timeout, api_key=settings.ncbi_api_key)
     if "arxiv" in enabled:
         clients["arxiv"] = ArxivClient(http, timeout=timeout)
     if "semantic_scholar" in enabled:
@@ -213,21 +243,13 @@ def get_source_clients() -> dict[str, SourceClient]:
     return clients
 
 
-@lru_cache
-def get_ncbi_limit() -> NcbiRateLimit:
-    """ONE rate limit for every NCBI client (PMC full texts, PubMed abstracts): NCBI counts requests per caller."""
-    key = get_settings().ncbi_api_key
-    return NcbiRateLimit(MIN_INTERVAL_WITH_KEY_S if key else MIN_INTERVAL_S)
-
-
 def get_abstract_filler(store: bool = True) -> AbstractFiller | None:
     """Missing abstracts from PubMed after the prefilter (None when PUBMED_ABSTRACTS_ENABLED=false).
     store=False (evals): nothing read from or saved in the papers table, as for a brand-new topic."""
     s = get_settings()
     if not s.pubmed_abstracts_enabled:
         return None
-    pubmed = PubMedClient(get_http_client(), timeout=s.pubmed_timeout_seconds, api_key=s.ncbi_api_key,
-                          limiter=get_ncbi_limit())
+    pubmed = PubMedClient(get_http_client(), timeout=s.pubmed_timeout_seconds, api_key=s.ncbi_api_key)
     ttl = int(s.pubmed_miss_ttl_days * 24 * 3600)
     extra = None
     if s.semantic_scholar_abstracts:
@@ -262,8 +284,8 @@ def get_citation_chaser() -> CitationChaser | None:
     openalex = get_source_clients().get("openalex")
     if not s.snowball_enabled or openalex is None:
         return None
-    pubmed = PubMedClient(get_http_client(), timeout=s.pubmed_timeout_seconds, api_key=s.ncbi_api_key,
-                          limiter=get_ncbi_limit()) if s.snowball_similar > 0 else None
+    pubmed = (PubMedClient(get_http_client(), timeout=s.pubmed_timeout_seconds, api_key=s.ncbi_api_key)
+              if s.snowball_similar > 0 else None)
     return CitationChaser(openalex, seeds=s.snowball_seeds, seed_reviews=s.snowball_seed_reviews,
                           max_references=s.snowball_max_references, citing=s.snowball_citing,
                           pubmed=pubmed, similar=s.snowball_similar,
@@ -335,7 +357,8 @@ def get_api_embedder(provider: str | None = None) -> Embedder:
     if not s.gemini_api_key:
         raise RuntimeError("questions over papers need GEMINI_API_KEY (Gemini embeddings)")
     return GeminiEmbedder(get_http_client(), s.gemini_api_key, model=s.embedding_model,
-                          dimensions=EMBEDDING_DIMENSIONS, usage_sink=save_llm_call)
+                          dimensions=EMBEDDING_DIMENSIONS, usage_sink=save_llm_call, limiter=get_rate_limiter(),
+                          budget=get_daily_budget(), price_per_m=s.gemini_embed_price_per_m)
 
 
 def get_embedder(provider: str | None = None) -> Embedder:
@@ -410,7 +433,7 @@ def get_fulltext_finder() -> FullTextFinder:
     timeout = settings.fulltext_lookup_timeout_seconds
     unpaywall = UnpaywallClient(http, settings.unpaywall_email, timeout=timeout) if settings.unpaywall_email else None
     europepmc = EuropePmcClient(http, timeout=timeout) if settings.europepmc_fulltext else None
-    ncbi = NcbiPmcClient(http, timeout=timeout, limiter=get_ncbi_limit()) if settings.ncbi_pmc_fulltext else None
+    ncbi = NcbiPmcClient(http, timeout=timeout) if settings.ncbi_pmc_fulltext else None
     openalex = (OpenAlexClient(http, api_key=settings.openalex_api_key, timeout=timeout)
                 if settings.openalex_fulltext else None)
     core = CoreClient(http, settings.core_api_key, timeout=timeout) if settings.core_api_key else None
@@ -419,8 +442,42 @@ def get_fulltext_finder() -> FullTextFinder:
 
 
 def get_file_storage() -> FileStorage:
-    """Local folder now; an S3/MinIO class with the same 4 methods when deployed (only this line changes)."""
+    """Where original PDFs/XML live: a local folder, or an S3-compatible bucket (STORAGE_BACKEND=s3).
+    Services only see the 4 FileStorage methods, so nothing else changes when this switches."""
+    settings = get_settings()
+    if settings.storage_backend == "s3":
+        return S3FileStorage(get_s3_client(), settings.s3_bucket)
+    return LocalFileStorage(settings.files_dir)
+
+
+def get_local_file_storage() -> LocalFileStorage:
+    """The local folder even when STORAGE_BACKEND=s3: the source of `cli storage copy`."""
     return LocalFileStorage(get_settings().files_dir)
+
+
+@lru_cache
+def get_s3_client():
+    """One boto3 S3 client per process (building one is slow; a client is safe to share between threads)."""
+    import boto3                                  # imported here: only needed when STORAGE_BACKEND=s3
+    from botocore.config import Config
+
+    settings = get_settings()
+    missing = [name for name in ("s3_bucket", "s3_access_key_id", "s3_secret_access_key")
+               if not getattr(settings, name)]
+    if missing:
+        raise RuntimeError(f"STORAGE_BACKEND=s3 needs {', '.join(n.upper() for n in missing)} in .env")
+    config = Config(
+        # boto3 >= 1.36 adds new checksum headers to every upload; Backblaze B2 (and some other S3-compatible
+        # services) reject them, so they are only sent when an operation requires them
+        request_checksum_calculation="when_required", response_checksum_validation="when_required",
+        retries={"mode": "standard", "max_attempts": 3},   # retry throttling / 5xx a few times, then give up
+        connect_timeout=10, read_timeout=60,
+        max_pool_connections=20,                  # several downloads/jobs may use the bucket at once
+    )
+    return boto3.session.Session().client(
+        "s3", endpoint_url=settings.s3_endpoint_url, region_name=settings.s3_region,
+        aws_access_key_id=settings.s3_access_key_id, aws_secret_access_key=settings.s3_secret_access_key,
+        config=config)
 
 
 def get_fulltext_fetcher() -> FullTextFetcher:
@@ -457,7 +514,7 @@ def get_pdf_view_service() -> PdfViewService:
     """The citation viewer: serve a stored PDF, find a quote on its pages (cached in Redis)."""
     s = get_settings()
     return PdfViewService(session_scope, get_file_storage(), LocateCache(get_redis()),
-                          memory_mb=min(s.pdf_parse_memory_mb, 1024))
+                          memory_mb=min(s.pdf_parse_memory_mb, 1024), direct_link_seconds=s.pdf_direct_link_seconds)
 
 
 def get_upload_processor() -> UploadProcessor:
@@ -549,6 +606,7 @@ def get_auth_service() -> AuthService:
     return AuthService(session_scope, get_redis(), AuthSettings(
         session_days=s.session_days, max_failures_per_email=s.login_max_failures_per_email,
         max_failures_per_ip=s.login_max_failures_per_ip, failure_window_minutes=s.login_failure_window_minutes,
+        max_failures_per_email_all_ips=s.login_max_failures_per_email_all_ips,
         registration_open=s.registration_open, session_max_days=s.session_max_days,
         lock_base_seconds=s.login_lock_base_seconds, lock_max_minutes=s.login_lock_max_minutes,
         register_max_per_ip=s.register_max_per_ip_per_hour,
@@ -556,7 +614,7 @@ def get_auth_service() -> AuthService:
         code_max_tries=s.code_max_tries, code_resend_seconds=s.code_resend_seconds, code_max_sends=s.code_max_sends,
         reset_link_minutes=s.reset_link_minutes, reset_max_per_ip=s.reset_max_per_ip_per_hour,
         reset_max_per_email=s.reset_max_per_email_per_hour, web_base_url=s.web_base_url),
-        email=get_email_sender())
+        email=get_email_sender(), limiter=get_rate_limiter())
 
 
 def get_google_login_service() -> GoogleLoginService:
@@ -586,6 +644,33 @@ async def require_user_id(request: Request, auth: AuthService = Depends(get_auth
         raise AuthError("not logged in")
     await auth.get_user(user_id)         # still exists and active? (a locked or deleted user's sessions stop)
     return user_id
+
+
+
+# ---------- the admin panel (11 Dec 2026): separate admin accounts, own login ----------
+
+def get_admin_auth_service() -> AdminAuthService:
+    s = get_settings()
+    return AdminAuthService(session_scope, get_redis(), AdminAuthSettings(
+        idle_minutes=s.admin_idle_minutes, session_hours=s.admin_session_hours,
+        login_per_ip_per_hour=s.admin_login_per_ip_per_hour,
+        login_per_email_per_hour=s.admin_login_per_email_per_hour), limiter=get_rate_limiter())
+
+
+def get_admin_service() -> AdminService:
+    return AdminService(session_scope, auth=get_auth_service(), jobs=get_job_service(),
+                        health=get_health_service(), gateway=get_llm_gateway(), budget=get_daily_budget(),
+                        oauth=get_oauth_provider(), registration_open=get_settings().registration_open)
+
+
+async def require_admin_id(request: Request, auth: AdminAuthService = Depends(get_admin_auth_service)) -> int:
+    """WHO is calling an admin endpoint: the admin ACCOUNT of the admin cookie, or 401. A research user's session
+    is never enough (it is a different cookie and a different table). Every /api/admin route but login uses this."""
+    admin_id = await auth.admin_id_for(request.cookies.get(get_settings().admin_cookie_name))
+    if admin_id is None:
+        raise AuthError("admin login required")
+    await auth.me(admin_id)              # still exists and active? (a disabled admin's sessions stop at once)
+    return admin_id
 
 
 # ---------- background jobs (step 7.1) ----------

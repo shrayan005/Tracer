@@ -11,7 +11,7 @@ COMPOSE := $(DOCKER) compose -f docker-compose.yml -f deploy/docker-compose.prod
 s       ?=
 
 .DEFAULT_GOAL := help
-.PHONY: help check up update build stop start restart down ps logs health nginx cert-test user cli shell db backup prune
+.PHONY: help check up update build stop start restart down ps logs health nginx cert-test user admin cli shell db backup prune
 
 help: ## list the commands
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "} {printf "  make %-10s %s\n", $$1, $$2}'
@@ -80,6 +80,10 @@ cert-test: ## check that the certificate renews by itself
 user: ## create a login (asks for the password): make user EMAIL=someone@example.com
 	@test -n "$(EMAIL)" || { echo "usage: make user EMAIL=someone@example.com"; exit 1; }
 	$(COMPOSE) exec api python -m app.cli users add $(EMAIL)
+
+admin: ## create an admin for /admin, in THIS stack's database (asks for the password): make admin EMAIL=you@example.com
+	@test -n "$(EMAIL)" || { echo "usage: make admin EMAIL=you@example.com"; exit 1; }
+	$(COMPOSE) exec api python -m app.cli admin create $(EMAIL)
 
 cli: ## run the app's CLI: make cli args="llm status"
 	$(COMPOSE) exec api python -m app.cli $(args)

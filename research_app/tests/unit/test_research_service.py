@@ -80,6 +80,10 @@ class FakeTopicRepository:
     def __init__(self, session):
         pass
 
+    async def load_links(self, topic_id):
+        self.saved["links_loaded"] = topic_id
+        return 0
+
     async def save_screening(self, topic_id, paper_id, **kwargs):
         self.saved.setdefault("screening", {})[paper_id] = kwargs
 

@@ -947,7 +947,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Get Pdf */
+        /**
+         * Get Pdf
+         * @description Access is checked first; the file itself is touched only when needed, cheapest answer first:
+         *     304 (the browser has these bytes: the ETag is the sha256) -> 307 to a signed bucket link -> the bytes.
+         */
         get: operations["get_pdf_api_documents__document_id__pdf_get"];
         put?: never;
         post?: never;
@@ -1037,10 +1041,526 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/auth/login": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Login
+         * @description 401 "wrong email or password" for every failure; 429 + Retry-After after too many attempts.
+         */
+        post: operations["login_api_admin_auth_login_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/auth/logout": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Logout */
+        post: operations["logout_api_admin_auth_logout_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/auth/me": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Me */
+        get: operations["me_api_admin_auth_me_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/overview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Overview
+         * @description Today (UTC): each LLM provider (ok or blocked), the daily budgets, spend per purpose, users and jobs.
+         *     Reads Redis and llm_calls only: no LLM call.
+         */
+        get: operations["overview_api_admin_overview_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Usage */
+        get: operations["usage_api_admin_usage_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/spend": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Spend */
+        get: operations["spend_api_admin_spend_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/costs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Costs
+         * @description What one action (a research run, a draft stage, an Ask question, ...) typically costs in tokens over the
+         *     last `days` UTC days, and where a research run's tokens go. Reads llm_calls and jobs only.
+         */
+        get: operations["costs_api_admin_costs_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/llm/unblock": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Unblock
+         * @description 409 if the circuit breaker is off; 404 for an unknown provider. Answers with every provider's new state.
+         */
+        post: operations["unblock_api_admin_llm_unblock_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/users": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Users */
+        get: operations["users_api_admin_users_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/users/{user_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** User Detail */
+        get: operations["user_detail_api_admin_users__user_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Update User
+         * @description Locking stops the user's sessions, API calls and MCP apps at once.
+         */
+        patch: operations["update_user_api_admin_users__user_id__patch"];
+        trace?: never;
+    };
+    "/api/admin/users/{user_id}/logout": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** End Sessions */
+        post: operations["end_sessions_api_admin_users__user_id__logout_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/users/{user_id}/apps/{client_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Disconnect App
+         * @description 404 if that app isn't connected to this user.
+         */
+        delete: operations["disconnect_app_api_admin_users__user_id__apps__client_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/jobs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Jobs */
+        get: operations["jobs_api_admin_jobs_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/jobs/{job_id}/timeline": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Job Timeline */
+        get: operations["job_timeline_api_admin_jobs__job_id__timeline_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/jobs/{job_id}/retry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Retry Job
+         * @description 409 unless the job failed (or the owner already has a research running); 429 if the owner's budget is used.
+         */
+        post: operations["retry_job_api_admin_jobs__job_id__retry_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/actions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Actions */
+        get: operations["actions_api_admin_actions_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /**
+         * ActionCost
+         * @description What ONE action typically costs in LLM tokens over a period: a research run, a draft stage, an Ask question.
+         *     Typical = the median (one huge run doesn't move it); low/high = the 10th and 90th percentile.
+         */
+        ActionCost: {
+            /** Action */
+            action: string;
+            /** Label */
+            label: string;
+            /** Count */
+            count: number;
+            /** Median Tokens */
+            median_tokens: number;
+            /** Low Tokens */
+            low_tokens: number;
+            /** High Tokens */
+            high_tokens: number;
+            /** Median Calls */
+            median_calls: number;
+            /** Failed Share */
+            failed_share: number;
+            /**
+             * Estimated
+             * @default false
+             */
+            estimated: boolean;
+        };
+        /**
+         * ActionCosts
+         * @description The admin's "what does one action cost" view (11 Dec 2026): for a feel of what users' work spends.
+         */
+        ActionCosts: {
+            /** Days */
+            days: number;
+            /** Actions */
+            actions: components["schemas"]["ActionCost"][];
+            /** Research Runs */
+            research_runs: number;
+            /** Research Steps */
+            research_steps: components["schemas"]["StepShare"][];
+        };
+        /**
+         * AdminActionInfo
+         * @description One line of the admin log.
+         */
+        AdminActionInfo: {
+            /** Id */
+            id: number;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Admin Email */
+            admin_email?: string | null;
+            /** Action */
+            action: string;
+            /** Target */
+            target: string;
+            /** Detail */
+            detail?: string | null;
+        };
+        /** AdminCredentials */
+        AdminCredentials: {
+            /** Email */
+            email: string;
+            /** Password */
+            password: string;
+        };
+        /**
+         * AdminJob
+         * @description A job of any user: a JobInfo plus whose it is.
+         */
+        AdminJob: {
+            /** Id */
+            id: number;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "research" | "analyze" | "index" | "upload" | "draft" | "ideas";
+            /** Params */
+            params: {
+                [key: string]: unknown;
+            };
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "queued" | "running" | "done" | "failed";
+            /** Progress */
+            progress?: components["schemas"]["JobProgress"][];
+            /** Topic Id */
+            topic_id?: number | null;
+            /** Error */
+            error?: string | null;
+            /** Retry Of */
+            retry_of?: number | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Started At */
+            started_at?: string | null;
+            /** Finished At */
+            finished_at?: string | null;
+            /**
+             * Tokens
+             * @default 0
+             */
+            tokens: number;
+            /**
+             * Cost Usd
+             * @default 0
+             */
+            cost_usd: number;
+            /** User Id */
+            user_id: number;
+            /** User Email */
+            user_email: string;
+        };
+        /**
+         * AdminMe
+         * @description The logged-in admin (an admin account, never a research user).
+         */
+        AdminMe: {
+            /** Id */
+            id: number;
+            /** Email */
+            email: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Last Login At */
+            last_login_at?: string | null;
+        };
+        /**
+         * AdminOverview
+         * @description The LLM side of the whole app, today (UTC): providers, budgets, spend per purpose, and how many users and
+         *     jobs. Reads Redis and one day of llm_calls: no LLM call.
+         */
+        AdminOverview: {
+            /** Providers */
+            providers: components["schemas"]["ProviderStatus"][];
+            /** Budgets */
+            budgets: components["schemas"]["Budget"][];
+            /** Spend */
+            spend: components["schemas"]["PurposeSpend"][];
+            /**
+             * Resets At
+             * Format: date-time
+             */
+            resets_at: string;
+            /** Users */
+            users: number;
+            /** Active Jobs */
+            active_jobs: number;
+            /** Failed Jobs Today */
+            failed_jobs_today: number;
+            /** Registration Open */
+            registration_open: boolean;
+        };
+        /**
+         * AdminUser
+         * @description One account, with what it used today (UTC). Never the password hash: only whether there is one.
+         */
+        AdminUser: {
+            /** Id */
+            id: number;
+            /** Email */
+            email: string;
+            /** Display Name */
+            display_name?: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Is Active */
+            is_active: boolean;
+            /** Has Password */
+            has_password: boolean;
+            /** Has Google */
+            has_google: boolean;
+            /** Tokens Today */
+            tokens_today: number;
+            /** Cost Today Usd */
+            cost_today_usd: number;
+            /** Jobs */
+            jobs: number;
+            /** Last Job At */
+            last_job_at?: string | null;
+        };
+        /**
+         * AdminUserDetail
+         * @description One user's page: the account, their latest jobs, the MCP apps that can act as them, and today's providers.
+         */
+        AdminUserDetail: {
+            user: components["schemas"]["AdminUser"];
+            /** Jobs */
+            jobs: components["schemas"]["AdminJob"][];
+            /** Apps */
+            apps: components["schemas"]["ConnectedApp"][];
+            /** Providers */
+            providers: components["schemas"]["ProviderUsage"][];
+            /** Daily Budget */
+            daily_budget: number;
+        };
+        /**
+         * AdminUserUpdate
+         * @description PATCH /api/admin/users/{id}: lock (false) or unlock (true) the account.
+         */
+        AdminUserUpdate: {
+            /** Is Active */
+            is_active: boolean;
+        };
         /**
          * AgentStepInfo
          * @description One step of the research agent, as shown live and saved with the answer.
@@ -1188,6 +1708,20 @@ export interface components {
              * @default false
              */
             password_reset: boolean;
+        };
+        /**
+         * Budget
+         * @description One daily budget (UTC day, counted from llm_calls): what is used, and the limit (None = no limit).
+         */
+        Budget: {
+            /** Name */
+            name: string;
+            /** Unit */
+            unit: string;
+            /** Used */
+            used?: number | null;
+            /** Limit */
+            limit?: number | null;
         };
         /** ChallengeOnly */
         ChallengeOnly: {
@@ -1431,6 +1965,27 @@ export interface components {
             email: string;
             /** Password */
             password: string;
+        };
+        /**
+         * DayUsage
+         * @description One UTC day of LLM calls on one provider: for the usage chart.
+         */
+        DayUsage: {
+            /**
+             * Day
+             * Format: date
+             */
+            day: string;
+            /** Provider */
+            provider: string;
+            /** Calls */
+            calls: number;
+            /** Failed */
+            failed: number;
+            /** Tokens */
+            tokens: number;
+            /** Cost Usd */
+            cost_usd: number;
         };
         /**
          * DocumentInfo
@@ -2249,6 +2804,24 @@ export interface components {
             last_error_at?: string | null;
         };
         /**
+         * PurposeSpend
+         * @description Today's calls of one purpose on one provider (plan, screen, ask, embed, ...).
+         */
+        PurposeSpend: {
+            /** Purpose */
+            purpose: string;
+            /** Provider */
+            provider: string;
+            /** Calls */
+            calls: number;
+            /** Failed */
+            failed: number;
+            /** Tokens */
+            tokens: number;
+            /** Cost Usd */
+            cost_usd: number;
+        };
+        /**
          * Readiness
          * @description Is a topic ready for questions? (passages + embeddings, step 7.6a)
          */
@@ -2561,6 +3134,20 @@ export interface components {
             in_topic: boolean;
         };
         /**
+         * StepShare
+         * @description One step of an average research run (plan, screen, read, ...): its tokens and calls per run.
+         */
+        StepShare: {
+            /** Step */
+            step: string;
+            /** Tokens */
+            tokens: number;
+            /** Calls */
+            calls: number;
+            /** Share */
+            share: number;
+        };
+        /**
          * SummarizedPaper
          * @description A summary plus what CODE knows about it: what it was based on, and any warnings.
          */
@@ -2709,6 +3296,11 @@ export interface components {
             label: "high" | "moderate" | "low" | "very low" | "retracted";
             /** Reasons */
             reasons: string[];
+        };
+        /** UnblockRequest */
+        UnblockRequest: {
+            /** Provider */
+            provider?: string | null;
         };
         /**
          * UploadInfo
@@ -4394,7 +4986,10 @@ export interface operations {
     };
     get_pdf_api_documents__document_id__pdf_get: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description save it as a file instead of showing it */
+                download?: boolean;
+            };
             header?: never;
             path: {
                 document_id: number;
@@ -4421,6 +5016,13 @@ export interface operations {
             };
             /** @description not modified (If-None-Match matched the ETag) */
             304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description fetch it from Location: a short-lived signed link to the file in the bucket */
+            307: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -4556,6 +5158,494 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    login_api_admin_auth_login_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdminCredentials"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminMe"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    logout_api_admin_auth_logout_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    me_api_admin_auth_me_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminMe"];
+                };
+            };
+        };
+    };
+    overview_api_admin_overview_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminOverview"];
+                };
+            };
+        };
+    };
+    usage_api_admin_usage_get: {
+        parameters: {
+            query?: {
+                days?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DayUsage"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    spend_api_admin_spend_get: {
+        parameters: {
+            query?: {
+                days?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PurposeSpend"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    costs_api_admin_costs_get: {
+        parameters: {
+            query?: {
+                days?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ActionCosts"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    unblock_api_admin_llm_unblock_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UnblockRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProviderStatus"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    users_api_admin_users_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminUser"][];
+                };
+            };
+        };
+    };
+    user_detail_api_admin_users__user_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                user_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminUserDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_user_api_admin_users__user_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                user_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdminUserUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminUser"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    end_sessions_api_admin_users__user_id__logout_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                user_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    disconnect_app_api_admin_users__user_id__apps__client_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                user_id: number;
+                client_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    jobs_api_admin_jobs_get: {
+        parameters: {
+            query?: {
+                status?: ("queued" | "running" | "done" | "failed") | null;
+                user_id?: number | null;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminJob"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    job_timeline_api_admin_jobs__job_id__timeline_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobTimeline"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    retry_job_api_admin_jobs__job_id__retry_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminJob"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    actions_api_admin_actions_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminActionInfo"][];
+                };
             };
             /** @description Validation Error */
             422: {

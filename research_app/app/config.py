@@ -20,6 +20,10 @@ class Settings(BaseSettings):
     # --- Infrastructure ---
     database_url: str
     redis_url: str = "redis://localhost:6379/0"
+    # Postgres cancels any ONE query running longer than this, so a runaway query can't hold a pooled connection
+    # (0 = no limit, Postgres's own default). Generous on purpose: the app's queries take well under a second.
+    # Migrations are not limited (alembic builds its own engine).
+    db_statement_timeout_ms: int = 60_000
 
     # --- Login (step 7.3) ---
     session_days: int = 14                       # a session lasts this long after its LAST use ...
@@ -27,12 +31,20 @@ class Settings(BaseSettings):
     session_cookie_name: str = "rpa_session"
     cookie_secure: bool = False                  # True in production (HTTPS only); False for http://localhost
     registration_open: bool = True              # False: only the admin creates accounts (CLI: users add)
-    register_max_per_ip_per_hour: int = 5        # sign-up attempts per client IP per hour (0 = no limit)
-    login_max_failures_per_email: int = 5        # then that email is locked for login_lock_base_seconds,
+    register_max_per_ip_per_hour: int = 10       # sign-up attempts per client IP per hour (0 = no limit)
+    login_max_failures_per_email: int = 5        # from ONE IP: then that email is locked for that IP for
+                                                 # login_lock_base_seconds,
     login_lock_base_seconds: int = 30            # doubling with each further failure, up to
     login_lock_max_minutes: int = 15             # this; the lock always expires by itself
     login_max_failures_per_ip: int = 20          # per IP in the window below (the REAL IP: README, proxies)
+    login_max_failures_per_email_all_ips: int = 50  # one email, all IPs, in the window: then it waits (0 = off)
     login_failure_window_minutes: int = 15
+    # --- The admin panel (11 Dec 2026): separate admin accounts, own login and cookie (services/admin_auth.py) ---
+    admin_cookie_name: str = "rpa_admin"         # sent ONLY to /api/admin (cookie path), SameSite=strict
+    admin_idle_minutes: int = 60                 # an admin session ends after this long unused ...
+    admin_session_hours: int = 12                # ... and always this long after the login
+    admin_login_per_ip_per_hour: int = 10        # admin login attempts per client IP (token bucket)
+    admin_login_per_email_per_hour: int = 5      # ... and per admin email: slow guessing, never a lockout for good
     # Log in with Google (9 Dec 2026): both set = the button shows. Google Cloud console -> APIs & Services ->
     # Credentials -> OAuth client ID (Web application), authorized redirect URI: <WEB_BASE_URL>/api/auth/google/callback
     google_client_id: str | None = None
@@ -75,13 +87,31 @@ class Settings(BaseSettings):
     # --- Background jobs (milestone 7) ---
     worker_max_jobs: int = 2                     # jobs one worker runs at the same time
     job_timeout_minutes: int = 15                # a job running longer is stopped and marked failed
-    # LLM tokens one user may use per day (UTC), checked when a job is submitted; 0 = no limit.
+    # LLM tokens one user may use per day (UTC); 0 = no limit. Checked when a job is submitted AND before every
+    # LLM call (10 Dec 2026), so a running job stops when it runs out.
     # Measured: a research ~40-60k tokens, an analysis ~60k (7.1). The free tiers are shared by all users.
     daily_token_budget: int = 250_000
     # ...and ALL users together (CLI and evals included): open sign-up must not drain the shared keys. 0 = no limit
     global_daily_token_budget: int = 2_000_000
     max_active_uploads_per_user: int = 2         # uploaded PDFs queued/being read at once per user (409 above it)
     log_level: str = "INFO"
+
+    # --- Rate limits and daily budgets (10 Dec 2026): one kind of each, app/integrations/limits/ ---
+    # RATE = how fast: a token bucket per name, shared by every process through Redis. The table is
+    # DEFAULT_RATE_LIMITS (bottom of this file); RATE_LIMITS only overrides names, e.g.
+    #   RATE_LIMITS={"llm:gemini":"30/min burst 5","src:core":"off"}
+    rate_limits: dict[str, str] = {}
+    # BUDGET = how much per UTC day, checked before every call (running jobs stop when one runs out).
+    # In tokens: daily_token_budget / global_daily_token_budget above. In US dollars per provider, for PAID keys
+    # (chat + embeddings; needs the provider's prices below). 0 or missing = no dollar budget.
+    llm_daily_usd_budgets: dict[str, float] = {"gemini": 1.0}
+    budget_cache_seconds: float = 5              # re-read today's spend from llm_calls at most this often
+    # Gemini is a PAID key: its prices make the dollar budget work (USD per 1M tokens; thinking is billed as
+    # output). From third-party price lists on 10 Dec 2026 for gemini-3.5-flash-lite: CHECK ai.google.dev/pricing
+    # and your Google Cloud billing page, and set a budget alert there too (it works even if this code has a bug).
+    gemini_price_input_per_m: float | None = 0.30
+    gemini_price_output_per_m: float | None = 2.50
+    gemini_embed_price_per_m: float | None = 0.15     # gemini-embedding-001 input tokens (also: check)
 
     # --- LLM providers (a provider without a key is simply skipped) ---
     groq_api_key: str | None = None
@@ -222,6 +252,21 @@ class Settings(BaseSettings):
 
     # --- File storage (milestone 4) ---
     files_dir: str = str(ROOT_DIR / "data" / "files")   # original PDFs/XML, named by SHA-256
+    # Where those originals live: "local" = files_dir on this machine; "s3" = a PRIVATE bucket on any
+    # S3-compatible service (Backblaze B2, Cloudflare R2, MinIO, AWS). Before switching to s3, copy the local
+    # files over (`python -m app.cli storage copy`), or older papers lose their PDFs. Check: `cli storage check`.
+    storage_backend: Literal["local", "s3"] = "local"
+    s3_endpoint_url: str | None = None            # e.g. https://s3.us-east-005.backblazeb2.com (None = AWS)
+    s3_region: str | None = None                  # e.g. us-east-005 (the part of the B2 endpoint after "s3.")
+    s3_bucket: str | None = None
+    s3_access_key_id: str | None = None           # B2: the application key's keyID (limit the key to this bucket)
+    s3_secret_access_key: str | None = None       # B2: the applicationKey (shown once when the key is made)
+    # PDF viewer with s3 storage: > 0 = the browser gets a signed bucket link valid this many seconds (a 307 from
+    # /api/documents/{id}/pdf, after the access check) instead of the API downloading the file from the bucket and
+    # passing it on, once per pdf.js range request. Anyone holding a link can fetch that one file until it expires,
+    # so keep it short. Needs a CORS rule on the bucket for the site's origin: `python -m app.cli storage cors`.
+    # 0 = the API serves the bytes (always the case with local storage).
+    pdf_direct_link_seconds: int = 0
     unpaywall_email: str | None = None            # required by Unpaywall; without it, Unpaywall is skipped
     fulltext_lookup_timeout_seconds: float = 10   # per source, per paper; slow sources are skipped
     ncbi_pmc_fulltext: bool = True                # NCBI PubMed Central XML full texts (free, no key, reliable)
@@ -484,6 +529,35 @@ class Settings(BaseSettings):
     # them), 0.8 calls 6 (drops one false alarm at 0.75).
     support_contradict_threshold: float = 0.5     # P(contradiction) >= this -> "contradicted"
     support_entail_threshold: float = 0.5         # else P(entailment) >= this -> "supported", else "unclear"
+
+
+    def rate_table(self) -> dict[str, str]:
+        """DEFAULT_RATE_LIMITS with RATE_LIMITS on top ("off" = no limit for that name)."""
+        table = {**DEFAULT_RATE_LIMITS, **self.rate_limits}
+        if self.ncbi_api_key and "src:ncbi" not in self.rate_limits:
+            table["src:ncbi"] = table.pop("src:ncbi_keyed")
+        table.pop("src:ncbi_keyed", None)
+        return table
+
+
+# Every rate limit in one place (10 Dec 2026). "N/s|min|h burst B": N calls per unit, B of them allowed at once
+# (default 1 = evenly spaced). A provider that counts "per minute" sees at most B + N in any minute, so B + N
+# stays under its real limit. Names: llm:<provider> (requests), embed:gemini (TEXTS: a batch of 90 costs 90),
+# src:<source> (HTTP requests to that API, matched by host in limits/http.py). A name not here is not limited.
+DEFAULT_RATE_LIMITS: dict[str, str] = {
+    "llm:groq": "20/min burst 5",            # free tier: 30 requests a minute
+    "llm:gemini": "60/min burst 10",         # PAID: caps how fast money can go (the dollar budget caps how much)
+    "llm:openrouter": "15/min burst 3",      # free models: 20 requests a minute
+    "embed:gemini": "60/min burst 30",       # free tier was 100 texts a minute: at most 90 in any minute
+    "src:openalex": "8/s burst 4",           # OpenAlex allows 10 a second
+    "src:europepmc": "8/s burst 4",
+    "src:unpaywall": "8/s burst 4",          # 100k a day; no published per-second limit
+    "src:semantic_scholar": "50/min burst 1",   # keyed: about 1 a second (429s measured above that)
+    "src:arxiv": "20/min burst 1",           # arXiv asks for 3 seconds between requests
+    "src:core": "25/min burst 5",            # CORE free API: about 5 requests per 10 seconds
+    "src:ncbi": "3/s burst 1",               # NCBI (PubMed + PMC together): 3 a second without a key ...
+    "src:ncbi_keyed": "9/s burst 1",         # ... 10 with NCBI_API_KEY (used instead when the key is set)
+}
 
 
 @lru_cache

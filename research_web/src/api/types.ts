@@ -40,6 +40,19 @@ export type Claim = S["Claim"];
 export type TopicIdeas = S["TopicIdeas"];
 export type ResearchIdea = S["ResearchIdea"];
 export type EvidenceItem = S["EvidenceItem"];
+/** The admin panel (/admin, /api/admin/...): separate admin accounts with their own login and cookie. */
+export type AdminMe = S["AdminMe"];
+export type AdminOverview = S["AdminOverview"];
+export type AdminUser = S["AdminUser"];
+export type AdminUserDetail = S["AdminUserDetail"];
+export type AdminJob = S["AdminJob"];
+export type AdminAction = S["AdminActionInfo"];
+export type Budget = S["Budget"];
+export type PurposeSpend = S["PurposeSpend"];
+export type DayUsage = S["DayUsage"];
+export type ActionCost = S["ActionCost"];
+export type ActionCosts = S["ActionCosts"];
+export type StepShare = S["StepShare"];
 
 /** One AI provider as the backend's circuit breaker sees it (GET /api/llm/status). Written by hand: openapi.json /
  *  schema.d.ts predate this endpoint; after `npm run gen:api` this can become S["ProviderStatus"].

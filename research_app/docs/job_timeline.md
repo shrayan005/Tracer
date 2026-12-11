@@ -50,7 +50,8 @@ job 2582 · research · done · 3 min 36s
 - **69% of the run was sleeping on the embedding pacer.** A stale index job (#1677, queued on 30 Nov) started
   with the worker and used the same 90-texts-a-minute Gemini quota.
 - **The pacer slept a full minute over a 1-text overflow:** 1 query text + a batch of 90 = 91 > 90.
-  Fixed: `MinuteBudget.take_up_to` sends what fits now (89) and waits only for the rest.
+  Fixed: `MinuteBudget.take_up_to` sends what fits now (89) and waits only for the rest. (10 Dec 2026: replaced by
+  the app's one rate limiter, `RateLimiter.acquire_up_to("embed:gemini", ...)`, which does the same.)
 - **The run looked stuck:** the progress said "comparing papers…" for 2.5 minutes. Fixed: any wait of 5 s or
   more now writes a progress line (`announce` in `common/progress.py`), for example
   "waiting 58s for the free embedding quota (90 of 90 texts this minute already used)".
