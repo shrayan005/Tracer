@@ -25,8 +25,8 @@ export function JobsPage() {
   return (
     <>
       <AdminHeader title="Jobs" sub="Research, uploads, drafts and ideas of every user, newest first. Open a row for its timeline." />
-      <div className="ad-toolbar">
-        <div className="ad-segmented" role="group" aria-label="Show jobs">
+      <div className="admin-toolbar">
+        <div className="admin-segmented" role="group" aria-label="Show jobs">
           {FILTERS.map(([f, label]) => (
             <button key={f} type="button" aria-pressed={filter === f} className={filter === f ? "active" : undefined}
                     onClick={() => set("status", f)}>
@@ -34,7 +34,7 @@ export function JobsPage() {
             </button>
           ))}
         </div>
-        <label className="ad-select">
+        <label className="admin-select">
           <span className="sr-only">User</span>
           <select value={userId ?? ""} onChange={(e) => set("user", e.target.value || null)} aria-label="Filter by user">
             <option value="">All users</option>

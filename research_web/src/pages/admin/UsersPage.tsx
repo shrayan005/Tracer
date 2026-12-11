@@ -28,13 +28,13 @@ export function UsersPage() {
     <>
       <AdminHeader title="Users"
                    sub={users.data ? `${users.data.length} research accounts${locked ? ` · ${locked} locked` : ""}` : "Research accounts"} />
-      <div className="ad-toolbar">
-        <label className="ad-search">
+      <div className="admin-toolbar">
+        <label className="admin-search">
           <Search size={15} aria-hidden="true" />
           <input type="search" placeholder="Search by email or name" aria-label="Search users" value={query}
                  onChange={(e) => set("q", e.target.value)} />
         </label>
-        <div className="ad-segmented" role="group" aria-label="Show users">
+        <div className="admin-segmented" role="group" aria-label="Show users">
           {FILTERS.map(([f, label]) => (
             <button key={f} type="button" aria-pressed={filter === f} className={filter === f ? "active" : undefined}
                     onClick={() => set("status", f)}>
@@ -49,25 +49,25 @@ export function UsersPage() {
           : !users.data ? <LoadingRows rows={6} />
           : !shown.length ? <Empty title="No users match">Try another search or filter.</Empty>
           : (
-            <div className="ad-table-wrap">
-              <table className="ad-table ad-table-click">
+            <div className="admin-table-wrap">
+              <table className="admin-table admin-table-click">
                 <thead>
                   <tr>
                     <th>User</th><th className="hide-small">Sign-in</th><th className="num">AI today</th>
                     <th className="num hide-small">Jobs</th><th className="hide-small">Joined</th><th>Status</th>
-                    <th className="ad-col-toggle" aria-label="Open" />
+                    <th className="admin-col-toggle" aria-label="Open" />
                   </tr>
                 </thead>
                 <tbody>
                   {shown.map((u) => (
                     <tr key={u.id} onClick={() => navigate(`/admin/users/${u.id}`)}>
                       <td>
-                        <div className="ad-user">
-                          <span className="ad-avatar" aria-hidden="true">{initial(u)}</span>
+                        <div className="admin-user">
+                          <span className="admin-avatar" aria-hidden="true">{initial(u)}</span>
                           <span>
-                            <Link to={`/admin/users/${u.id}`} className="ad-cell-title ad-row-link"
+                            <Link to={`/admin/users/${u.id}`} className="admin-cell-title admin-row-link"
                                   onClick={(e) => e.stopPropagation()}>{u.email}</Link>
-                            {u.display_name && <span className="ad-cell-sub">{u.display_name}</span>}
+                            {u.display_name && <span className="admin-cell-sub">{u.display_name}</span>}
                           </span>
                         </div>
                       </td>
@@ -79,11 +79,11 @@ export function UsersPage() {
                       </td>
                       <td className="num hide-small">
                         {u.jobs}
-                        {u.last_job_at && <span className="ad-cell-sub">last {relativeDate(u.last_job_at)}</span>}
+                        {u.last_job_at && <span className="admin-cell-sub">last {relativeDate(u.last_job_at)}</span>}
                       </td>
                       <td className="hide-small muted nowrap" title={fullDate(u.created_at)}>{relativeDate(u.created_at)}</td>
                       <td><AccountStatus active={u.is_active} /></td>
-                      <td className="ad-col-toggle muted"><ChevronRight size={16} aria-hidden="true" /></td>
+                      <td className="admin-col-toggle muted"><ChevronRight size={16} aria-hidden="true" /></td>
                     </tr>
                   ))}
                 </tbody>

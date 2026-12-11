@@ -33,34 +33,34 @@ export function AiPage() {
       <AdminHeader title="AI & usage" sub="Providers, today's budgets, and where the tokens go." />
       {overview.error && <ErrorNotice error={overview.error} failed="Couldn't load the providers" />}
 
-      <div className="ad-grid-2 ad-grid-wide-left">
+      <div className="admin-grid-2 admin-grid-wide-left">
         <Card title="Providers">
           {o ? <ProvidersTable providers={o.providers} /> : <LoadingRows rows={3} />}
-          <p className="ad-card-foot">Blocked = the circuit breaker saw a limit (per minute, per day) or a rejected key or
+          <p className="admin-card-foot">Blocked = the circuit breaker saw a limit (per minute, per day) or a rejected key or
             model, and sends work to the other providers until it ends.</p>
         </Card>
         <Card title="Budgets today">
           {o ? (
-            <ul className="ad-meters">
+            <ul className="admin-meters">
               {o.budgets.map((b) => {
                 const v = budgetView(b);
                 return (
                   <li key={b.name}>
-                    <div className="ad-meter-head"><span>{b.name}</span><span className="ad-meter-figure">{v.text}</span></div>
+                    <div className="admin-meter-head"><span>{b.name}</span><span className="admin-meter-figure">{v.text}</span></div>
                     {v.share !== null && <Meter share={v.share} level={v.level} label={b.name} />}
                   </li>
                 );
               })}
             </ul>
           ) : <LoadingRows rows={3} />}
-          <p className="ad-card-foot">Set in the server's <code>.env</code>: GLOBAL_DAILY_TOKEN_BUDGET, DAILY_TOKEN_BUDGET,
+          <p className="admin-card-foot">Set in the server's <code>.env</code>: GLOBAL_DAILY_TOKEN_BUDGET, DAILY_TOKEN_BUDGET,
             LLM_DAILY_USD_BUDGETS.</p>
         </Card>
       </div>
 
-      <div className="ad-section-head">
+      <div className="admin-section-head">
         <h2>What one action costs</h2>
-        <div className="ad-segmented" role="group" aria-label="Period for the action costs">
+        <div className="admin-segmented" role="group" aria-label="Period for the action costs">
           {COST_RANGES.map(([d, label]) => (
             <button key={d} type="button" aria-pressed={costDays === d} className={costDays === d ? "active" : undefined}
                     onClick={() => setParam("costs", d, 30)}>
@@ -70,22 +70,22 @@ export function AiPage() {
         </div>
       </div>
       {costs.error ? <ErrorNotice error={costs.error} failed="Couldn't load the action costs" /> : (
-        <div className="ad-grid-2 ad-grid-wide-left">
+        <div className="admin-grid-2 admin-grid-wide-left">
           <Card title="Typical tokens per action" className={costs.isPlaceholderData ? "is-loading" : undefined}>
             {costs.data ? <ActionCostTable actions={costs.data.actions} /> : <LoadingRows rows={6} />}
-            <p className="ad-card-foot">Typical = the middle value of the actions that finished; most fall inside the
+            <p className="admin-card-foot">Typical = the middle value of the actions that finished; most fall inside the
               usual range (10th–90th percentile). Tokens = input + output + thinking. LLM calls count retries too.</p>
           </Card>
           <Card title="Where a research run's tokens go" className={costs.isPlaceholderData ? "is-loading" : undefined}>
             {costs.data ? (
               <>
                 {lead && (
-                  <p className="ad-cost-lead">A research run typically uses <b>{lead.typical} tokens</b> (usually{" "}
+                  <p className="admin-cost-lead">A research run typically uses <b>{lead.typical} tokens</b> (usually{" "}
                     {lead.range}); the biggest step is to {lead.step}: <b>{lead.share}%</b>.</p>
                 )}
                 <ResearchSteps steps={costs.data.research_steps} runs={costs.data.research_runs} />
                 {costs.data.research_runs > 0 && (
-                  <p className="ad-card-foot">Average per run over {costs.data.research_runs} finished
+                  <p className="admin-card-foot">Average per run over {costs.data.research_runs} finished
                     run{costs.data.research_runs === 1 ? "" : "s"}. Readings reused from an earlier topic cost
                     nothing, so runs on familiar papers are cheaper.</p>
                 )}
@@ -95,9 +95,9 @@ export function AiPage() {
         </div>
       )}
 
-      <div className="ad-section-head">
+      <div className="admin-section-head">
         <h2>Usage</h2>
-        <div className="ad-segmented" role="group" aria-label="Period">
+        <div className="admin-segmented" role="group" aria-label="Period">
           {RANGES.map(([d, label]) => (
             <button key={d} type="button" aria-pressed={days === d} className={days === d ? "active" : undefined}
                     onClick={() => setParam("days", d, 7)}>

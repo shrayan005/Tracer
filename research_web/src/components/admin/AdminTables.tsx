@@ -43,11 +43,11 @@ export function JobsTable({ jobs, showUser = true }: { jobs: AdminJob[]; showUse
     <>
       {dialog}
       {retry.error && <ErrorNotice error={retry.error} failed="Couldn't retry the job" />}
-      <div className="ad-table-wrap">
-        <table className="ad-table">
+      <div className="admin-table-wrap">
+        <table className="admin-table">
           <thead>
             <tr>
-              <th className="ad-col-toggle" aria-label="Details" /><th>Job</th>{showUser && <th>User</th>}<th>Status</th>
+              <th className="admin-col-toggle" aria-label="Details" /><th>Job</th>{showUser && <th>User</th>}<th>Status</th>
               <th className="num hide-small">Tokens</th><th>Started</th>
             </tr>
           </thead>
@@ -57,25 +57,25 @@ export function JobsTable({ jobs, showUser = true }: { jobs: AdminJob[]; showUse
               return (
                 <Fragment key={job.id}>
                   <tr className={isOpen ? "is-open" : undefined}>
-                    <td className="ad-col-toggle">
-                      <button type="button" className="ad-icon-btn" aria-expanded={isOpen}
+                    <td className="admin-col-toggle">
+                      <button type="button" className="admin-icon-btn" aria-expanded={isOpen}
                               aria-label={`${isOpen ? "Hide" : "Show"} details of job ${job.id}`}
                               onClick={() => setOpen(isOpen ? null : job.id)}>
                         {isOpen ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
                       </button>
                     </td>
                     <td>
-                      <div className="ad-cell-title">{jobTitle(job)}</div>
-                      <div className="ad-cell-sub">
+                      <div className="admin-cell-title">{jobTitle(job)}</div>
+                      <div className="admin-cell-sub">
                         #{job.id} · {KINDS[job.kind] ?? job.kind}{job.retry_of ? ` · retry of #${job.retry_of}` : ""}
                       </div>
                     </td>
-                    {showUser && <td><Link to={`/admin/users/${job.user_id}`} className="ad-link">{job.user_email}</Link></td>}
+                    {showUser && <td><Link to={`/admin/users/${job.user_id}`} className="admin-link">{job.user_email}</Link></td>}
                     <td>
-                      <div className="ad-status-cell">
+                      <div className="admin-status-cell">
                         <JobStatus status={job.status} />
                         {job.status === "failed" && (
-                          <button type="button" className="ad-btn ad-btn-sm" disabled={retry.isPending}
+                          <button type="button" className="admin-btn admin-btn-sm" disabled={retry.isPending}
                                   onClick={() => onRetry(job)}>
                             <RotateCcw size={13} /> Retry
                           </button>
@@ -86,7 +86,7 @@ export function JobsTable({ jobs, showUser = true }: { jobs: AdminJob[]; showUse
                     <td className="nowrap muted" title={fullDate(job.created_at)}>{relativeDate(job.started_at ?? job.created_at)}</td>
                   </tr>
                   {isOpen && (
-                    <tr className="ad-row-detail">
+                    <tr className="admin-row-detail">
                       <td colSpan={columns}><JobDetail job={job} /></td>
                     </tr>
                   )}
@@ -104,9 +104,9 @@ function JobDetail({ job }: { job: AdminJob }) {
   const finished = job.status === "done" || job.status === "failed";
   const timeline = useAdminJobTimeline(job.id, finished);
   return (
-    <div className="ad-job-detail">
-      {job.error && <p className="ad-job-error"><b>Error:</b> {job.error}</p>}
-      <p className="ad-cell-sub">
+    <div className="admin-job-detail">
+      {job.error && <p className="admin-job-error"><b>Error:</b> {job.error}</p>}
+      <p className="admin-cell-sub">
         Created {fullDate(job.created_at)}
         {job.finished_at && <> · finished {fullDate(job.finished_at)}</>}
         {job.topic_id && <> · topic #{job.topic_id}</>}
@@ -140,11 +140,11 @@ export function ProvidersTable({ providers }: { providers: AdminOverview["provid
     <>
       {dialog}
       {unblock.error && <ErrorNotice error={unblock.error} failed="Couldn't unblock" />}
-      <div className="ad-table-wrap">
-        <table className="ad-table">
-          <thead><tr><th>Provider</th><th className="hide-small">Model</th><th>State</th><th className="ad-col-actions">
+      <div className="admin-table-wrap">
+        <table className="admin-table">
+          <thead><tr><th>Provider</th><th className="hide-small">Model</th><th>State</th><th className="admin-col-actions">
             {blocked.length > 1 && (
-              <button type="button" className="ad-btn ad-btn-sm" disabled={unblock.isPending} onClick={() => onUnblock(null)}>
+              <button type="button" className="admin-btn admin-btn-sm" disabled={unblock.isPending} onClick={() => onUnblock(null)}>
                 Unblock all
               </button>
             )}
@@ -152,15 +152,15 @@ export function ProvidersTable({ providers }: { providers: AdminOverview["provid
           <tbody>
             {providers.map((p) => (
               <tr key={p.provider}>
-                <td className="ad-cell-title">{p.provider}</td>
+                <td className="admin-cell-title">{p.provider}</td>
                 <td className="muted hide-small">{p.model}</td>
                 <td>
                   <ProviderState state={p.state} />
-                  {p.state === "blocked" && <div className="ad-cell-sub">{p.message}</div>}
+                  {p.state === "blocked" && <div className="admin-cell-sub">{p.message}</div>}
                 </td>
-                <td className="ad-col-actions">
+                <td className="admin-col-actions">
                   {p.state === "blocked" && (
-                    <button type="button" className="ad-btn ad-btn-sm" disabled={unblock.isPending}
+                    <button type="button" className="admin-btn admin-btn-sm" disabled={unblock.isPending}
                             onClick={() => onUnblock(p.provider)}>
                       Unblock
                     </button>
@@ -182,8 +182,8 @@ export function SpendTable({ spend }: { spend: PurposeSpend[] }) {
                                           tokens: s.tokens + r.tokens }),
                              { calls: 0, failed: 0, tokens: 0 });
   return (
-    <div className="ad-table-wrap">
-      <table className="ad-table ad-table-numbers">
+    <div className="admin-table-wrap">
+      <table className="admin-table admin-table-numbers">
         <thead>
           <tr><th>Purpose</th><th>Provider</th><th className="num">Calls</th><th className="num">Failed</th>
             <th className="num">Tokens</th></tr>
@@ -191,10 +191,10 @@ export function SpendTable({ spend }: { spend: PurposeSpend[] }) {
         <tbody>
           {spend.map((s) => (
             <tr key={`${s.purpose}/${s.provider}`}>
-              <td className="ad-cell-title">{s.purpose}</td>
+              <td className="admin-cell-title">{s.purpose}</td>
               <td className="muted">{s.provider}</td>
               <td className="num">{s.calls.toLocaleString("en-US")}</td>
-              <td className={s.failed ? "num ad-bad" : "num muted"}>{s.failed}</td>
+              <td className={s.failed ? "num admin-bad" : "num muted"}>{s.failed}</td>
               <td className="num">{s.tokens.toLocaleString("en-US")}</td>
             </tr>
           ))}
@@ -214,13 +214,13 @@ export function SpendTable({ spend }: { spend: PurposeSpend[] }) {
 export function ActivityList({ actions, compact = false }: { actions: AdminAction[]; compact?: boolean }) {
   if (!actions.length) return <Empty title="No admin activity yet">Locks, unblocks, retries and admin changes appear here.</Empty>;
   return (
-    <ul className={compact ? "ad-activity compact" : "ad-activity"}>
+    <ul className={compact ? "admin-activity compact" : "admin-activity"}>
       {actions.map((a) => (
         <li key={a.id}>
-          <span className={isRestrictive(a.action) ? "ad-activity-dot warn" : "ad-activity-dot"} aria-hidden="true" />
-          <div className="ad-activity-text">
+          <span className={isRestrictive(a.action) ? "admin-activity-dot warn" : "admin-activity-dot"} aria-hidden="true" />
+          <div className="admin-activity-text">
             <span>{actionText(a)}</span>
-            {!compact && a.detail && <span className="ad-cell-sub">{a.detail}</span>}
+            {!compact && a.detail && <span className="admin-cell-sub">{a.detail}</span>}
           </div>
           <time className="muted nowrap" dateTime={a.created_at} title={fullDate(a.created_at)}>{relativeDate(a.created_at)}</time>
         </li>

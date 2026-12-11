@@ -29,7 +29,7 @@ export function AdminLoginPage() {
       <p className="auth-sub">For Tracer's administrators. Research accounts don't sign in here.</p>
 
       {params.get("expired") && !login.error && (
-        <p className="auth-notice ad-auth-notice" role="status">Your admin session ended. Sign in again to continue.</p>
+        <p className="auth-notice admin-auth-notice" role="status">Your admin session ended. Sign in again to continue.</p>
       )}
       <AuthAlert text={login.error?.message} />
 

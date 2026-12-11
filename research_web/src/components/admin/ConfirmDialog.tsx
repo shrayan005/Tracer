@@ -35,13 +35,13 @@ function ConfirmDialog({ title, body, confirm, danger, onClose }: ConfirmAsk & {
   }, [onClose]);                               // onClose is stable (useCallback with no deps): runs once
 
   return (
-    <div className="ad-modal-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(false); }}>
-      <div className="ad-modal" role="dialog" aria-modal="true" aria-labelledby="ad-modal-title">
-        <h2 id="ad-modal-title">{title}</h2>
-        <div className="ad-modal-body">{body}</div>
-        <div className="ad-modal-actions">
-          <button type="button" className="ad-btn" onClick={() => onClose(false)}>Cancel</button>
-          <button ref={confirmButton} type="button" className={danger ? "ad-btn ad-btn-danger" : "ad-btn ad-btn-primary"}
+    <div className="admin-modal-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(false); }}>
+      <div className="admin-modal" role="dialog" aria-modal="true" aria-labelledby="admin-modal-title">
+        <h2 id="admin-modal-title">{title}</h2>
+        <div className="admin-modal-body">{body}</div>
+        <div className="admin-modal-actions">
+          <button type="button" className="admin-btn" onClick={() => onClose(false)}>Cancel</button>
+          <button ref={confirmButton} type="button" className={danger ? "admin-btn admin-btn-danger" : "admin-btn admin-btn-primary"}
                   onClick={() => onClose(true)}>
             {confirm}
           </button>

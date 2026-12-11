@@ -7,14 +7,14 @@ export function AdminHeader({ title, sub, actions, back }: {
   title: ReactNode; sub?: ReactNode; actions?: ReactNode; back?: ReactNode;
 }) {
   return (
-    <header className="ad-header">
-      {back && <div className="ad-back">{back}</div>}
-      <div className="ad-header-row">
-        <div className="ad-header-text">
+    <header className="admin-header">
+      {back && <div className="admin-back">{back}</div>}
+      <div className="admin-header-row">
+        <div className="admin-header-text">
           <h1>{title}</h1>
           {sub && <p>{sub}</p>}
         </div>
-        {actions && <div className="ad-header-actions">{actions}</div>}
+        {actions && <div className="admin-header-actions">{actions}</div>}
       </div>
     </header>
   );
@@ -25,11 +25,11 @@ export function Card({ title, action, children, className = "" }: {
   title?: ReactNode; action?: ReactNode; children: ReactNode; className?: string;
 }) {
   return (
-    <section className={`ad-card ${className}`}>
+    <section className={`admin-card ${className}`}>
       {(title || action) && (
-        <div className="ad-card-head">
+        <div className="admin-card-head">
           {title && <h2>{title}</h2>}
-          {action && <div className="ad-card-action">{action}</div>}
+          {action && <div className="admin-card-action">{action}</div>}
         </div>
       )}
       {children}
@@ -42,10 +42,10 @@ export function StatTile({ label, value, note, tone }: {
   label: string; value: ReactNode; note?: ReactNode; tone?: "danger" | "warn";
 }) {
   return (
-    <div className="ad-stat">
-      <div className="ad-stat-label">{label}</div>
-      <div className="ad-stat-value">{value}</div>
-      {note && <div className={tone ? `ad-stat-note ${tone}` : "ad-stat-note"}>{note}</div>}
+    <div className="admin-stat">
+      <div className="admin-stat-label">{label}</div>
+      <div className="admin-stat-value">{value}</div>
+      {note && <div className={tone ? `admin-stat-note ${tone}` : "admin-stat-note"}>{note}</div>}
     </div>
   );
 }
@@ -54,9 +54,9 @@ export function StatTile({ label, value, note, tone }: {
 export function Meter({ share, level, label }: { share: number; level: "" | "high" | "full"; label: string }) {
   const percent = Math.round(share * 100);
   return (
-    <div className="ad-meter" role="progressbar" aria-label={label} aria-valuemin={0} aria-valuemax={100}
+    <div className="admin-meter" role="progressbar" aria-label={label} aria-valuemin={0} aria-valuemax={100}
          aria-valuenow={percent}>
-      <span className={level ? `ad-meter-fill ${level}` : "ad-meter-fill"} style={{ width: `${share * 100}%` }} />
+      <span className={level ? `admin-meter-fill ${level}` : "admin-meter-fill"} style={{ width: `${share * 100}%` }} />
     </div>
   );
 }
@@ -68,7 +68,7 @@ export function Pill({ tone, icon: Icon, children, spin = false }: {
   tone: PillTone; icon?: LucideIcon; children: ReactNode; spin?: boolean;
 }) {
   return (
-    <span className={`ad-pill ad-pill-${tone}`}>
+    <span className={`admin-pill admin-pill-${tone}`}>
       {Icon && <Icon size={12} className={spin ? "spin" : undefined} aria-hidden="true" />}
       {children}
     </span>
@@ -98,7 +98,7 @@ export function ProviderState({ state }: { state: string }) {
 
 export function Empty({ title, children }: { title: string; children?: ReactNode }) {
   return (
-    <div className="ad-empty">
+    <div className="admin-empty">
       <strong>{title}</strong>
       {children && <span>{children}</span>}
     </div>
@@ -108,8 +108,8 @@ export function Empty({ title, children }: { title: string; children?: ReactNode
 /** Loading rows that keep the card's shape. */
 export function LoadingRows({ rows = 4 }: { rows?: number }) {
   return (
-    <div className="ad-loading-rows" aria-busy="true" aria-label="Loading">
-      {Array.from({ length: rows }, (_, i) => <div key={i} className="ad-loading-row" />)}
+    <div className="admin-loading-rows" aria-busy="true" aria-label="Loading">
+      {Array.from({ length: rows }, (_, i) => <div key={i} className="admin-loading-row" />)}
     </div>
   );
 }

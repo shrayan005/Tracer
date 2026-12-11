@@ -131,7 +131,7 @@ describe("admin panel", () => {
 
     // Confirm: locked, and the page says so
     fireEvent.click(screen.getByRole("button", { name: /Lock account/ }));
-    const confirmButton = (await screen.findByRole("dialog")).querySelector(".ad-btn-danger") as HTMLButtonElement;
+    const confirmButton = (await screen.findByRole("dialog")).querySelector(".admin-btn-danger") as HTMLButtonElement;
     fireEvent.click(confirmButton);
     await waitFor(() => expect(calls).toContain("PATCH /api/admin/users/7"));
     expect(await screen.findByRole("button", { name: /Unlock account/ })).toBeTruthy();
@@ -149,7 +149,7 @@ describe("admin panel", () => {
     });
     show("/admin/users/7");
     fireEvent.click(await screen.findByRole("button", { name: /Sign out everywhere/ }));
-    fireEvent.click((await screen.findByRole("dialog")).querySelector(".ad-btn-primary") as HTMLButtonElement);
+    fireEvent.click((await screen.findByRole("dialog")).querySelector(".admin-btn-primary") as HTMLButtonElement);
     await waitFor(() => expect(where()).toBe("/admin/login?expired=1&next=%2Fadmin%2Fusers%2F7"));
     expect(await screen.findByText(/Your admin session ended/)).toBeTruthy();
   });

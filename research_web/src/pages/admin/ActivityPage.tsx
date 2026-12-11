@@ -16,8 +16,8 @@ export function ActivityPage() {
   return (
     <>
       <AdminHeader title="Activity log" sub="Who changed what, to whom, and when: locks, sign-outs, retries, unblocks and admin accounts." />
-      <div className="ad-toolbar">
-        <label className="ad-search">
+      <div className="admin-toolbar">
+        <label className="admin-search">
           <Search size={15} aria-hidden="true" />
           <input type="search" placeholder="Search the log" aria-label="Search the log" value={query}
                  onChange={(e) => setQuery(e.target.value)} />

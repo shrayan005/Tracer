@@ -12,7 +12,7 @@ const ESTIMATE = "Ask questions have no job id, so their calls are grouped by ti
 /** A thin bar from the left edge, as long as `share` (0..1) of the row's width. Decorative: the number is beside it. */
 function Bar({ share }: { share: number }) {
   return (
-    <span className="ad-hbar" aria-hidden="true">
+    <span className="admin-hbar" aria-hidden="true">
       {share > 0 && <span style={{ width: `${Math.max(share * 100, 1)}%` }} />}
     </span>
   );
@@ -27,12 +27,12 @@ export function ActionCostTable({ actions, compact = false }: { actions: ActionC
   }
   const top = Math.max(...rows.map((a) => a.median_tokens), 1);
   return (
-    <div className="ad-table-wrap">
-      <table className="ad-table ad-cost-table">
+    <div className="admin-table-wrap">
+      <table className="admin-table admin-cost-table">
         <thead>
           <tr>
             <th>Action</th>
-            <th className="ad-cost-typical">Typical tokens</th>
+            <th className="admin-cost-typical">Typical tokens</th>
             {!compact && <>
               <th className="num hide-small">Usual range</th>
               <th className="num hide-small">LLM calls</th>
@@ -42,22 +42,22 @@ export function ActionCostTable({ actions, compact = false }: { actions: ActionC
         </thead>
         <tbody>
           {rows.map((a) => a.count === 0 ? (
-            <tr key={a.action} className="ad-row-quiet">
+            <tr key={a.action} className="admin-row-quiet">
               <td>{a.label}</td>
               <td colSpan={compact ? 1 : 4} className="muted">Not run in this period</td>
             </tr>
           ) : (
             <tr key={a.action} title={`${a.label}: typically ${a.median_tokens.toLocaleString("en-US")} tokens`}>
               <td>
-                <span className="ad-cost-name">
+                <span className="admin-cost-name">
                   {a.label}
                   {a.estimated && <span title={ESTIMATE}><Pill tone="neutral">estimate</Pill></span>}
                 </span>
               </td>
-              <td className="ad-cost-typical">
-                <div className="ad-cost-bar-cell">
+              <td className="admin-cost-typical">
+                <div className="admin-cost-bar-cell">
                   <Bar share={a.median_tokens / top} />
-                  <span className="ad-cost-figure">{compactTokens(a.median_tokens)}</span>
+                  <span className="admin-cost-figure">{compactTokens(a.median_tokens)}</span>
                 </div>
               </td>
               {!compact && <>
@@ -65,7 +65,7 @@ export function ActionCostTable({ actions, compact = false }: { actions: ActionC
                 <td className="num hide-small nowrap">
                   {+a.median_calls.toFixed(1)}
                   {a.failed_share >= 0.05 && (
-                    <span className="ad-cost-retried" title="LLM attempts that failed and were retried or moved on">
+                    <span className="admin-cost-retried" title="LLM attempts that failed and were retried or moved on">
                       {Math.round(a.failed_share * 100)}% retried
                     </span>
                   )}
@@ -85,13 +85,13 @@ export function ResearchSteps({ steps, runs }: { steps: StepShare[]; runs: numbe
   if (!runs || !steps.length) return <Empty title="No finished research runs in this period" />;
   const top = Math.max(...steps.map((s) => s.share), 0.0001);
   return (
-    <ul className="ad-steps">
+    <ul className="admin-steps">
       {steps.map((s) => (
         <li key={s.step} title={`${stepLabel(s.step)}: ${s.tokens.toLocaleString("en-US")} tokens and ${s.calls} `
                                + `LLM calls per run`}>
-          <span className="ad-steps-name">{stepLabel(s.step)}</span>
+          <span className="admin-steps-name">{stepLabel(s.step)}</span>
           <Bar share={s.share / top} />
-          <span className="ad-steps-figure">
+          <span className="admin-steps-figure">
             <b>{compactTokens(s.tokens)}</b>
             <span className="muted">{Math.round(s.share * 100)}%</span>
           </span>

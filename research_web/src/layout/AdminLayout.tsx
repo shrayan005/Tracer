@@ -50,14 +50,14 @@ export function AdminLayout() {
     return () => { offQueries(); offMutations(); };
   }, [client, navigate, here]);
 
-  if (me.isPending) return <div className="ad-boot" aria-busy="true" aria-label="Loading the admin panel" />;
+  if (me.isPending) return <div className="admin-boot" aria-busy="true" aria-label="Loading the admin panel" />;
   if (isExpired(me.error)) return <Navigate to={`/admin/login?next=${encodeURIComponent(here)}`} replace />;
   if (me.error) {
     return (
       <div className="empty" role="alert">
         <strong>The admin panel can't reach the server</strong>
         {me.error.message}
-        <button type="button" className="ad-btn" onClick={() => me.refetch()}>Try again</button>
+        <button type="button" className="admin-btn" onClick={() => me.refetch()}>Try again</button>
       </div>
     );
   }
@@ -89,13 +89,13 @@ export function AdminLayout() {
           ))}
         </div>
 
-        <span className="ad-side-spacer" />
+        <span className="admin-side-spacer" />
         <BlockedProviders />
-        <div className="ad-side-me">
-          <span className="ad-avatar" aria-hidden="true">{initial(me.data)}</span>
-          <span className="ad-side-me-text">
-            <span className="ad-side-me-email" title={me.data.email}>{me.data.email}</span>
-            <span className="ad-side-me-role">Administrator</span>
+        <div className="admin-side-me">
+          <span className="admin-avatar" aria-hidden="true">{initial(me.data)}</span>
+          <span className="admin-side-me-text">
+            <span className="admin-side-me-email" title={me.data.email}>{me.data.email}</span>
+            <span className="admin-side-me-role">Administrator</span>
           </span>
         </div>
       </nav>
@@ -112,7 +112,7 @@ export function AdminLayout() {
         </div>
         <div className="cards">
           <main className="main pane">
-            <div className="main-body"><div className="ad-page"><Outlet /></div></div>
+            <div className="main-body"><div className="admin-page"><Outlet /></div></div>
           </main>
         </div>
       </div>
@@ -128,7 +128,7 @@ function BlockedProviders() {
   const all = blocked.length === overview.data?.providers.length;
   const tone = all ? "down" : "warn";
   return (
-    <NavLink to="/admin/ai" className={`usage-meter llm-status ${tone} ad-side-status`} role={all ? "alert" : "status"}>
+    <NavLink to="/admin/ai" className={`usage-meter llm-status ${tone} admin-side-status`} role={all ? "alert" : "status"}>
       <div className="llm-status-head">
         {all ? "Every AI provider is blocked" : `${blocked.length} AI provider${blocked.length > 1 ? "s" : ""} blocked`}
       </div>

@@ -14,7 +14,7 @@ import { compactTokens, relativeDate } from "../../lib/format";
 export function UserDetailPage() {
   const id = Number(useParams().userId);
   const detail = useAdminUser(id);
-  const back = <Link to="/admin/users" className="ad-link"><ArrowLeft size={14} /> Users</Link>;
+  const back = <Link to="/admin/users" className="admin-link"><ArrowLeft size={14} /> Users</Link>;
 
   if (detail.error) return <><AdminHeader title="User" back={back} /><ErrorNotice error={detail.error} failed="Couldn't load the user" /></>;
   if (!detail.data) return <><AdminHeader title="User" back={back} /><LoadingRows rows={6} /></>;
@@ -26,8 +26,8 @@ export function UserDetailPage() {
       <AdminHeader
         back={back}
         title={
-          <span className="ad-user ad-user-big">
-            <span className="ad-avatar ad-avatar-big" aria-hidden="true">{initial(user)}</span>
+          <span className="admin-user admin-user-big">
+            <span className="admin-avatar admin-avatar-big" aria-hidden="true">{initial(user)}</span>
             <span>{user.email}</span>
             <AccountStatus active={user.is_active} />
           </span>
@@ -37,7 +37,7 @@ export function UserDetailPage() {
         actions={<UserActions user={user} />}
       />
 
-      <div className="ad-stats ad-stats-3">
+      <div className="admin-stats admin-stats-3">
         <StatTile label="AI tokens today" value={compactTokens(user.tokens_today)}
                   note={budget ? `of ${compactTokens(budget)} daily budget` : "no daily budget"}
                   tone={share !== null && share >= 1 ? "danger" : share !== null && share >= 0.8 ? "warn" : undefined} />
@@ -45,24 +45,24 @@ export function UserDetailPage() {
         <StatTile label="Jobs" value={user.jobs} note={user.last_job_at ? `last ${relativeDate(user.last_job_at)}` : "none yet"} />
       </div>
       {share !== null && (
-        <div className="ad-budget-line">
+        <div className="admin-budget-line">
           <Meter share={share} level={share >= 1 ? "full" : share >= 0.8 ? "high" : ""} label="Daily budget used" />
         </div>
       )}
 
-      <div className="ad-grid-2">
+      <div className="admin-grid-2">
         <Card title="Providers today">
           {providers.length ? (
-            <ul className="ad-list ad-list-stacked">
+            <ul className="admin-list admin-list-stacked">
               {providers.map((p) => (
                 <li key={p.provider}>
                   <div>
-                    <div className="ad-cell-title">{p.provider}</div>
-                    {p.last_error && <div className="ad-cell-sub" title={p.last_error}>Last failure: {p.last_error.slice(0, 90)}</div>}
+                    <div className="admin-cell-title">{p.provider}</div>
+                    {p.last_error && <div className="admin-cell-sub" title={p.last_error}>Last failure: {p.last_error.slice(0, 90)}</div>}
                   </div>
                   <span className="nowrap small">
                     {compactTokens(p.tokens)} tokens · {p.ok_calls} ok
-                    {p.failed_calls > 0 && <span className="ad-bad"> · {p.failed_calls} failed</span>}
+                    {p.failed_calls > 0 && <span className="admin-bad"> · {p.failed_calls} failed</span>}
                   </span>
                 </li>
               ))}
@@ -74,7 +74,7 @@ export function UserDetailPage() {
         </Card>
       </div>
 
-      <Card title="Recent jobs" action={<Link to={`/admin/jobs?user=${user.id}`} className="ad-link small">All jobs of this user</Link>}>
+      <Card title="Recent jobs" action={<Link to={`/admin/jobs?user=${user.id}`} className="admin-link small">All jobs of this user</Link>}>
         <JobsTable jobs={jobs} showUser={false} />
       </Card>
     </>
@@ -114,16 +114,16 @@ function UserActions({ user }: { user: AdminUser }) {
       {dialog}
       {(setActive.error || signOut.error) && <ErrorNotice error={(setActive.error ?? signOut.error)!} failed="Couldn't do that" />}
       {user.is_active && (
-        <button type="button" className="ad-btn" disabled={signOut.isPending} onClick={onSignOut}>
+        <button type="button" className="admin-btn" disabled={signOut.isPending} onClick={onSignOut}>
           <LogOut size={15} /> Sign out everywhere
         </button>
       )}
       {user.is_active ? (
-        <button type="button" className="ad-btn ad-btn-danger-outline" disabled={setActive.isPending} onClick={onLock}>
+        <button type="button" className="admin-btn admin-btn-danger-outline" disabled={setActive.isPending} onClick={onLock}>
           <Lock size={15} /> Lock account
         </button>
       ) : (
-        <button type="button" className="ad-btn ad-btn-primary" disabled={setActive.isPending} onClick={onUnlock}>
+        <button type="button" className="admin-btn admin-btn-primary" disabled={setActive.isPending} onClick={onUnlock}>
           <LockOpen size={15} /> Unlock account
         </button>
       )}
@@ -152,17 +152,17 @@ function AppsList({ userId, apps }: { userId: number; apps: ConnectedApp[] }) {
     <>
       {dialog}
       {disconnect.error && <ErrorNotice error={disconnect.error} failed="Couldn't disconnect" />}
-      <ul className="ad-list ad-list-stacked">
+      <ul className="admin-list admin-list-stacked">
         {apps.map((app) => (
           <li key={app.client_id}>
-            <div className="ad-user">
+            <div className="admin-user">
               <Plug size={15} aria-hidden="true" className="muted" />
               <div>
-                <div className="ad-cell-title">{app.name ?? "An app with no name"}</div>
-                <div className="ad-cell-sub">connected {relativeDate(app.connected_at)} · active {relativeDate(app.last_active_at)}</div>
+                <div className="admin-cell-title">{app.name ?? "An app with no name"}</div>
+                <div className="admin-cell-sub">connected {relativeDate(app.connected_at)} · active {relativeDate(app.last_active_at)}</div>
               </div>
             </div>
-            <button type="button" className="ad-btn ad-btn-sm" disabled={disconnect.isPending} onClick={() => onDisconnect(app)}>
+            <button type="button" className="admin-btn admin-btn-sm" disabled={disconnect.isPending} onClick={() => onDisconnect(app)}>
               Disconnect
             </button>
           </li>
