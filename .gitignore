@@ -1,0 +1,15 @@
+# Secrets: never commit them.
+# The root .env holds the compose settings (POSTGRES_PASSWORD, WEB_PORT on the VM); .mcp.json the local MCP config.
+.env
+.mcp.json
+
+# Python caches and virtual environments
+__pycache__/
+*.pyc
+venv/
+.venv/
+
+# Editor / OS files
+.vscode/
+.DS_Store
+Thumbs.db

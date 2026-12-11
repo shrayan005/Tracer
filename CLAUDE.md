@@ -11,8 +11,8 @@ and writes a report where every claim traces back to a passage. It also has Ask 
 
 - `research_app/`: Python backend (FastAPI, arq workers, Postgres + pgvector, Redis, alembic). See its README.
 - `research_web/`: React + Vite + TypeScript UI. See its README.
-- Root `llm.py`, `week1..5/`, `notes.md`, root `README.md`: an older LLM-API learning course. They are untracked;
-  leave them alone. `notes.md` holds the user's own notes, so don't rewrite them.
+- The older LLM-API learning course (`llm.py`, `notes.md` with the user's own notes, ...) was moved out of this
+  repo to `C:\Users\Dell\Desktop\llm-course` on 11 Dec 2026. Don't rewrite `notes.md`.
 
 ## Running things: WSL only
 
