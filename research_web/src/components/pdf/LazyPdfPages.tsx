@@ -1,9 +1,11 @@
 import { Component, lazy, Suspense, useState, type ComponentType, type ReactNode } from "react";
+import { importOrReload } from "../../lib/newVersion";
 import type { PdfPagesProps } from "./PdfPages";
 import { PdfError, PdfSkeleton } from "./PdfStates";
 
 // pdf.js (~1 MB with its worker) loads only when a PDF is first opened: React.lazy splits it into its own chunk.
-const importPages = () => import("./PdfPages");
+// After a deploy an open tab asks for the OLD chunk, which is gone: importOrReload loads the new app once instead.
+const importPages = importOrReload(() => import("./PdfPages"));
 const makeLazy = () => lazy(importPages);
 
 /** The PDF pages behind a lazy boundary: a skeleton while the viewer's code downloads, and a Retry if that
